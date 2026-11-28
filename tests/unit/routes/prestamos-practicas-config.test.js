@@ -663,6 +663,7 @@ test('prestamos exige que la práctica libre se solicite antes de iniciar', () =
       fecha_inicio: '2025-01-10T09:00',
       fecha_fin: '2025-01-10T09:45',
       tipo_prestamo: 'libre',
+      ambito_prestamo: 'interno',
       justificacion_academica: 'Solicitud de practica libre para pruebas.',
       categoria_practica: 'academica',
       firma_digital: 'firma-ok',
@@ -674,7 +675,49 @@ test('prestamos exige que la práctica libre se solicite antes de iniciar', () =
     );
     assert.equal(
       loaded.route.__private.validateLoanRequestPayload(payload, new Date('2025-01-10T14:00:00Z')),
-      'La fecha de inicio debe ser posterior a la fecha actual para prestamos de practica libre.'
+      'La fecha de inicio debe ser posterior a la fecha actual para prestamos regulares.'
+    );
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('prestamos valida el alcance de uso contra la UAL y el equipo', () => {
+  const loaded = loadRoute();
+
+  try {
+    const base = {
+      payload: { ambito_prestamo: 'externo' },
+      equipo: { ubicacion_prestamo: { dentro: true, fuera: true } },
+      reglasPrestamo: { prestamoEquiposInterno: true, prestamoEquiposExterno: true },
+    };
+
+    assert.equal(loaded.route.__private.evaluateLoanLocationConstraints(base), '');
+    assert.match(
+      loaded.route.__private.evaluateLoanLocationConstraints({
+        ...base,
+        reglasPrestamo: { ...base.reglasPrestamo, prestamoEquiposExterno: false },
+      }),
+      /no esta habilitado/
+    );
+    assert.match(
+      loaded.route.__private.evaluateLoanLocationConstraints({
+        ...base,
+        equipo: { ubicacion_prestamo: { dentro: true, fuera: false } },
+      }),
+      /no esta habilitado/
+    );
+    assert.equal(
+      loaded.route.__private.validateLoanRequestPayload({
+        equipo_id: '15',
+        fecha_inicio: '2025-01-10T09:00',
+        fecha_fin: '2025-01-10T09:45',
+        tipo_prestamo: 'libre',
+        justificacion_academica: 'Solicitud de practica libre para pruebas.',
+        categoria_practica: 'academica',
+        firma_digital: 'firma-ok',
+      }),
+      'Debes seleccionar si usaras el equipo dentro o fuera de la universidad.'
     );
   } finally {
     loaded.restore();
@@ -685,6 +728,11 @@ test('prestamos valida reglas de ventana para modalidad clase', () => {
   const loaded = loadRoute();
 
   try {
+    const disabledClassMessage = loaded.route.__private.evaluateLoanModeConstraints({
+      payload: { tipo_prestamo: 'clase' },
+      selectedSlot: null,
+      reglasPrestamo: { prestamoEquiposClase: false },
+    });
     const lateMessage = loaded.route.__private.evaluateLoanModeConstraints({
       payload: {
         tipo_prestamo: 'clase',
@@ -755,6 +803,10 @@ test('prestamos valida reglas de ventana para modalidad clase', () => {
       now: new Date('2025-01-10T14:31:00.000Z'),
     });
 
+    assert.equal(
+      disabledClassMessage,
+      'Este laboratorio no tiene habilitado el prestamo de equipos en clase.'
+    );
     assert.match(lateMessage, /hasta 15 minutos despues de iniciada la practica/);
     assert.match(returnMessage, /debe finalizar al menos 15 minutos antes/);
     assert.equal(allowedReturnMessage, '');
@@ -793,7 +845,7 @@ test('prestamos normaliza registros de solicitud para mostrar modalidad y justif
     });
 
     assert.equal(normalized.tipo_prestamo, 'clase');
-    assert.equal(normalized.tipo_prestamo_label, 'Prestamo en clase');
+    assert.equal(normalized.tipo_prestamo_label, 'Prestamo de equipos en clase');
     assert.equal(normalized.justificacion_academica, 'Uso del equipo en sesion guiada de clase.');
   } finally {
     loaded.restore();
@@ -1406,14 +1458,16 @@ test('prestamos exige capacidad de los bancos en la informacion de la UAL', () =
     assert.equal(missingCapacity.max_minutos_solicitud_despues_inicio, '15');
     assert.equal(missingCapacity.minutos_antes_fin_segundo_bloque, '15');
     assert.equal(missingCapacity.prestamo_equipos_clase, true);
-    assert.equal(missingCapacity.prestamo_equipos_ambito, 'ambos');
+    assert.equal(missingCapacity.prestamo_equipos_interno, true);
+    assert.equal(missingCapacity.prestamo_equipos_externo, true);
     assert.equal(loaded.route.__private.validateSalaPayload(configured), '');
     assert.equal(
       loaded.route.__private.validateSalaPayload({
         ...configured,
-        prestamo_equipos_ambito: 'invalido',
+        prestamo_equipos_interno: false,
+        prestamo_equipos_externo: false,
       }),
-      'El alcance del prestamo de equipos no es valido.'
+      ''
     );
     assert.equal(
       loaded.route.__private.validateSalaPayload({
@@ -1477,15 +1531,17 @@ test('prestamos guarda las ventanas configurables de solicitud y devolucion por 
         max_minutos_solicitud_despues_inicio: '35',
         minutos_antes_fin_segundo_bloque: '25',
         prestamo_equipos_clase: false,
-        prestamo_equipos_ambito: 'externo',
+        prestamo_equipos_interno: false,
+        prestamo_equipos_externo: true,
       }
     );
 
     assert.match(queryCall.sql, /max_minutos_solicitud_despues_inicio/);
     assert.match(queryCall.sql, /minutos_antes_fin_segundo_bloque/);
     assert.match(queryCall.sql, /prestamo_equipos_clase/);
-    assert.match(queryCall.sql, /prestamo_equipos_ambito/);
-    assert.deepEqual(queryCall.params, [42, false, 0, 0, 35, 25, false, 'externo']);
+    assert.match(queryCall.sql, /prestamo_equipos_interno/);
+    assert.match(queryCall.sql, /prestamo_equipos_externo/);
+    assert.deepEqual(queryCall.params, [42, false, 0, 0, 35, 25, false, false, true]);
     assert.deepEqual(loaded.route.__private.getUalPracticeLoanWindows(null), {
       maxMinutosSolicitudDespuesInicio: 15,
       minutosAntesFinSegundoBloque: 15,

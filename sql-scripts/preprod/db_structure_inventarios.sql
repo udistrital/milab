@@ -738,7 +738,8 @@ CREATE TABLE IF NOT EXISTS prestamo_ual_configuracion (
     max_minutos_solicitud_despues_inicio INT NOT NULL DEFAULT 15,
     minutos_antes_fin_segundo_bloque INT NOT NULL DEFAULT 15,
     prestamo_equipos_clase BOOLEAN NOT NULL DEFAULT TRUE,
-    prestamo_equipos_ambito VARCHAR(12) NOT NULL DEFAULT 'ambos',
+    prestamo_equipos_interno BOOLEAN NOT NULL DEFAULT TRUE,
+    prestamo_equipos_externo BOOLEAN NOT NULL DEFAULT TRUE,
     fecha_creacion TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     fecha_modificacion TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT pk_prestamo_ual_configuracion PRIMARY KEY (ual_id),
@@ -749,8 +750,6 @@ CREATE TABLE IF NOT EXISTS prestamo_ual_configuracion (
         CHECK (max_minutos_solicitud_despues_inicio BETWEEN 1 AND 60),
     CONSTRAINT ck_prestamo_ual_anticipacion_devolucion_minutos
         CHECK (minutos_antes_fin_segundo_bloque BETWEEN 1 AND 60),
-    CONSTRAINT ck_prestamo_ual_equipos_ambito
-        CHECK (prestamo_equipos_ambito IN ('interno', 'externo', 'ambos')),
     CONSTRAINT ck_prestamo_ual_bancos_consistencia CHECK (
         (tiene_bancos = FALSE AND cantidad_bancos = 0) OR
         (tiene_bancos = TRUE AND cantidad_bancos > 0)
@@ -762,7 +761,8 @@ ALTER TABLE prestamo_ual_configuracion
     ADD COLUMN IF NOT EXISTS max_minutos_solicitud_despues_inicio INT NOT NULL DEFAULT 15,
     ADD COLUMN IF NOT EXISTS minutos_antes_fin_segundo_bloque INT NOT NULL DEFAULT 15,
     ADD COLUMN IF NOT EXISTS prestamo_equipos_clase BOOLEAN NOT NULL DEFAULT TRUE,
-    ADD COLUMN IF NOT EXISTS prestamo_equipos_ambito VARCHAR(12) NOT NULL DEFAULT 'ambos';
+    ADD COLUMN IF NOT EXISTS prestamo_equipos_interno BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS prestamo_equipos_externo BOOLEAN NOT NULL DEFAULT TRUE;
 
 DO $$
 BEGIN
@@ -780,20 +780,41 @@ END $$;
 
 DO $$
 BEGIN
-    IF NOT EXISTS (
+    IF EXISTS (
         SELECT 1
-        FROM pg_constraint
-        WHERE conname = 'ck_prestamo_ual_equipos_ambito'
-          AND conrelid = 'prestamo_ual_configuracion'::regclass
+        FROM information_schema.columns
+        WHERE table_name = 'prestamo_ual_configuracion'
+          AND column_name = 'prestamo_equipos_ambito'
     ) THEN
         ALTER TABLE prestamo_ual_configuracion
-            ADD CONSTRAINT ck_prestamo_ual_equipos_ambito
-            CHECK (prestamo_equipos_ambito IN ('interno', 'externo', 'ambos'));
+            DROP CONSTRAINT IF EXISTS ck_prestamo_ual_equipos_ambito;
+        EXECUTE '
+            UPDATE prestamo_ual_configuracion
+            SET prestamo_equipos_interno = prestamo_equipos_ambito IN (''interno'', ''ambos''),
+                prestamo_equipos_externo = prestamo_equipos_ambito IN (''externo'', ''ambos'')
+        ';
+        ALTER TABLE prestamo_ual_configuracion DROP COLUMN prestamo_equipos_ambito;
     END IF;
 END $$;
 
 DO $$
 BEGIN
+    IF to_regclass('solicitud_prestamo') IS NOT NULL THEN
+        ALTER TABLE solicitud_prestamo
+            ADD COLUMN IF NOT EXISTS ambito_prestamo VARCHAR(10) NOT NULL DEFAULT 'interno';
+
+        IF NOT EXISTS (
+            SELECT 1
+            FROM pg_constraint
+            WHERE conname = 'ck_solicitud_prestamo_ambito'
+              AND conrelid = 'solicitud_prestamo'::regclass
+        ) THEN
+            ALTER TABLE solicitud_prestamo
+                ADD CONSTRAINT ck_solicitud_prestamo_ambito
+                CHECK (ambito_prestamo IN ('interno', 'externo'));
+        END IF;
+    END IF;
+
     IF NOT EXISTS (
         SELECT 1
         FROM pg_constraint

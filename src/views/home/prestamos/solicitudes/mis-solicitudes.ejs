@@ -147,7 +147,10 @@
                   <div class="mb-3 text-capitalize"><%= item.categoria_practica || '-' %></div>
 
                   <div class="small text-light-emphasis mb-1">Modalidad</div>
-                  <div class="mb-3"><%= item.tipo_prestamo_label || 'Practica libre' %></div>
+                  <div class="mb-3"><%= item.tipo_prestamo_label || 'Prestamo regular' %></div>
+
+                  <div class="small text-light-emphasis mb-1">Lugar de uso</div>
+                  <div class="mb-3"><%= item.ambito_prestamo === 'externo' ? 'Fuera de la universidad' : 'Dentro de la universidad' %></div>
 
                   <div class="small text-light-emphasis mb-1">Justificacion</div>
                   <div class="mb-3"><%= item.justificacion_academica || '-' %></div>

@@ -94,7 +94,12 @@
 
                   <div class="mb-3">
                     <h6 class="text-info"><i class="bi bi-diagram-3"></i> Modalidad:</h6>
-                    <p class="mb-0"><%= item.tipo_prestamo_label || 'Practica libre' %></p>
+                    <p class="mb-0"><%= item.tipo_prestamo_label || 'Prestamo regular' %></p>
+                  </div>
+
+                  <div class="mb-3">
+                    <h6 class="text-info"><i class="bi bi-geo-alt"></i> Lugar de uso:</h6>
+                    <p class="mb-0"><%= item.ambito_prestamo === 'externo' ? 'Fuera de la universidad' : 'Dentro de la universidad' %></p>
                   </div>
 
                   <div class="mb-3">

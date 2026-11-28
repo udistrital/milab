@@ -93,7 +93,6 @@ function parseIncidentEvidenceUpload(req, res, next) {
         message: sanitizeText(error.message) || 'No fue posible procesar la evidencia fotografica.',
       });
     }
-
     return validateFormTextLengths(req, res, next);
   });
 }
@@ -1776,7 +1775,7 @@ router.get('/', async function (req, res) {
       const estadoSanciones = await fetchStudentSanctionsStatus(usuario.id);
       const options =
         facultad && laboratorio
-          ? await fetchByRequestLoanOptions(facultad, laboratorio)
+          ? await fetchByRequestLoanOptions(facultad, laboratorio, roles)
           : {
               facultad,
               laboratorio,
@@ -3745,6 +3744,8 @@ function buildLoanRequestPayload(body = {}) {
     fecha_inicio: sanitizeLocalDateTime(body.fechaInicio || body.fecha_inicio),
     fecha_fin: sanitizeLocalDateTime(body.fechaFin || body.fecha_fin),
     tipo_prestamo: sanitizeText(body.tipo_prestamo || body.tipoPrestamo || 'libre'),
+    ambito_prestamo:
+      (sanitizeText(body.ambito_prestamo || body.ambitoPrestamo) || '').toLowerCase(),
     justificacion_academica: sanitizeText(body.justificacion || body.justificacion_academica),
     categoria_practica: sanitizeText(body.categoria_practica),
     firma_digital: sanitizeText(body.firma_digital),
@@ -3781,8 +3782,12 @@ function validateLoanRequestPayload(payload, now = new Date()) {
     return 'El tipo de prestamo no es valido.';
   }
 
+  if (!['interno', 'externo'].includes(String(payload.ambito_prestamo || '').toLowerCase())) {
+    return 'Debes seleccionar si usaras el equipo dentro o fuera de la universidad.';
+  }
+
   if (tipoPrestamo === 'libre' && fechaInicio.getTime() <= now.getTime()) {
-    return 'La fecha de inicio debe ser posterior a la fecha actual para prestamos de practica libre.';
+    return 'La fecha de inicio debe ser posterior a la fecha actual para prestamos regulares.';
   }
 
   if (fechaFin <= fechaInicio) {
@@ -3876,7 +3881,9 @@ function parseLoanModeAndJustification(value) {
 }
 
 function resolveLoanModeLabel(mode) {
-  return String(mode || '').toLowerCase() === 'clase' ? 'Prestamo en clase' : 'Practica libre';
+  return String(mode || '').toLowerCase() === 'clase'
+    ? 'Prestamo de equipos en clase'
+    : 'Prestamo regular';
 }
 
 function normalizeLoanRecordForDisplay(record = {}, fieldName = 'justificacion_academica') {
@@ -3896,6 +3903,9 @@ function evaluateLoanModeConstraints({
   now = new Date(),
 }) {
   const mode = String(payload?.tipo_prestamo || '').toLowerCase();
+  if (mode === 'clase' && reglasPrestamo?.prestamoEquiposClase === false) {
+    return 'Este laboratorio no tiene habilitado el prestamo de equipos en clase.';
+  }
   if (!selectedSlot || mode !== 'clase') {
     return '';
   }
@@ -3931,6 +3941,27 @@ function evaluateLoanModeConstraints({
 
   if (selectedEnd.getTime() > returnDeadline.getTime()) {
     return `La devolucion debe finalizar al menos ${windows.minutosAntesFinSegundoBloque} minutos antes de terminar el segundo bloque programado.`;
+  }
+
+  return '';
+}
+
+function evaluateLoanLocationConstraints({ payload, equipo, reglasPrestamo = null }) {
+  const location = String(payload?.ambito_prestamo || '').toLowerCase();
+  if (!['interno', 'externo'].includes(location)) {
+    return 'Debes seleccionar si usaras el equipo dentro o fuera de la universidad.';
+  }
+
+  const ualAllowsLocation =
+    location === 'interno'
+      ? reglasPrestamo?.prestamoEquiposInterno !== false
+      : reglasPrestamo?.prestamoEquiposExterno !== false;
+  const equipmentLocation = equipo?.ubicacion_prestamo || {};
+  const equipmentAllowsLocation =
+    location === 'interno' ? equipmentLocation.dentro !== false : Boolean(equipmentLocation.fuera);
+
+  if (!ualAllowsLocation || !equipmentAllowsLocation) {
+    return `El prestamo ${location} no esta habilitado para este laboratorio y equipo.`;
   }
 
   return '';
@@ -4685,7 +4716,14 @@ function buildSalaPayload(body = {}) {
     permite_practica_docente: toBoolean(body.permite_practica_docente),
     prestamo_equipos_clase:
       body.prestamo_equipos_clase === undefined ? true : toBoolean(body.prestamo_equipos_clase),
-    prestamo_equipos_ambito: sanitizeText(body.prestamo_equipos_ambito || 'ambos'),
+    prestamo_equipos_interno:
+      body.prestamo_equipos_interno === undefined
+        ? true
+        : toBoolean(body.prestamo_equipos_interno),
+    prestamo_equipos_externo:
+      body.prestamo_equipos_externo === undefined
+        ? true
+        : toBoolean(body.prestamo_equipos_externo),
     formato_practica_libre: sanitizeText(body.formato_practica_libre),
     formato_practica_docente: sanitizeText(body.formato_practica_docente),
     activo: body.activo === undefined ? true : toBoolean(body.activo),
@@ -4766,10 +4804,6 @@ function validateSalaPayload(payload) {
   }
 
   if (payload.modo_ual_info) {
-    if (!['interno', 'externo', 'ambos'].includes(payload.prestamo_equipos_ambito)) {
-      return 'El alcance del prestamo de equipos no es valido.';
-    }
-
     const requestDelay = Number(payload.max_minutos_solicitud_despues_inicio);
     if (!Number.isInteger(requestDelay) || requestDelay < 1 || requestDelay > 60) {
       return 'El maximo para solicitar despues del inicio debe ser un numero entero entre 1 y 60.';
@@ -4800,7 +4834,8 @@ async function fetchUalLoanConfiguration(ualId, executor = pool) {
           max_minutos_solicitud_despues_inicio,
           minutos_antes_fin_segundo_bloque,
           prestamo_equipos_clase,
-          prestamo_equipos_ambito
+          prestamo_equipos_interno,
+          prestamo_equipos_externo
         FROM prestamo_ual_configuracion
         WHERE ual_id = $1
         LIMIT 1
@@ -4830,11 +4865,14 @@ async function upsertUalLoanConfiguration(executor, ualId, payload) {
     payload?.prestamo_equipos_clase === undefined
       ? true
       : Boolean(payload.prestamo_equipos_clase);
-  const prestamoEquiposAmbito = ['interno', 'externo', 'ambos'].includes(
-    payload?.prestamo_equipos_ambito
-  )
-    ? payload.prestamo_equipos_ambito
-    : 'ambos';
+  const prestamoEquiposInterno =
+    payload?.prestamo_equipos_interno === undefined
+      ? true
+      : Boolean(payload.prestamo_equipos_interno);
+  const prestamoEquiposExterno =
+    payload?.prestamo_equipos_externo === undefined
+      ? true
+      : Boolean(payload.prestamo_equipos_externo);
 
   await executor.query(
     `
@@ -4846,10 +4884,11 @@ async function upsertUalLoanConfiguration(executor, ualId, payload) {
         max_minutos_solicitud_despues_inicio,
         minutos_antes_fin_segundo_bloque,
         prestamo_equipos_clase,
-        prestamo_equipos_ambito,
+        prestamo_equipos_interno,
+        prestamo_equipos_externo,
         fecha_modificacion
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CURRENT_TIMESTAMP)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CURRENT_TIMESTAMP)
       ON CONFLICT (ual_id)
       DO UPDATE SET
         tiene_bancos = EXCLUDED.tiene_bancos,
@@ -4858,7 +4897,8 @@ async function upsertUalLoanConfiguration(executor, ualId, payload) {
         max_minutos_solicitud_despues_inicio = EXCLUDED.max_minutos_solicitud_despues_inicio,
         minutos_antes_fin_segundo_bloque = EXCLUDED.minutos_antes_fin_segundo_bloque,
         prestamo_equipos_clase = EXCLUDED.prestamo_equipos_clase,
-        prestamo_equipos_ambito = EXCLUDED.prestamo_equipos_ambito,
+        prestamo_equipos_interno = EXCLUDED.prestamo_equipos_interno,
+        prestamo_equipos_externo = EXCLUDED.prestamo_equipos_externo,
         fecha_modificacion = CURRENT_TIMESTAMP
     `,
     [
@@ -4869,7 +4909,8 @@ async function upsertUalLoanConfiguration(executor, ualId, payload) {
       windows.maxMinutosSolicitudDespuesInicio,
       windows.minutosAntesFinSegundoBloque,
       prestamoEquiposClase,
-      prestamoEquiposAmbito,
+      prestamoEquiposInterno,
+      prestamoEquiposExterno,
     ]
   );
 }
@@ -8207,6 +8248,7 @@ async function fetchLoanDocumentRecord(req, loanId) {
           sp.fecha_inicio,
           sp.fecha_fin,
           sp.justificacion_academica,
+          sp.ambito_prestamo,
           sp.categoria_practica,
           sp.estado,
           sp.firma_digital,
@@ -8283,6 +8325,7 @@ async function fetchLoanDocumentRecord(req, loanId) {
         sp.fecha_inicio,
         sp.fecha_fin,
         sp.justificacion_academica,
+        sp.ambito_prestamo,
         sp.categoria_practica,
         sp.estado,
         sp.firma_digital,
@@ -10081,12 +10124,32 @@ async function fetchStudentSanctionsStatus(usuarioId) {
   };
 }
 
-async function fetchByRequestLoanOptions(facultad, laboratorio) {
+async function fetchUalLoanConfigurationByNames(facultad, laboratorio) {
+  const result = await pool.query(
+    `
+      SELECT u.ual_id
+      FROM ual u
+      JOIN dependencia_facultad f
+        ON f.dependencia_facultad_id = u.facultad_id
+      WHERE UPPER(f.nombre) = UPPER($1)
+        AND UPPER(u.nombre) = UPPER($2)
+      LIMIT 1
+    `,
+    [facultad, laboratorio]
+  );
+  const ualId = result.rows[0]?.ual_id;
+  return ualId ? fetchUalLoanConfiguration(ualId) : null;
+}
+
+async function fetchByRequestLoanOptions(facultad, laboratorio, roles = []) {
   const result = await pool.query(
     `
       SELECT
         f.nombre AS facultad,
         u.nombre AS laboratorio,
+        COALESCE(puc.prestamo_equipos_clase, TRUE) AS prestamo_equipos_clase,
+        COALESCE(puc.prestamo_equipos_interno, TRUE) AS prestamo_equipos_interno,
+        COALESCE(puc.prestamo_equipos_externo, TRUE) AS prestamo_equipos_externo,
         EXISTS (
           SELECT 1
           FROM sala s
@@ -10098,10 +10161,24 @@ async function fetchByRequestLoanOptions(facultad, laboratorio) {
           WHERE s.ual_id = u.ual_id
             AND s.activo = TRUE
             AND s.permite_practica_libre = TRUE
-        ) AS practica_libre_activa
+        ) AS practica_libre_activa,
+        EXISTS (
+          SELECT 1
+          FROM sala s
+          JOIN horario_sala hs
+            ON hs.sala_id = s.id
+           AND hs.activo = TRUE
+           AND hs.tipo_practica = 'docente'
+           AND (hs.fecha IS NULL OR hs.fecha >= CURRENT_DATE)
+          WHERE s.ual_id = u.ual_id
+            AND s.activo = TRUE
+            AND s.permite_practica_docente = TRUE
+        ) AS practica_docente_activa
       FROM ual u
       JOIN dependencia_facultad f
         ON f.dependencia_facultad_id = u.facultad_id
+      LEFT JOIN prestamo_ual_configuracion puc
+        ON puc.ual_id = u.ual_id
       JOIN prestamo_activacion_laboratorio activacion
         ON activacion.ual_id = u.ual_id
        AND activacion.estado_activacion = TRUE
@@ -10121,11 +10198,26 @@ async function fetchByRequestLoanOptions(facultad, laboratorio) {
     laboratorio: selectedLaboratorio,
   }).toString();
   const solicitudOpciones = [];
+  const isDocente = normalizeRoles(roles).includes('docente');
+  const modosEquipoDisponibles = [];
+  if (activeUal?.prestamo_equipos_clase !== false) {
+    modosEquipoDisponibles.push('en clase');
+  }
+  if (activeUal?.prestamo_equipos_interno !== false) {
+    modosEquipoDisponibles.push('dentro de la universidad');
+  }
+  if (activeUal?.prestamo_equipos_externo !== false) {
+    modosEquipoDisponibles.push('fuera de la universidad');
+  }
 
-  if (activeUal) {
+  if (
+    activeUal &&
+    (activeUal.prestamo_equipos_interno !== false ||
+      activeUal.prestamo_equipos_externo !== false)
+  ) {
     solicitudOpciones.push({
       titulo: 'Préstamos de equipos',
-      descripcion: 'Solicita y gestiona el préstamo de equipos de laboratorio.',
+      descripcion: `Selecciona primero la modalidad${activeUal.prestamo_equipos_clase !== false ? ' regular o en clase' : ' regular'} y luego dónde utilizarás el equipo: ${modosEquipoDisponibles.filter((modo) => modo !== 'en clase').join(' o ')}.`,
       icono: 'bi-microscope',
       tono: 'equipos',
       accion: 'Solicitar préstamo',
@@ -10135,11 +10227,21 @@ async function fetchByRequestLoanOptions(facultad, laboratorio) {
   if (activeUal?.practica_libre_activa) {
     solicitudOpciones.push({
       titulo: 'Práctica libre',
-      descripcion: 'Reserva un espacio de laboratorio para trabajo autónomo y apoyo académico.',
+      descripcion: 'Reserva un espacio para práctica libre dentro de las instalaciones del laboratorio.',
       icono: 'bi-flask',
       tono: 'practica',
       accion: 'Reservar práctica',
       href: `/milab/prestamos/practicas/solicitar?${params}`,
+    });
+  }
+  if (isDocente && activeUal?.practica_docente_activa) {
+    solicitudOpciones.push({
+      titulo: 'Práctica docente',
+      descripcion: 'Solicita una reserva de práctica docente como usuario con rol docente.',
+      icono: 'bi-mortarboard',
+      tono: 'practica',
+      accion: 'Reservar práctica docente',
+      href: `/milab/prestamos/practicas/solicitar?${params}&tipo_practica=docente`,
     });
   }
 
@@ -10148,6 +10250,13 @@ async function fetchByRequestLoanOptions(facultad, laboratorio) {
     laboratorio: selectedLaboratorio,
     solicitudOpciones,
     laboratorioActivo: Boolean(activeUal),
+    configuracionPrestamo: activeUal
+      ? {
+          prestamoEquiposClase: activeUal.prestamo_equipos_clase,
+          prestamoEquiposInterno: activeUal.prestamo_equipos_interno,
+          prestamoEquiposExterno: activeUal.prestamo_equipos_externo,
+        }
+      : null,
   };
 }
 
@@ -10899,7 +11008,12 @@ async function buildEquipmentLoanAvailability(equipmentId) {
   const ualConfiguration = equipment.ual_id
     ? await fetchUalLoanConfiguration(equipment.ual_id)
     : null;
-  const reglasPrestamo = getUalPracticeLoanWindows(ualConfiguration);
+  const reglasPrestamo = {
+    ...getUalPracticeLoanWindows(ualConfiguration),
+    prestamoEquiposClase: ualConfiguration?.prestamo_equipos_clase !== false,
+    prestamoEquiposInterno: ualConfiguration?.prestamo_equipos_interno !== false,
+    prestamoEquiposExterno: ualConfiguration?.prestamo_equipos_externo !== false,
+  };
   const configuredSchedules = await fetchEquipmentSchedules(equipmentId);
   const schedules = configuredSchedules.length
     ? configuredSchedules.map((schedule) => ({
@@ -11839,7 +11953,7 @@ router.get('/solicitar', requireSolicitudesAuthorized, async function (req, res)
     }
     const sancionesActivas = estadoSanciones.total;
     if (isQrRequest && selectedFacultad && selectedLaboratorio) {
-      const options = await fetchByRequestLoanOptions(selectedFacultad, selectedLaboratorio);
+      const options = await fetchByRequestLoanOptions(selectedFacultad, selectedLaboratorio, roles);
 
       return res.render('home/prestamos/solicitudes/solicitar-opciones', {
         ...options,
@@ -11926,13 +12040,38 @@ router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function 
       }
     }
 
-    const equipos = await fetchPrestamoEquipos(facultad, laboratorio);
+    const ualConfiguration = await fetchUalLoanConfigurationByNames(facultad, laboratorio);
+    const configuracionPrestamo = {
+      prestamoEquiposClase: ualConfiguration?.prestamo_equipos_clase !== false,
+      prestamoEquiposInterno: ualConfiguration?.prestamo_equipos_interno !== false,
+      prestamoEquiposExterno: ualConfiguration?.prestamo_equipos_externo !== false,
+    };
+    const equiposRegistrados = await fetchPrestamoEquipos(facultad, laboratorio);
+    const equipos = equiposRegistrados.filter((equipo) => {
+      const ubicacionesPermitidas = equipo.ubicacion_prestamo || {};
+      return (
+        (configuracionPrestamo.prestamoEquiposInterno &&
+          ubicacionesPermitidas.dentro !== false) ||
+        (configuracionPrestamo.prestamoEquiposExterno && Boolean(ubicacionesPermitidas.fuera))
+      );
+    });
+    if (tipoPrestamoInicial === 'clase' && !configuracionPrestamo.prestamoEquiposClase) {
+      return res.redirect(
+        `/milab/prestamos/solicitar?error=${encodeURIComponent(
+          'Este laboratorio no tiene habilitado el prestamo de equipos en clase.'
+        )}`
+      );
+    }
 
     return res.render('home/prestamos/solicitudes/equipos-disponibles', {
       equipos,
       facultad,
       laboratorio,
       tipoPrestamoInicial,
+      configuracionPrestamo,
+      opcionesEquiposHabilitadas:
+        configuracionPrestamo.prestamoEquiposInterno ||
+        configuracionPrestamo.prestamoEquiposExterno,
       successMessage: sanitizeText(req.query.success),
       errorMessage: sanitizeText(req.query.error),
     });
@@ -12305,6 +12444,17 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
         message: modeValidationError,
       });
     }
+    const locationValidationError = evaluateLoanLocationConstraints({
+      payload,
+      equipo: disponibilidad.equipo,
+      reglasPrestamo: disponibilidad.reglasPrestamo,
+    });
+    if (locationValidationError) {
+      return res.status(400).json({
+        success: false,
+        message: locationValidationError,
+      });
+    }
 
     const shouldQueueRequest = !selectedSlot.disponible;
 
@@ -12350,6 +12500,7 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
         'fecha_inicio',
         'fecha_fin',
         'justificacion_academica',
+        'ambito_prestamo',
         'categoria_practica',
         'estado',
         'tipo_aprobacion',
@@ -12362,6 +12513,7 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
         fechaInicio,
         fechaFin,
         justificacionPersistida,
+        payload.ambito_prestamo,
         payload.categoria_practica,
         shouldQueueRequest ? 'en_cola' : 'pendiente',
         'manual',
@@ -12515,6 +12667,7 @@ router.get('/mis-solicitudes', requireMisSolicitudesAuthorized, async function (
           sp.fecha_inicio,
           sp.fecha_fin,
           sp.justificacion_academica,
+          sp.ambito_prestamo,
           sp.categoria_practica,
           sp.estado,
           sp.motivo_rechazo,
@@ -12653,6 +12806,7 @@ router.get('/gestion-solicitudes', requireGestionSolicitudesAuthorized, async fu
             sp.fecha_inicio,
             sp.fecha_fin,
             sp.justificacion_academica,
+            sp.ambito_prestamo,
             sp.categoria_practica,
             sp.estado,
             sp.tipo_aprobacion,
@@ -13691,7 +13845,7 @@ router.post(
 
         const sourceResult = await client.query(
           `
-            SELECT id, categoria_practica
+            SELECT id, categoria_practica, ambito_prestamo
             FROM solicitud_prestamo
             WHERE id = $1
             LIMIT 1
@@ -13734,13 +13888,14 @@ router.post(
               fecha_inicio,
               fecha_fin,
               justificacion_academica,
+              ambito_prestamo,
               categoria_practica,
               estado,
               tipo_aprobacion,
               firma_digital,
               fecha_firma
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             RETURNING id, fecha_inicio, fecha_fin
           `,
           [
@@ -13749,6 +13904,7 @@ router.post(
             fechaInicio,
             fechaFin,
             'Prestamo de ultima hora',
+            sourceSolicitud.ambito_prestamo || 'interno',
             categoria,
             'aprobado',
             'manual',
@@ -20324,6 +20480,7 @@ router.__private = {
   buildActivationWizardSteps,
   subtractMinutesFromTimeKey,
   evaluateLoanModeConstraints,
+  evaluateLoanLocationConstraints,
   buildLoanRequestPayload,
   validateLoanRequestPayload,
   buildLoanJustificationWithMode,

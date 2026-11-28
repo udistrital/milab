@@ -546,6 +546,44 @@ test('QR loan request hides practice cards when their schedules are not enabled'
   }
 });
 
+test('by-request options expose docente practice only to docente accounts', async () => {
+  const loaded = loadReservationApp({
+    user: { tipo: 'docente', roles: ['docente'] },
+    queryImpl: async (sql) => {
+      if (sql.includes('practica_libre_activa')) {
+        return {
+          rows: [
+            {
+              facultad: 'Facultad de Tecnologia',
+              laboratorio: 'Laboratorio de Fisica',
+              prestamo_equipos_clase: true,
+              prestamo_equipos_interno: true,
+              prestamo_equipos_externo: false,
+              practica_libre_activa: false,
+              practica_docente_activa: true,
+            },
+          ],
+        };
+      }
+    },
+  });
+
+  try {
+    const response = await request(loaded.app).get(
+      '/solicitar?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica&origen=by_request'
+    );
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(
+      response.body.locals.solicitudOpciones.map((opcion) => opcion.titulo),
+      ['Préstamos de equipos', 'Práctica docente']
+    );
+    assert.match(response.body.locals.solicitudOpciones[1].href, /tipo_practica=docente/);
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('prestamos creates an available equipment reservation transactionally', async () => {
   const database = createLoanReservationDatabase();
   const loaded = loadReservationApp(database);
@@ -553,6 +591,7 @@ test('prestamos creates an available equipment reservation transactionally', asy
   try {
     const response = await request(loaded.app).post('/solicitudes/crear').send({
       equipo_id: '5',
+      ambito_prestamo: 'interno',
       fecha_inicio: '2999-12-31T10:00',
       fecha_fin: '2999-12-31T10:45',
       justificacion_academica: 'Practica de laboratorio de ciencias',
@@ -568,6 +607,11 @@ test('prestamos creates an available equipment reservation transactionally', asy
     assert.ok(
       database.transactionCalls.some(({ sql }) => sql.includes('INSERT INTO solicitud_prestamo'))
     );
+    const insertRequest = database.transactionCalls.find(({ sql }) =>
+      sql.includes('INSERT INTO solicitud_prestamo')
+    );
+    assert.match(insertRequest.sql, /ambito_prestamo/);
+    assert.ok(insertRequest.params.includes('interno'));
     assert.equal(database.transactionCalls.at(-1).sql, 'COMMIT');
     assert.equal(database.isReleased(), true);
     assert.ok(database.poolCalls.some((sql) => sql.includes('FROM horario_equipo')));
@@ -583,6 +627,7 @@ test('prestamos rolls back a reservation when its database insert fails', async 
   try {
     const response = await request(loaded.app).post('/solicitudes/crear').send({
       equipo_id: '5',
+      ambito_prestamo: 'interno',
       fecha_inicio: '2999-12-31T10:00',
       fecha_fin: '2999-12-31T10:45',
       justificacion_academica: 'Practica de laboratorio de ciencias',
@@ -611,6 +656,7 @@ test('prestamos queues a reservation when the selected equipment slot is occupie
   try {
     const response = await request(loaded.app).post('/solicitudes/crear').send({
       equipo_id: '5',
+      ambito_prestamo: 'interno',
       fecha_inicio: '2999-12-31T10:00',
       fecha_fin: '2999-12-31T10:45',
       justificacion_academica: 'Practica de laboratorio de ciencias',
@@ -684,6 +730,7 @@ test('prestamos denies a reservation request when the student has active sanctio
   try {
     const response = await request(loaded.app).post('/solicitudes/crear').send({
       equipo_id: '5',
+      ambito_prestamo: 'interno',
       fecha_inicio: '2999-12-31T10:00',
       fecha_fin: '2999-12-31T10:45',
       justificacion_academica: 'Practica de laboratorio de ciencias',
@@ -720,6 +767,7 @@ test('prestamos blocks a reservation when required training certifications are p
   try {
     const response = await request(loaded.app).post('/solicitudes/crear').send({
       equipo_id: '5',
+      ambito_prestamo: 'interno',
       fecha_inicio: '2999-12-31T10:00',
       fecha_fin: '2999-12-31T10:45',
       justificacion_academica: 'Practica de laboratorio de ciencias',
@@ -748,6 +796,7 @@ test('prestamos rejects a reservation that exceeds the monthly loan-hour limit',
   try {
     const response = await request(loaded.app).post('/solicitudes/crear').send({
       equipo_id: '5',
+      ambito_prestamo: 'interno',
       fecha_inicio: '2999-12-31T10:00',
       fecha_fin: '2999-12-31T10:45',
       justificacion_academica: 'Practica de laboratorio de ciencias',
@@ -774,6 +823,7 @@ test('prestamos rejects a valid date that does not match an available equipment 
   try {
     const response = await request(loaded.app).post('/solicitudes/crear').send({
       equipo_id: '5',
+      ambito_prestamo: 'interno',
       fecha_inicio: '2999-12-31T10:00',
       fecha_fin: '2999-12-31T10:45',
       justificacion_academica: 'Practica de laboratorio de ciencias',

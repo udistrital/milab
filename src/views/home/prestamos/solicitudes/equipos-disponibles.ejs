@@ -16,7 +16,7 @@
 
   <% if (tipoPrestamoInicial) { %>
     <div class="alert alert-info" role="status">
-      Modalidad seleccionada: <strong><%= tipoPrestamoInicial === 'clase' ? 'Prestamo en clase magistral' : 'Prestamo de equipos para practica libre' %></strong>
+      Modalidad seleccionada: <strong><%= tipoPrestamoInicial === 'clase' ? 'Préstamo de equipos en clase' : 'Préstamo regular de equipos' %></strong>
     </div>
   <% } %>
 
@@ -49,7 +49,7 @@
                   <td class="text-light"><%= equipo.laboratorio || '-' %></td>
                   <td class="text-light"><%= equipo.ubicacion || '-' %></td>
                   <td class="text-light">
-                    <%= equipo.ubicacion_prestamo?.dentro ? 'Dentro' : '' %><%= equipo.ubicacion_prestamo?.dentro && equipo.ubicacion_prestamo?.fuera ? ' / ' : '' %><%= equipo.ubicacion_prestamo?.fuera ? 'Fuera' : '' %>
+                    <%= equipo.ubicacion_prestamo?.dentro && configuracionPrestamo?.prestamoEquiposInterno !== false ? 'Dentro de la universidad' : '' %><%= equipo.ubicacion_prestamo?.dentro && configuracionPrestamo?.prestamoEquiposInterno !== false && equipo.ubicacion_prestamo?.fuera && configuracionPrestamo?.prestamoEquiposExterno !== false ? ' / ' : '' %><%= equipo.ubicacion_prestamo?.fuera && configuracionPrestamo?.prestamoEquiposExterno !== false ? 'Fuera de la universidad' : '' %>
                   </td>
                   <td class="text-light">
                     <button
@@ -73,7 +73,7 @@
     <section class="card app-table-panel text-light">
       <div class="card-body">
         <div class="alert alert-info mb-0">
-          No se encontraron equipos disponibles para esta facultad y laboratorio.
+          <%= opcionesEquiposHabilitadas ? 'No se encontraron equipos disponibles para esta facultad y laboratorio.' : 'Este laboratorio no tiene habilitado el préstamo interno ni externo de equipos.' %>
         </div>
         <div class="mt-3">
           <a class="btn btn-outline-secondary" href="/milab/prestamos/solicitar">Volver a consultar</a>
@@ -124,15 +124,38 @@
           </div>
 
           <div class="mb-3">
-            <label for="solicitudTipoPrestamo" class="form-label <%= tipoPrestamoInicial ? 'visually-hidden' : '' %>">Modalidad de prestamo *</label>
+            <label for="solicitudTipoPrestamo" class="form-label <%= tipoPrestamoInicial ? 'visually-hidden' : '' %>">Modalidad del préstamo de equipos *</label>
             <select class="form-select <%= tipoPrestamoInicial ? 'd-none' : '' %>" id="solicitudTipoPrestamo" name="tipo_prestamo" required>
-              <option value="libre" <%= tipoPrestamoInicial === 'libre' ? 'selected' : '' %>>Practica libre</option>
-              <option value="clase" <%= tipoPrestamoInicial === 'clase' ? 'selected' : '' %>>Préstamo en clase magistral o docente</option>
+              <option value="libre" <%= tipoPrestamoInicial === 'libre' ? 'selected' : '' %>>Préstamo regular</option>
+              <option value="clase" <%= tipoPrestamoInicial === 'clase' ? 'selected' : '' %> <%= configuracionPrestamo?.prestamoEquiposClase === false ? 'hidden disabled' : '' %>>Préstamo de equipos en clase</option>
             </select>
-            <div class="form-text">
-              Las ventanas configuradas para solicitud y devolución aplican a préstamos en clases magistrales o docentes.
+            <div class="form-text" id="solicitudTipoPrestamoAyuda">
+              El préstamo en clase aplica las ventanas configuradas para solicitar y devolver equipos.
             </div>
           </div>
+
+          <fieldset class="mb-3" id="solicitudAmbitoBlock">
+            <legend class="form-label">¿Dónde utilizarás el equipo? *</legend>
+            <div class="d-flex flex-column gap-2" id="solicitudAmbitoOpciones">
+              <% if (configuracionPrestamo?.prestamoEquiposInterno !== false) { %>
+                <div class="form-check">
+                  <input class="form-check-input" type="radio" name="ambito_prestamo" id="solicitudAmbitoInterno" value="interno" required disabled>
+                  <label class="form-check-label" for="solicitudAmbitoInterno">Dentro de la universidad</label>
+                </div>
+              <% } %>
+              <% if (configuracionPrestamo?.prestamoEquiposExterno !== false) { %>
+                <div class="form-check">
+                  <input class="form-check-input" type="radio" name="ambito_prestamo" id="solicitudAmbitoExterno" value="externo" required disabled>
+                  <label class="form-check-label" for="solicitudAmbitoExterno">Fuera de la universidad</label>
+                </div>
+              <% } %>
+              <% if (configuracionPrestamo?.prestamoEquiposInterno === false && configuracionPrestamo?.prestamoEquiposExterno === false) { %>
+                <div class="text-danger small">Este laboratorio no tiene habilitada una ubicación para préstamos.</div>
+              <% } %>
+            </div>
+            <div class="form-text text-danger d-none" id="solicitudAmbitoMensaje"></div>
+            <div class="form-text">Las opciones también dependen de la ubicación permitida para cada equipo.</div>
+          </fieldset>
 
           <div class="mb-3">
             <label for="solicitudCategoria" class="form-label">Categoria de practica *</label>
@@ -304,6 +327,9 @@
     var submitButton = document.getElementById('solicitudSubmitBtn');
     var form = document.getElementById('solicitudForm');
     var tipoPrestamoInput = document.getElementById('solicitudTipoPrestamo');
+    var ambitoOptions = document.getElementById('solicitudAmbitoOpciones');
+    var ambitoMessage = document.getElementById('solicitudAmbitoMensaje');
+    var tipoPrestamoInicial = <%- JSON.stringify(tipoPrestamoInicial || 'libre') %>;
     var categoriaInput = document.getElementById('solicitudCategoria');
     var justificacionInput = document.getElementById('solicitudJustificacion');
     var aceptarReglamentoInput = document.getElementById('solicitudAceptarReglamento');
@@ -631,6 +657,7 @@
 
     function updateSubmitAvailability() {
       var hasSchedule = Boolean(selectedScheduleKey);
+      var selectedAmbito = form.querySelector('input[name="ambito_prestamo"]:checked');
       var isClassLoan = tipoPrestamoInput && tipoPrestamoInput.value === 'clase';
       var modeAllowsSelectedSchedule =
         !selectedScheduleData ||
@@ -644,6 +671,7 @@
       var canSubmit =
         capacitacionOk &&
         hasSchedule &&
+        Boolean(selectedAmbito) &&
         modeAllowsSelectedSchedule &&
         hasCategoria &&
         hasJustificacion &&
@@ -690,7 +718,7 @@
       if (isClassLoan && !selectedScheduleData.permiteSolicitudClase) {
         statusElement.className = 'alert alert-warning';
         statusElement.textContent =
-          'La solicitud magistral/docente solo puede hacerse hasta ' +
+          'El préstamo en clase solo puede solicitarse hasta ' +
           loanWindows.maxMinutosSolicitudDespuesInicio +
           ' minutos después del inicio del bloque.';
         return;
@@ -698,25 +726,25 @@
       if (isClassLoan && !selectedScheduleData.permitePrestamoClase) {
         statusElement.className = 'alert alert-warning';
         statusElement.textContent =
-          'Este bloque no permite el préstamo magistral/docente con la anticipación de devolución configurada.';
+          'Este bloque no permite el préstamo en clase con la anticipación de devolución configurada.';
         return;
       }
       if (!isClassLoan && !selectedScheduleData.permiteSolicitudLibre) {
         statusElement.className = 'alert alert-warning';
-        statusElement.textContent = 'La práctica libre debe solicitarse antes de que inicie el horario.';
+        statusElement.textContent = 'El préstamo regular debe solicitarse antes de que inicie el horario.';
         return;
       }
 
       statusElement.className = selectedScheduleData.disponible ? 'alert alert-secondary' : 'alert alert-warning';
       statusElement.textContent = isClassLoan
-        ? 'Préstamo magistral/docente: solicita hasta ' +
+      ? 'Préstamo en clase: solicita hasta ' +
           loanWindows.maxMinutosSolicitudDespuesInicio +
           ' minutos después del inicio y devuelve máximo a las ' +
           selectedScheduleData.horaFinClase +
           ' (' +
           loanWindows.minutosAntesFinSegundoBloque +
           ' minutos antes del fin del segundo bloque).'
-        : 'Horario de práctica libre seleccionado.';
+        : 'Horario de préstamo regular seleccionado.';
       if (!selectedScheduleData.disponible) {
         statusElement.textContent +=
           ' El horario está ocupado; la solicitud se registrará en cola de espera.';
@@ -741,7 +769,7 @@
         button.innerHTML =
           '<div><strong>' + escapeHtml(slot.fecha) + '</strong></div>' +
           '<div>' + escapeHtml(slot.horaInicio) + ' - ' + escapeHtml(slot.horaFin) + (slot.disponible ? '' : ' (ocupado: se enviará a cola)') + '</div>' +
-          '<div class="small text-muted">Magistral/docente: hasta ' +
+          '<div class="small text-muted">En clase: hasta ' +
           loanWindows.maxMinutosSolicitudDespuesInicio +
           ' min después del inicio; devolución ' +
           loanWindows.minutosAntesFinSegundoBloque +
@@ -768,7 +796,15 @@
       clearScheduleSelection();
       resetCapacitacionBlock();
       form.classList.remove('was-validated');
-      if (tipoPrestamoInput) tipoPrestamoInput.value = 'libre';
+      if (tipoPrestamoInput) tipoPrestamoInput.value = tipoPrestamoInicial;
+      if (ambitoMessage) {
+        ambitoMessage.classList.add('d-none');
+        ambitoMessage.textContent = '';
+      }
+      form.querySelectorAll('input[name="ambito_prestamo"]').forEach(function(input) {
+        input.checked = false;
+        input.disabled = true;
+      });
       categoriaInput.value = '';
       justificacionInput.value = '';
       if (aceptarReglamentoInput) aceptarReglamentoInput.checked = false;
@@ -795,6 +831,37 @@
           data.disponibilidad && data.disponibilidad.reglasPrestamo
             ? data.disponibilidad.reglasPrestamo
             : loanWindows;
+        var classOption = tipoPrestamoInput
+          ? tipoPrestamoInput.querySelector('option[value="clase"]')
+          : null;
+        if (classOption) {
+          var classLoanAllowed = loanWindows.prestamoEquiposClase !== false;
+          classOption.hidden = !classLoanAllowed;
+          classOption.disabled = !classLoanAllowed;
+          if (!classLoanAllowed && tipoPrestamoInput.value === 'clase') {
+            tipoPrestamoInput.value = 'libre';
+          }
+        }
+        var itemLocation = data.disponibilidad?.equipo?.ubicacion_prestamo || {};
+        var enabledLocations = {
+          interno:
+            loanWindows.prestamoEquiposInterno !== false && itemLocation.dentro !== false,
+          externo: loanWindows.prestamoEquiposExterno !== false && Boolean(itemLocation.fuera),
+        };
+        var availableLocationInputs = [];
+        form.querySelectorAll('input[name="ambito_prestamo"]').forEach(function(input) {
+          var enabled = Boolean(enabledLocations[input.value]);
+          input.disabled = !enabled;
+          input.closest('.form-check').classList.toggle('d-none', !enabled);
+          if (enabled) availableLocationInputs.push(input);
+        });
+        if (availableLocationInputs.length) {
+          if (ambitoMessage) ambitoMessage.classList.add('d-none');
+        } else if (ambitoMessage) {
+          ambitoMessage.textContent =
+            'Este equipo no tiene una ubicación de préstamo habilitada por el laboratorio.';
+          ambitoMessage.classList.remove('d-none');
+        }
         statusElement.className = capacitacionOk ? 'alert alert-secondary' : statusElement.className;
         if (capacitacionOk) {
           statusElement.textContent = data.disponibilidad && data.disponibilidad.mensaje
@@ -829,6 +896,9 @@
         applyScheduleSelection();
         updateSubmitAvailability();
       });
+    }
+    if (ambitoOptions) {
+      ambitoOptions.addEventListener('change', updateSubmitAvailability);
     }
     if (justificacionInput) justificacionInput.addEventListener('input', updateSubmitAvailability);
     if (aceptarReglamentoInput) aceptarReglamentoInput.addEventListener('change', updateSubmitAvailability);
@@ -891,6 +961,7 @@
             fechaInicio: fechaInicioInput.value,
             fechaFin: fechaFinInput.value,
             tipo_prestamo: tipoPrestamoInput ? tipoPrestamoInput.value : 'libre',
+            ambito_prestamo: form.querySelector('input[name="ambito_prestamo"]:checked')?.value || '',
             categoria_practica: categoriaInput.value,
             justificacion: justificacionInput.value,
             firma_digital: signatureDataUrl,
@@ -916,7 +987,7 @@
       submitButton.disabled = true;
       submitButton.textContent = 'Enviar solicitud';
       clearScheduleSelection();
-      if (tipoPrestamoInput) tipoPrestamoInput.value = 'libre';
+      if (tipoPrestamoInput) tipoPrestamoInput.value = tipoPrestamoInicial;
       if (aceptarReglamentoInput) aceptarReglamentoInput.checked = false;
       resetSignatureInputs();
       form.classList.remove('was-validated');
