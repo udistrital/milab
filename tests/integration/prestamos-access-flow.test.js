@@ -53,7 +53,7 @@ function loadPrestamosApp({ user, access }) {
   });
 }
 
-test('prestamos root renders the dashboard with cards and quick links for every role', async () => {
+test('prestamos root sends students to laboratory search and keeps dashboards for other roles', async () => {
   let loaded = loadPrestamosApp({
     user: createUser({ tipo: 'estudiante', roles: ['estudiante'] }),
     access: { blocked: false, role: 'estudiante' },
@@ -61,14 +61,8 @@ test('prestamos root renders the dashboard with cards and quick links for every 
 
   try {
     const student = await request(loaded.app).get('/');
-    assert.equal(student.status, 200);
-    assert.equal(student.body.view, 'home/prestamos/dashboard');
-    assert.ok(Array.isArray(student.body.locals.moduleCards));
-    assert.ok(Array.isArray(student.body.locals.quickLinks));
-    assert.ok(
-      student.body.locals.moduleCards.some((card) => card.href === '/milab/prestamos/solicitar'),
-      'estudiante ve tarjeta Solicitar equipo en dashboard'
-    );
+    assert.equal(student.status, 302);
+    assert.equal(student.headers.location, '/milab/prestamos/solicitar');
   } finally {
     loaded.restore();
   }

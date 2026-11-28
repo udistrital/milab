@@ -546,7 +546,7 @@ test('prestamos exige practica y asignatura configuradas para practicas docentes
   }
 });
 
-test('prestamos renders role-aware dashboards at root', async () => {
+test('prestamos routes students to laboratory search and keeps role-aware dashboards for others', async () => {
   const loaded = loadRouteWithAccess({ blocked: false, role: null, allowedFacultyIds: [] });
   const roles = ['estudiante', 'docente', 'monitor', 'coordinador', 'admin'];
 
@@ -554,6 +554,11 @@ test('prestamos renders role-aware dashboards at root', async () => {
     for (const role of roles) {
       const app = buildApp(loaded.route, { tipo: role, roles: [role] });
       const response = await request(app).get('/');
+      if (role === 'estudiante') {
+        assert.equal(response.status, 302);
+        assert.equal(response.headers.location, '/milab/prestamos/solicitar');
+        continue;
+      }
       assert.equal(response.status, 200, `status 200 para rol ${role}`);
       const payload = JSON.parse(response.text);
       assert.equal(

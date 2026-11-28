@@ -1806,6 +1806,9 @@ router.get('/', async function (req, res) {
       });
     }
   }
+  if (roles.includes('estudiante')) {
+    return res.redirect('/milab/prestamos/solicitar');
+  }
   return renderPrestamosDashboard(req, res);
 });
 
@@ -10126,8 +10129,10 @@ async function fetchUalLoanConfigurationByNames(facultad, laboratorio) {
       FROM ual u
       JOIN dependencia_facultad f
         ON f.dependencia_facultad_id = u.facultad_id
-      WHERE UPPER(f.nombre) = UPPER($1)
-        AND UPPER(u.nombre) = UPPER($2)
+      WHERE TRANSLATE(UPPER(BTRIM(f.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+            TRANSLATE(UPPER(BTRIM($1)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+        AND TRANSLATE(UPPER(BTRIM(u.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+            TRANSLATE(UPPER(BTRIM($2)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
       LIMIT 1
     `,
     [facultad, laboratorio]
@@ -10179,8 +10184,10 @@ async function fetchByRequestLoanOptions(facultad, laboratorio, roles = []) {
        AND activacion.estado_activacion = TRUE
       WHERE u.activo = TRUE
         AND f.activo = TRUE
-        AND UPPER(f.nombre) = UPPER($1)
-        AND UPPER(u.nombre) = UPPER($2)
+        AND TRANSLATE(UPPER(BTRIM(f.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+            TRANSLATE(UPPER(BTRIM($1)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+        AND TRANSLATE(UPPER(BTRIM(u.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+            TRANSLATE(UPPER(BTRIM($2)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
       LIMIT 1
     `,
     [facultad, laboratorio]

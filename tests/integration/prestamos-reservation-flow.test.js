@@ -462,6 +462,7 @@ test('prestamos lists only activated faculty and laboratories for student reques
 });
 
 test('QR loan request returns the student to the prestamos home with its configured options', async () => {
+  const optionQueries = [];
   const loaded = loadReservationApp({
     queryImpl: async (sql) => {
       if (sql.includes('bloqueos_recibo_pago')) {
@@ -469,6 +470,7 @@ test('QR loan request returns the student to the prestamos home with its configu
       }
 
       if (sql.includes('practica_libre_activa')) {
+        optionQueries.push(sql);
         return {
           rows: [
             {
@@ -490,12 +492,14 @@ test('QR loan request returns the student to the prestamos home with its configu
     assert.match(legacyQr.headers.location, /^\/milab\/prestamos\?/);
 
     const response = await request(loaded.app).get(
-      '/?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica&origen=by_request'
+      '/?facultad=Facultad%20de%20Tecnolog%C3%ADa&laboratorio=Laboratorio%20de%20F%C3%ADsica&origen=by_request'
     );
 
     assert.equal(response.status, 200);
     assert.equal(response.body.view, 'home/prestamos/solicitudes/solicitar-opciones');
     assert.equal(response.body.locals.bloqueoReciboPago, true);
+    assert.match(optionQueries[0], /TRANSLATE\(UPPER\(BTRIM\(u\.nombre\)\)/);
+    assert.match(optionQueries[0], /TRANSLATE\(UPPER\(BTRIM\(f\.nombre\)\)/);
     assert.deepEqual(
       response.body.locals.solicitudOpciones.map((opcion) => opcion.titulo),
       ['Préstamos de equipos', 'Práctica libre']
