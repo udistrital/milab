@@ -550,6 +550,45 @@ test('QR loan request hides practice cards when their schedules are not enabled'
   }
 });
 
+test('QR loan request identifies the active UAL by its stable alphanumeric code', async () => {
+  const lookupQueries = [];
+  const loaded = loadReservationApp({
+    queryImpl: async (sql, params) => {
+      if (sql.includes('practica_libre_activa')) {
+        lookupQueries.push({ sql, params });
+        return {
+          rows: [
+            {
+              facultad: 'Facultad de Tecnologia',
+              laboratorio: 'Laboratorio de Fisica',
+              prestamo_equipos_clase: true,
+              prestamo_equipos_interno: true,
+              prestamo_equipos_externo: false,
+              practica_libre_activa: false,
+            },
+          ],
+        };
+      }
+    },
+  });
+
+  try {
+    const response = await request(loaded.app).get('/?ual=UAL-3F&origen=by_request');
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.view, 'home/prestamos/solicitudes/solicitar-opciones');
+    assert.equal(response.body.locals.laboratorioActivo, true);
+    assert.deepEqual(
+      response.body.locals.solicitudOpciones.map((opcion) => opcion.titulo),
+      ['Préstamos de equipos']
+    );
+    assert.match(lookupQueries[0].sql, /u\.ual_id = \$3::integer/);
+    assert.equal(lookupQueries[0].params[2], 123);
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('by-request options expose docente practice only to docente accounts', async () => {
   const loaded = loadReservationApp({
     user: { tipo: 'docente', roles: ['docente'] },

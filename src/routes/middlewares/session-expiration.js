@@ -28,12 +28,18 @@ function resolveByRequestLoanReturnTo(value) {
 
   const facultad = String(url.searchParams.get('facultad') || '').trim();
   const laboratorio = String(url.searchParams.get('laboratorio') || '').trim();
-  if (!facultad || !laboratorio) return '';
+  const ualCode = String(url.searchParams.get('ual') || '')
+    .trim()
+    .toUpperCase();
+  if (ualCode ? !/^UAL-[0-9A-Z]+$/.test(ualCode) : !facultad || !laboratorio) return '';
 
-  const params = new URLSearchParams({
-    facultad,
-    laboratorio,
-  });
+  const params = new URLSearchParams();
+  if (ualCode) {
+    params.set('ual', ualCode);
+  } else {
+    params.set('facultad', facultad);
+    params.set('laboratorio', laboratorio);
+  }
   if (isLegacyLoanRequest) {
     params.set('auto_consultar', '1');
   }

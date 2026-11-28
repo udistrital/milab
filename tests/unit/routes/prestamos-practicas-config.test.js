@@ -287,6 +287,26 @@ test('prestamos expone helpers privados para configuracion dinamica de practicas
   }
 });
 
+test('QR by-request uses the stable UAL code instead of accented names', () => {
+  const loaded = loadRoute();
+
+  try {
+    assert.equal(
+      loaded.route.__private.buildByRequestLoanPath({
+        ualId: 123,
+        facultad: 'Facultad de Tecnología',
+        laboratorio: 'Laboratorio de Física',
+      }),
+      '/prestamos?origen=by_request&ual=UAL-3F'
+    );
+    assert.equal(loaded.route.__private.decodePublicUalCode('UAL-3F'), 123);
+    assert.equal(loaded.route.__private.decodePublicUalCode('UAL-0'), null);
+    assert.equal(loaded.route.__private.decodePublicUalCode('UAL-!'), null);
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('prestamos calcula estadisticas del dashboard limitadas al laboratorio', async () => {
   const queries = [];
   const totals = [2, 3, 5, 7];

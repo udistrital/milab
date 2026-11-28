@@ -81,6 +81,17 @@ test('expired root QR sessions return to the prestamos landing page after Micros
   assert.match(decodeURIComponent(res.location), /origen=by_request/);
 });
 
+test('expired QR sessions preserve the stable UAL code through Microsoft authentication', () => {
+  const {
+    resolveByRequestLoanReturnTo,
+  } = require('../../../src/routes/middlewares/session-expiration');
+
+  assert.equal(
+    resolveByRequestLoanReturnTo('/milab/prestamos?ual=UAL-3F&origen=by_request'),
+    '/milab/prestamos?ual=UAL-3F&origen=by_request'
+  );
+});
+
 test('by-request login return targets reject external or unrelated routes', () => {
   const {
     resolveByRequestLoanReturnTo,

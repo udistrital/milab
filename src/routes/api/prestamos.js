@@ -1767,6 +1767,8 @@ router.get('/', async function (req, res) {
   if (roles.includes('estudiante') && sanitizeText(req.query.origen) === 'by_request') {
     const facultad = sanitizeText(req.query.facultad);
     const laboratorio = sanitizeText(req.query.laboratorio);
+    const ualCode = sanitizeText(req.query.ual);
+    const ualId = decodePublicUalCode(ualCode);
     try {
       const usuario = await fetchSessionUsuario(req);
       if (!usuario) {
@@ -1774,8 +1776,8 @@ router.get('/', async function (req, res) {
       }
       const estadoSanciones = await fetchStudentSanctionsStatus(usuario.id);
       const options =
-        facultad && laboratorio
-          ? await fetchByRequestLoanOptions(facultad, laboratorio, roles)
+        ualId || (!ualCode && facultad && laboratorio)
+          ? await fetchByRequestLoanOptions(facultad, laboratorio, roles, ualId)
           : {
               facultad,
               laboratorio,
@@ -1788,7 +1790,7 @@ router.get('/', async function (req, res) {
         sancionesActivas: estadoSanciones.total,
         bloqueoReciboPago: estadoSanciones.bloqueaReciboPago,
         errorMessage:
-          !facultad || !laboratorio
+          !ualCode && (!facultad || !laboratorio)
             ? 'El código QR no contiene la facultad y el laboratorio requeridos.'
             : options.laboratorioActivo
               ? ''
@@ -7166,12 +7168,31 @@ function getMilabAppUrlFromRequest(req) {
 }
 
 function buildByRequestLoanPath(laboratorio) {
-  const params = new URLSearchParams({
-    facultad: sanitizeText(laboratorio?.facultad),
-    laboratorio: sanitizeText(laboratorio?.laboratorio),
-    origen: 'by_request',
-  });
+  const ualCode = encodePublicUalCode(laboratorio?.ualId);
+  const params = new URLSearchParams({ origen: 'by_request' });
+  if (ualCode) {
+    params.set('ual', ualCode);
+  } else {
+    params.set('facultad', sanitizeText(laboratorio?.facultad));
+    params.set('laboratorio', sanitizeText(laboratorio?.laboratorio));
+  }
   return `/prestamos?${params.toString()}`;
+}
+
+function encodePublicUalCode(ualId) {
+  const id = Number(ualId);
+  return Number.isSafeInteger(id) && id > 0 ? `UAL-${id.toString(36).toUpperCase()}` : '';
+}
+
+function decodePublicUalCode(value) {
+  const code = String(value || '')
+    .trim()
+    .toUpperCase();
+  const match = /^UAL-([0-9A-Z]+)$/.exec(code);
+  if (!match) return null;
+
+  const id = Number.parseInt(match[1], 36);
+  return Number.isSafeInteger(id) && id > 0 && encodePublicUalCode(id) === code ? id : null;
 }
 
 async function fetchUserNotificationProfile(userId) {
@@ -10141,7 +10162,7 @@ async function fetchUalLoanConfigurationByNames(facultad, laboratorio) {
   return ualId ? fetchUalLoanConfiguration(ualId) : null;
 }
 
-async function fetchByRequestLoanOptions(facultad, laboratorio, roles = []) {
+async function fetchByRequestLoanOptions(facultad, laboratorio, roles = [], ualId = null) {
   const result = await pool.query(
     `
       SELECT
@@ -10184,13 +10205,19 @@ async function fetchByRequestLoanOptions(facultad, laboratorio, roles = []) {
        AND activacion.estado_activacion = TRUE
       WHERE u.activo = TRUE
         AND f.activo = TRUE
-        AND TRANSLATE(UPPER(BTRIM(f.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
-            TRANSLATE(UPPER(BTRIM($1)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
-        AND TRANSLATE(UPPER(BTRIM(u.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
-            TRANSLATE(UPPER(BTRIM($2)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+        AND (
+          ($3::integer IS NOT NULL AND u.ual_id = $3::integer)
+          OR (
+            $3::integer IS NULL
+            AND TRANSLATE(UPPER(BTRIM(f.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+                TRANSLATE(UPPER(BTRIM($1)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+            AND TRANSLATE(UPPER(BTRIM(u.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+                TRANSLATE(UPPER(BTRIM($2)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+          )
+        )
       LIMIT 1
     `,
-    [facultad, laboratorio]
+    [facultad, laboratorio, ualId]
   );
   const activeUal = result.rows[0] || null;
   const selectedFacultad = activeUal?.facultad || facultad;
@@ -11934,11 +11961,14 @@ router.get('/solicitar', requireSolicitudesAuthorized, async function (req, res)
   const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
   const esEstudiante = roles.includes('estudiante');
   if (isQrRequest && esEstudiante) {
-    const params = new URLSearchParams({
-      facultad: selectedFacultad,
-      laboratorio: selectedLaboratorio,
-      origen: 'by_request',
-    });
+    const params = new URLSearchParams({ origen: 'by_request' });
+    const ualCode = sanitizeText(req.query.ual);
+    if (ualCode) {
+      params.set('ual', ualCode);
+    } else {
+      params.set('facultad', selectedFacultad);
+      params.set('laboratorio', selectedLaboratorio);
+    }
     return res.redirect(`/milab/prestamos?${params.toString()}`);
   }
 
@@ -20500,6 +20530,9 @@ router.__private = {
   buildSalaScheduleTemplateBuffer,
   buildLaboratoryManagementModules,
   buildLaboratoryCarouselHref,
+  buildByRequestLoanPath,
+  encodePublicUalCode,
+  decodePublicUalCode,
   buildSalaPayload,
   buildSalaPayloadFromRequest,
   validateSalaPayload,
