@@ -2,6 +2,7 @@ const { getSessionPolicy, startSessionLifetime } = require('../../libs/session-p
 
 const SESSION_HOME = '/milab/';
 const LOAN_REQUEST_PATH = '/milab/prestamos/solicitar';
+const LOAN_HOME_PATH = '/milab/prestamos';
 
 function resolveByRequestLoanReturnTo(value) {
   const raw = String(value || '').trim();
@@ -14,11 +15,13 @@ function resolveByRequestLoanReturnTo(value) {
     return '';
   }
 
+  const isLegacyLoanRequest = url.pathname === LOAN_REQUEST_PATH;
+  const isLoanHomeRequest = url.pathname === LOAN_HOME_PATH;
   if (
     url.origin !== 'https://milab.invalid' ||
-    url.pathname !== LOAN_REQUEST_PATH ||
+    (!isLegacyLoanRequest && !isLoanHomeRequest) ||
     url.searchParams.get('origen') !== 'by_request' ||
-    url.searchParams.get('auto_consultar') !== '1'
+    (isLegacyLoanRequest && url.searchParams.get('auto_consultar') !== '1')
   ) {
     return '';
   }
@@ -30,10 +33,12 @@ function resolveByRequestLoanReturnTo(value) {
   const params = new URLSearchParams({
     facultad,
     laboratorio,
-    auto_consultar: '1',
-    origen: 'by_request',
   });
-  return `${LOAN_REQUEST_PATH}?${params.toString()}`;
+  if (isLegacyLoanRequest) {
+    params.set('auto_consultar', '1');
+  }
+  params.set('origen', 'by_request');
+  return `${url.pathname}?${params.toString()}`;
 }
 
 function wantsSessionJson(req) {

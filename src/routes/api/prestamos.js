@@ -1760,10 +1760,52 @@ async function renderPrestamosDashboard(req, res) {
   }
 }
 
-router.get('/', function (req, res) {
+router.get('/', async function (req, res) {
   const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
   if (!roles.length) {
     return res.redirect('/milab/auth/login');
+  }
+  if (roles.includes('estudiante') && sanitizeText(req.query.origen) === 'by_request') {
+    const facultad = sanitizeText(req.query.facultad);
+    const laboratorio = sanitizeText(req.query.laboratorio);
+    try {
+      const usuario = await fetchSessionUsuario(req);
+      if (!usuario) {
+        throw new Error('No fue posible identificar al estudiante para cargar el QR.');
+      }
+      const estadoSanciones = await fetchStudentSanctionsStatus(usuario.id);
+      const options =
+        facultad && laboratorio
+          ? await fetchByRequestLoanOptions(facultad, laboratorio)
+          : {
+              facultad,
+              laboratorio,
+              solicitudOpciones: [],
+              laboratorioActivo: false,
+            };
+
+      return res.render('home/prestamos/solicitudes/solicitar-opciones', {
+        ...options,
+        sancionesActivas: estadoSanciones.total,
+        bloqueoReciboPago: estadoSanciones.bloqueaReciboPago,
+        errorMessage:
+          !facultad || !laboratorio
+            ? 'El código QR no contiene la facultad y el laboratorio requeridos.'
+            : options.laboratorioActivo
+              ? ''
+              : 'Este laboratorio no tiene los préstamos activos o ya no está disponible.',
+      });
+    } catch (error) {
+      console.error('Error cargando opciones de préstamo desde QR:', error);
+      return res.render('home/prestamos/solicitudes/solicitar-opciones', {
+        facultad,
+        laboratorio,
+        solicitudOpciones: [],
+        sancionesActivas: 0,
+        bloqueoReciboPago: false,
+        errorMessage: 'No fue posible cargar las opciones del laboratorio. Intenta nuevamente.',
+      });
+    }
   }
   return renderPrestamosDashboard(req, res);
 });
@@ -4641,6 +4683,9 @@ function buildSalaPayload(body = {}) {
     equipos_nombres: sanitizeText(body.equipos_nombres),
     permite_practica_libre: toBoolean(body.permite_practica_libre),
     permite_practica_docente: toBoolean(body.permite_practica_docente),
+    prestamo_equipos_clase:
+      body.prestamo_equipos_clase === undefined ? true : toBoolean(body.prestamo_equipos_clase),
+    prestamo_equipos_ambito: sanitizeText(body.prestamo_equipos_ambito || 'ambos'),
     formato_practica_libre: sanitizeText(body.formato_practica_libre),
     formato_practica_docente: sanitizeText(body.formato_practica_docente),
     activo: body.activo === undefined ? true : toBoolean(body.activo),
@@ -4721,6 +4766,10 @@ function validateSalaPayload(payload) {
   }
 
   if (payload.modo_ual_info) {
+    if (!['interno', 'externo', 'ambos'].includes(payload.prestamo_equipos_ambito)) {
+      return 'El alcance del prestamo de equipos no es valido.';
+    }
+
     const requestDelay = Number(payload.max_minutos_solicitud_despues_inicio);
     if (!Number.isInteger(requestDelay) || requestDelay < 1 || requestDelay > 60) {
       return 'El maximo para solicitar despues del inicio debe ser un numero entero entre 1 y 60.';
@@ -4749,7 +4798,9 @@ async function fetchUalLoanConfiguration(ualId, executor = pool) {
           cantidad_bancos,
           capacidad_por_banco,
           max_minutos_solicitud_despues_inicio,
-          minutos_antes_fin_segundo_bloque
+          minutos_antes_fin_segundo_bloque,
+          prestamo_equipos_clase,
+          prestamo_equipos_ambito
         FROM prestamo_ual_configuracion
         WHERE ual_id = $1
         LIMIT 1
@@ -4775,6 +4826,15 @@ async function upsertUalLoanConfiguration(executor, ualId, payload) {
   const cantidadBancos = hasBanks ? Number(quantityRaw || 0) : 0;
   const capacidadPorBanco = hasBanks ? Number(payload?.capacidad_por_banco || 0) : 0;
   const windows = getUalPracticeLoanWindows(payload);
+  const prestamoEquiposClase =
+    payload?.prestamo_equipos_clase === undefined
+      ? true
+      : Boolean(payload.prestamo_equipos_clase);
+  const prestamoEquiposAmbito = ['interno', 'externo', 'ambos'].includes(
+    payload?.prestamo_equipos_ambito
+  )
+    ? payload.prestamo_equipos_ambito
+    : 'ambos';
 
   await executor.query(
     `
@@ -4785,9 +4845,11 @@ async function upsertUalLoanConfiguration(executor, ualId, payload) {
         capacidad_por_banco,
         max_minutos_solicitud_despues_inicio,
         minutos_antes_fin_segundo_bloque,
+        prestamo_equipos_clase,
+        prestamo_equipos_ambito,
         fecha_modificacion
       )
-      VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CURRENT_TIMESTAMP)
       ON CONFLICT (ual_id)
       DO UPDATE SET
         tiene_bancos = EXCLUDED.tiene_bancos,
@@ -4795,6 +4857,8 @@ async function upsertUalLoanConfiguration(executor, ualId, payload) {
         capacidad_por_banco = EXCLUDED.capacidad_por_banco,
         max_minutos_solicitud_despues_inicio = EXCLUDED.max_minutos_solicitud_despues_inicio,
         minutos_antes_fin_segundo_bloque = EXCLUDED.minutos_antes_fin_segundo_bloque,
+        prestamo_equipos_clase = EXCLUDED.prestamo_equipos_clase,
+        prestamo_equipos_ambito = EXCLUDED.prestamo_equipos_ambito,
         fecha_modificacion = CURRENT_TIMESTAMP
     `,
     [
@@ -4804,6 +4868,8 @@ async function upsertUalLoanConfiguration(executor, ualId, payload) {
       Number.isInteger(capacidadPorBanco) ? capacidadPorBanco : 0,
       windows.maxMinutosSolicitudDespuesInicio,
       windows.minutosAntesFinSegundoBloque,
+      prestamoEquiposClase,
+      prestamoEquiposAmbito,
     ]
   );
 }
@@ -7064,10 +7130,9 @@ function buildByRequestLoanPath(laboratorio) {
   const params = new URLSearchParams({
     facultad: sanitizeText(laboratorio?.facultad),
     laboratorio: sanitizeText(laboratorio?.laboratorio),
-    auto_consultar: '1',
     origen: 'by_request',
   });
-  return `/prestamos/solicitar?${params.toString()}`;
+  return `/prestamos?${params.toString()}`;
 }
 
 async function fetchUserNotificationProfile(userId) {
@@ -10016,6 +10081,76 @@ async function fetchStudentSanctionsStatus(usuarioId) {
   };
 }
 
+async function fetchByRequestLoanOptions(facultad, laboratorio) {
+  const result = await pool.query(
+    `
+      SELECT
+        f.nombre AS facultad,
+        u.nombre AS laboratorio,
+        EXISTS (
+          SELECT 1
+          FROM sala s
+          JOIN horario_sala hs
+            ON hs.sala_id = s.id
+           AND hs.activo = TRUE
+           AND hs.tipo_practica = 'libre'
+           AND (hs.fecha IS NULL OR hs.fecha >= CURRENT_DATE)
+          WHERE s.ual_id = u.ual_id
+            AND s.activo = TRUE
+            AND s.permite_practica_libre = TRUE
+        ) AS practica_libre_activa
+      FROM ual u
+      JOIN dependencia_facultad f
+        ON f.dependencia_facultad_id = u.facultad_id
+      JOIN prestamo_activacion_laboratorio activacion
+        ON activacion.ual_id = u.ual_id
+       AND activacion.estado_activacion = TRUE
+      WHERE u.activo = TRUE
+        AND f.activo = TRUE
+        AND UPPER(f.nombre) = UPPER($1)
+        AND UPPER(u.nombre) = UPPER($2)
+      LIMIT 1
+    `,
+    [facultad, laboratorio]
+  );
+  const activeUal = result.rows[0] || null;
+  const selectedFacultad = activeUal?.facultad || facultad;
+  const selectedLaboratorio = activeUal?.laboratorio || laboratorio;
+  const params = new URLSearchParams({
+    facultad: selectedFacultad,
+    laboratorio: selectedLaboratorio,
+  }).toString();
+  const solicitudOpciones = [];
+
+  if (activeUal) {
+    solicitudOpciones.push({
+      titulo: 'Préstamos de equipos',
+      descripcion: 'Solicita y gestiona el préstamo de equipos de laboratorio.',
+      icono: 'bi-microscope',
+      tono: 'equipos',
+      accion: 'Solicitar préstamo',
+      href: `/milab/prestamos/solicitar/consultar?${params}&origen=by_request`,
+    });
+  }
+  if (activeUal?.practica_libre_activa) {
+    solicitudOpciones.push({
+      titulo: 'Práctica libre',
+      descripcion: 'Reserva un espacio de laboratorio para trabajo autónomo y apoyo académico.',
+      icono: 'bi-flask',
+      tono: 'practica',
+      accion: 'Reservar práctica',
+      href: `/milab/prestamos/practicas/solicitar?${params}`,
+    });
+  }
+
+  return {
+    facultad: selectedFacultad,
+    laboratorio: selectedLaboratorio,
+    solicitudOpciones,
+    laboratorioActivo: Boolean(activeUal),
+  };
+}
+
 async function fetchGlobalLoanPracticeParameters() {
   try {
     const result = await pool.query(
@@ -11682,6 +11817,15 @@ router.get('/solicitar', requireSolicitudesAuthorized, async function (req, res)
   const isQrRequest = sanitizeText(req.query.origen) === 'by_request';
   const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
   const esEstudiante = roles.includes('estudiante');
+  if (isQrRequest && esEstudiante) {
+    const params = new URLSearchParams({
+      facultad: selectedFacultad,
+      laboratorio: selectedLaboratorio,
+      origen: 'by_request',
+    });
+    return res.redirect(`/milab/prestamos?${params.toString()}`);
+  }
+
   let estadoSanciones = { total: 0, bloqueaReciboPago: false };
   let estadoSancionesResuelto = !esEstudiante;
   try {
@@ -11695,89 +11839,13 @@ router.get('/solicitar', requireSolicitudesAuthorized, async function (req, res)
     }
     const sancionesActivas = estadoSanciones.total;
     if (isQrRequest && selectedFacultad && selectedLaboratorio) {
-      const ualResult = await pool.query(
-        `
-          SELECT
-            u.ual_id,
-            f.nombre AS facultad,
-            u.nombre AS laboratorio,
-            EXISTS (
-              SELECT 1
-              FROM sala s
-              JOIN horario_sala hs
-                ON hs.sala_id = s.id
-               AND hs.activo = TRUE
-               AND hs.tipo_practica = 'libre'
-               AND (hs.fecha IS NULL OR hs.fecha >= CURRENT_DATE)
-              WHERE s.ual_id = u.ual_id
-                AND s.activo = TRUE
-                AND s.permite_practica_libre = TRUE
-            ) AS practica_libre_activa,
-            EXISTS (
-              SELECT 1
-              FROM sala s
-              JOIN horario_sala hs
-                ON hs.sala_id = s.id
-               AND hs.activo = TRUE
-               AND hs.tipo_practica = 'docente'
-               AND (hs.fecha IS NULL OR hs.fecha >= CURRENT_DATE)
-              WHERE s.ual_id = u.ual_id
-                AND s.activo = TRUE
-                AND s.permite_practica_docente = TRUE
-            ) AS clase_magistral_activa
-          FROM ual u
-          JOIN dependencia_facultad f
-            ON f.dependencia_facultad_id = u.facultad_id
-          JOIN prestamo_activacion_laboratorio activacion
-            ON activacion.ual_id = u.ual_id
-           AND activacion.estado_activacion = TRUE
-          WHERE u.activo = TRUE
-            AND f.activo = TRUE
-            AND UPPER(f.nombre) = UPPER($1)
-            AND UPPER(u.nombre) = UPPER($2)
-          LIMIT 1
-        `,
-        [selectedFacultad, selectedLaboratorio]
-      );
-      const activeUal = ualResult.rows[0] || null;
-      const params = new URLSearchParams({
-        facultad: activeUal?.facultad || selectedFacultad,
-        laboratorio: activeUal?.laboratorio || selectedLaboratorio,
-      }).toString();
-      const solicitudOpciones = [];
-
-      if (activeUal?.practica_libre_activa) {
-        solicitudOpciones.push({
-          titulo: 'Practica libre',
-          descripcion: 'Reserva una sala y un horario para realizar una practica libre.',
-          icono: 'bi-people',
-          href: `/milab/prestamos/practicas/solicitar?${params}`,
-        });
-      }
-      if (activeUal) {
-        solicitudOpciones.push({
-          titulo: 'Prestamo de equipos',
-          descripcion: 'Consulta los equipos disponibles para una practica libre.',
-          icono: 'bi-tools',
-          href: `/milab/prestamos/solicitar/consultar?${params}&tipo_prestamo=libre&origen=by_request`,
-        });
-      }
-      if (activeUal?.clase_magistral_activa) {
-        solicitudOpciones.push({
-          titulo: 'Prestamo en clase magistral',
-          descripcion: 'Solicita equipos para una practica docente o clase magistral.',
-          icono: 'bi-easel',
-          href: `/milab/prestamos/solicitar/consultar?${params}&tipo_prestamo=clase&origen=by_request`,
-        });
-      }
+      const options = await fetchByRequestLoanOptions(selectedFacultad, selectedLaboratorio);
 
       return res.render('home/prestamos/solicitudes/solicitar-opciones', {
-        facultad: activeUal?.facultad || selectedFacultad,
-        laboratorio: activeUal?.laboratorio || selectedLaboratorio,
-        solicitudOpciones,
+        ...options,
         sancionesActivas,
         bloqueoReciboPago: estadoSanciones.bloqueaReciboPago,
-        errorMessage: activeUal
+        errorMessage: options.laboratorioActivo
           ? ''
           : 'Este laboratorio no tiene los prestamos activos o ya no esta disponible.',
       });

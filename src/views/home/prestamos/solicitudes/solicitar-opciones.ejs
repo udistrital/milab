@@ -1,11 +1,156 @@
 <%- include('../../../partials/header'); -%>
 
+<style>
+  .loan-choice-header {
+    text-align: center;
+    margin: 20px auto 42px;
+  }
+  .loan-choice-header h1 {
+    color: #10233f;
+    font-size: clamp(2rem, 4vw, 3rem);
+    font-weight: 800;
+    margin-bottom: 8px;
+  }
+  .loan-choice-header p {
+    color: #64748b;
+    font-size: clamp(1.1rem, 2.2vw, 1.65rem);
+    margin-bottom: 14px;
+  }
+  .loan-choice-lab {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 14px;
+    border: 1px solid #dbe4ef;
+    border-radius: 999px;
+    color: #334155;
+    font-size: 0.9rem;
+    background: #f8fafc;
+  }
+  .loan-choice-card {
+    height: 100%;
+    min-height: 430px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding: 34px clamp(22px, 4vw, 48px);
+    border: 2px solid;
+    border-radius: 26px;
+    background: #fff;
+    box-shadow: 0 12px 24px rgba(15, 23, 42, 0.08);
+    transition:
+      transform 0.18s ease,
+      box-shadow 0.18s ease;
+  }
+  .loan-choice-card:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 18px 32px rgba(15, 23, 42, 0.13);
+  }
+  .loan-choice-card--equipos {
+    border-color: #83baff;
+    background:
+      radial-gradient(circle at 100% 0, rgba(96, 165, 250, 0.14) 0 120px, transparent 121px),
+      #fff;
+  }
+  .loan-choice-card--practica {
+    border-color: #98ddb2;
+    background:
+      radial-gradient(circle at 100% 0, rgba(74, 222, 128, 0.13) 0 120px, transparent 121px),
+      #fff;
+  }
+  .loan-choice-icon {
+    min-height: 156px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: clamp(6rem, 12vw, 8rem);
+    line-height: 1;
+    margin-bottom: 16px;
+  }
+  .loan-choice-card--equipos .loan-choice-icon {
+    color: #1762ad;
+    text-shadow: 3px 4px 0 rgba(59, 130, 246, 0.18);
+  }
+  .loan-choice-card--practica .loan-choice-icon {
+    color: #1aa85a;
+    text-shadow: 3px 4px 0 rgba(34, 197, 94, 0.16);
+  }
+  .loan-choice-card h2 {
+    color: #10233f;
+    font-size: clamp(1.6rem, 3vw, 2.2rem);
+    font-weight: 800;
+    margin-bottom: 16px;
+  }
+  .loan-choice-card p {
+    color: #475569;
+    font-size: 1.15rem;
+    line-height: 1.5;
+    max-width: 420px;
+    min-height: 82px;
+    margin-bottom: 24px;
+  }
+  .loan-choice-action {
+    width: 100%;
+    max-width: 420px;
+    margin-top: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    border: 0;
+    border-radius: 999px;
+    padding: 14px 22px;
+    color: #fff;
+    font-size: 1.2rem;
+    font-weight: 700;
+    text-decoration: none;
+    box-shadow: 0 6px 12px rgba(15, 23, 42, 0.14);
+    transition:
+      filter 0.15s ease,
+      transform 0.15s ease;
+  }
+  .loan-choice-action:hover {
+    color: #fff;
+    filter: brightness(1.08);
+    transform: translateY(-1px);
+  }
+  .loan-choice-card--equipos .loan-choice-action {
+    background: linear-gradient(100deg, #2588e8, #1762bd);
+  }
+  .loan-choice-card--practica .loan-choice-action {
+    background: linear-gradient(100deg, #20ae66, #11884e);
+  }
+  @media (max-width: 575.98px) {
+    .loan-choice-card {
+      min-height: 380px;
+      padding-top: 26px;
+      padding-bottom: 26px;
+    }
+    .loan-choice-icon {
+      min-height: 120px;
+      font-size: 6rem;
+    }
+    .loan-choice-card p {
+      min-height: 0;
+      font-size: 1rem;
+    }
+    .loan-choice-action {
+      font-size: 1rem;
+    }
+  }
+</style>
+
 <main class="container app-page-shell">
-  <section class="app-page-header">
-    <h1 class="app-page-title">¿Que deseas solicitar?</h1>
-    <p class="app-page-subtitle">
-      <strong><%= facultad %></strong> / <strong><%= laboratorio %></strong>
-    </p>
+  <section class="loan-choice-header">
+    <h1>Gestiona tus actividades de laboratorio</h1>
+    <p>Selecciona el tipo de solicitud que necesitas</p>
+    <% if (facultad || laboratorio) { %>
+      <div class="loan-choice-lab">
+        <i class="bi bi-geo-alt" aria-hidden="true"></i>
+        <span><%= facultad %> / <%= laboratorio %></span>
+      </div>
+    <% } %>
   </section>
 
   <% if (errorMessage) { %>
@@ -14,22 +159,25 @@
 
   <% if (sancionesActivas > 0) { %>
     <div class="alert alert-warning" role="alert">
-      Tienes <strong><%= sancionesActivas %></strong> sancion(es) activa(s). Podras consultar las opciones, pero no crear solicitudes hasta resolverlas.
+      Tienes <strong><%= sancionesActivas %></strong> sanción(es) activa(s). Puedes consultar las opciones, pero no crear solicitudes mientras las sanciones estén activas.
     </div>
   <% } %>
 
   <% if (solicitudOpciones.length) { %>
-    <div class="row g-4">
+    <div class="row g-4 justify-content-center">
       <% solicitudOpciones.forEach(function(opcion) { %>
-        <div class="col-md-6 col-xl-4">
-          <a class="card app-form-panel text-light h-100 text-decoration-none" href="<%= opcion.href %>">
-            <div class="card-body d-flex flex-column align-items-start p-4">
-              <i class="bi <%= opcion.icono %> fs-1 mb-3" aria-hidden="true"></i>
-              <h2 class="h4"><%= opcion.titulo %></h2>
-              <p class="mb-4"><%= opcion.descripcion %></p>
-              <span class="btn btn-perso mt-auto">Continuar</span>
+        <div class="col-md-6">
+          <article class="loan-choice-card loan-choice-card--<%= opcion.tono %>">
+            <div class="loan-choice-icon" aria-hidden="true">
+              <i class="bi <%= opcion.icono %>"></i>
             </div>
-          </a>
+            <h2><%= opcion.titulo %></h2>
+            <p><%= opcion.descripcion %></p>
+            <a class="loan-choice-action" href="<%= opcion.href %>">
+              <span><%= opcion.accion %></span>
+              <i class="bi bi-chevron-right" aria-hidden="true"></i>
+            </a>
+          </article>
         </div>
       <% }); %>
     </div>

@@ -144,7 +144,16 @@
           <% } %>
         </div>
         <% if (ualInfoMode) { %>
-          <div class="col-12"><strong>Tipos de Práctica en la UAL</strong></div>
+          <div class="col-12"><strong>Tipos de préstamo</strong></div>
+          <div class="col-md-4 form-check ms-2">
+            <input
+              class="form-check-input"
+              type="checkbox"
+              id="crearPrestamoEquiposClase"
+              <%= selectedUalConfig ? (selectedUalConfig.prestamo_equipos_clase ? 'checked' : '') : 'checked' %>
+            >
+            <label class="form-check-label" for="crearPrestamoEquiposClase">Préstamo de equipos en clase</label>
+          </div>
         <% } %>
         <div class="col-md-4 form-check ms-2">
           <input
@@ -153,8 +162,19 @@
             id="crearPermiteLibre"
             <%= selectedSalaInfo ? (selectedSalaInfo.permite_practica_libre ? 'checked' : '') : 'checked' %>
           >
-          <label class="form-check-label" for="crearPermiteLibre">Practica Libre</label>
+          <label class="form-check-label" for="crearPermiteLibre">Práctica libre</label>
         </div>
+        <% if (ualInfoMode) { %>
+          <div class="col-md-4">
+            <label for="crearPrestamoEquiposAmbito" class="form-label">Préstamo de equipos</label>
+            <select class="form-select" id="crearPrestamoEquiposAmbito">
+              <option value="interno" <%= selectedUalConfig?.prestamo_equipos_ambito === 'interno' ? 'selected' : '' %>>Uso dentro del laboratorio</option>
+              <option value="externo" <%= selectedUalConfig?.prestamo_equipos_ambito === 'externo' ? 'selected' : '' %>>Uso fuera del laboratorio</option>
+              <option value="ambos" <%= !selectedUalConfig || selectedUalConfig.prestamo_equipos_ambito === 'ambos' ? 'selected' : '' %>>Uso dentro o fuera del laboratorio</option>
+            </select>
+            <div class="form-text text-light-emphasis">La ubicación permitida de cada equipo también se configura en el inventario.</div>
+          </div>
+        <% } %>
         <div class="col-md-4 form-check">
           <input
             class="form-check-input"
@@ -162,7 +182,7 @@
             id="crearPermiteDocente"
             <%= selectedSalaInfo ? (selectedSalaInfo.permite_practica_docente ? 'checked' : '') : 'checked' %>
           >
-          <label class="form-check-label" for="crearPermiteDocente">Practica Docente / Magistral</label>
+          <label class="form-check-label" for="crearPermiteDocente"><%= ualInfoMode ? 'Práctica docente' : 'Practica Docente / Magistral' %></label>
         </div>
         <% if (ualInfoMode) { %>
           <div class="col-md-4 form-check">
@@ -577,6 +597,12 @@
         equipos_nombres: document.getElementById(prefix + 'EquiposNombres').value,
         permite_practica_libre: document.getElementById(prefix + 'PermiteLibre').checked,
         permite_practica_docente: document.getElementById(prefix + 'PermiteDocente').checked,
+        prestamo_equipos_clase: document.getElementById(prefix + 'PrestamoEquiposClase')
+          ? document.getElementById(prefix + 'PrestamoEquiposClase').checked
+          : true,
+        prestamo_equipos_ambito: document.getElementById(prefix + 'PrestamoEquiposAmbito')
+          ? document.getElementById(prefix + 'PrestamoEquiposAmbito').value
+          : 'ambos',
         formato_practica_libre: document.getElementById(prefix + 'FormatoLibre').value,
         formato_practica_docente: document.getElementById(prefix + 'FormatoDocente').value,
         activo: document.getElementById(prefix + 'Activo').checked,

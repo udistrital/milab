@@ -1405,7 +1405,16 @@ test('prestamos exige capacidad de los bancos en la informacion de la UAL', () =
     );
     assert.equal(missingCapacity.max_minutos_solicitud_despues_inicio, '15');
     assert.equal(missingCapacity.minutos_antes_fin_segundo_bloque, '15');
+    assert.equal(missingCapacity.prestamo_equipos_clase, true);
+    assert.equal(missingCapacity.prestamo_equipos_ambito, 'ambos');
     assert.equal(loaded.route.__private.validateSalaPayload(configured), '');
+    assert.equal(
+      loaded.route.__private.validateSalaPayload({
+        ...configured,
+        prestamo_equipos_ambito: 'invalido',
+      }),
+      'El alcance del prestamo de equipos no es valido.'
+    );
     assert.equal(
       loaded.route.__private.validateSalaPayload({
         ...configured,
@@ -1467,12 +1476,16 @@ test('prestamos guarda las ventanas configurables de solicitud y devolucion por 
         capacidad_por_banco: '0',
         max_minutos_solicitud_despues_inicio: '35',
         minutos_antes_fin_segundo_bloque: '25',
+        prestamo_equipos_clase: false,
+        prestamo_equipos_ambito: 'externo',
       }
     );
 
     assert.match(queryCall.sql, /max_minutos_solicitud_despues_inicio/);
     assert.match(queryCall.sql, /minutos_antes_fin_segundo_bloque/);
-    assert.deepEqual(queryCall.params, [42, false, 0, 0, 35, 25]);
+    assert.match(queryCall.sql, /prestamo_equipos_clase/);
+    assert.match(queryCall.sql, /prestamo_equipos_ambito/);
+    assert.deepEqual(queryCall.params, [42, false, 0, 0, 35, 25, false, 'externo']);
     assert.deepEqual(loaded.route.__private.getUalPracticeLoanWindows(null), {
       maxMinutosSolicitudDespuesInicio: 15,
       minutosAntesFinSegundoBloque: 15,

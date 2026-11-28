@@ -461,21 +461,20 @@ test('prestamos lists only activated faculty and laboratories for student reques
   }
 });
 
-test('QR loan request shows only modalities configured for its active laboratory', async () => {
+test('QR loan request returns the student to the prestamos home with its configured options', async () => {
   const loaded = loadReservationApp({
     queryImpl: async (sql) => {
       if (sql.includes('bloqueos_recibo_pago')) {
         return { rows: [{ total: 1, bloqueos_recibo_pago: 1 }] };
       }
 
-      if (sql.includes('practica_libre_activa') && sql.includes('clase_magistral_activa')) {
+      if (sql.includes('practica_libre_activa')) {
         return {
           rows: [
             {
               facultad: 'Facultad de Tecnologia',
               laboratorio: 'Laboratorio de Fisica',
               practica_libre_activa: true,
-              clase_magistral_activa: true,
             },
           ],
         };
@@ -484,8 +483,14 @@ test('QR loan request shows only modalities configured for its active laboratory
   });
 
   try {
-    const response = await request(loaded.app).get(
+    const legacyQr = await request(loaded.app).get(
       '/solicitar?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica&origen=by_request&auto_consultar=1'
+    );
+    assert.equal(legacyQr.status, 302);
+    assert.match(legacyQr.headers.location, /^\/milab\/prestamos\?/);
+
+    const response = await request(loaded.app).get(
+      '/?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica&origen=by_request'
     );
 
     assert.equal(response.status, 200);
@@ -493,11 +498,11 @@ test('QR loan request shows only modalities configured for its active laboratory
     assert.equal(response.body.locals.bloqueoReciboPago, true);
     assert.deepEqual(
       response.body.locals.solicitudOpciones.map((opcion) => opcion.titulo),
-      ['Practica libre', 'Prestamo de equipos', 'Prestamo en clase magistral']
+      ['Préstamos de equipos', 'Práctica libre']
     );
-    assert.match(response.body.locals.solicitudOpciones[0].href, /practicas\/solicitar\?/);
-    assert.match(response.body.locals.solicitudOpciones[1].href, /tipo_prestamo=libre/);
-    assert.match(response.body.locals.solicitudOpciones[2].href, /tipo_prestamo=clase/);
+    assert.match(response.body.locals.solicitudOpciones[0].href, /solicitar\/consultar\?/);
+    assert.match(response.body.locals.solicitudOpciones[0].href, /origen=by_request/);
+    assert.match(response.body.locals.solicitudOpciones[1].href, /practicas\/solicitar\?/);
 
     const classLoan = await request(loaded.app).get(
       '/solicitar/consultar?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica&tipo_prestamo=clase&origen=by_request'
@@ -512,34 +517,29 @@ test('QR loan request shows only modalities configured for its active laboratory
 test('QR loan request hides practice cards when their schedules are not enabled', async () => {
   const loaded = loadReservationApp({
     queryImpl: async (sql) => {
-      if (sql.includes('practica_libre_activa') && sql.includes('clase_magistral_activa')) {
+      if (sql.includes('practica_libre_activa')) {
         return {
           rows: [
             {
               facultad: 'Facultad de Tecnologia',
               laboratorio: 'Laboratorio de Fisica',
               practica_libre_activa: false,
-              clase_magistral_activa: false,
             },
           ],
         };
-      }
-
-      if (sql.includes('FROM equipo_catalogo e')) {
-        return { rows: [{ id: 8, nombre: 'Equipo disponible' }] };
       }
     },
   });
 
   try {
     const response = await request(loaded.app).get(
-      '/solicitar?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica&origen=by_request'
+      '/?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica&origen=by_request'
     );
 
     assert.equal(response.status, 200);
     assert.deepEqual(
       response.body.locals.solicitudOpciones.map((opcion) => opcion.titulo),
-      ['Prestamo de equipos']
+      ['Préstamos de equipos']
     );
   } finally {
     loaded.restore();

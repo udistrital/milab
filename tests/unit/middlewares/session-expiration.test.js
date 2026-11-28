@@ -53,6 +53,34 @@ test('expired by-request QR sessions preserve the selected lab through Microsoft
   assert.match(decodeURIComponent(res.location), /laboratorio=Laboratorio\+de\+Fisica/);
 });
 
+test('expired root QR sessions return to the prestamos landing page after Microsoft authentication', () => {
+  const req = {
+    method: 'GET',
+    originalUrl:
+      '/milab/prestamos?facultad=Facultad+de+Tecnologia&laboratorio=Laboratorio+de+Fisica&origen=by_request',
+    session: { destroy: (callback) => callback(null) },
+    get: () => 'text/html',
+  };
+  const res = {
+    clearCookie() {},
+    set() {
+      return this;
+    },
+    redirect(status, location) {
+      this.statusCode = status;
+      this.location = location;
+      return this;
+    },
+  };
+
+  expireSession(req, res, () => assert.fail('Session destruction should succeed'));
+
+  assert.equal(res.statusCode, 303);
+  assert.match(res.location, /^\/milab\/auth\/microsoft\?returnTo=/);
+  assert.match(decodeURIComponent(res.location), /\/milab\/prestamos\?/);
+  assert.match(decodeURIComponent(res.location), /origen=by_request/);
+});
+
 test('by-request login return targets reject external or unrelated routes', () => {
   const {
     resolveByRequestLoanReturnTo,
@@ -69,6 +97,12 @@ test('by-request login return targets reject external or unrelated routes', () =
       '/milab/prestamos/mis-solicitudes?auto_consultar=1&origen=by_request&facultad=x&laboratorio=y'
     ),
     ''
+  );
+  assert.equal(
+    resolveByRequestLoanReturnTo(
+      '/milab/prestamos?origen=by_request&facultad=Facultad+de+Tecnologia&laboratorio=Laboratorio+de+Fisica'
+    ),
+    '/milab/prestamos?facultad=Facultad+de+Tecnologia&laboratorio=Laboratorio+de+Fisica&origen=by_request'
   );
 });
 
