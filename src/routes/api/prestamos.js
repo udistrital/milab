@@ -3744,8 +3744,9 @@ function buildLoanRequestPayload(body = {}) {
     fecha_inicio: sanitizeLocalDateTime(body.fechaInicio || body.fecha_inicio),
     fecha_fin: sanitizeLocalDateTime(body.fechaFin || body.fecha_fin),
     tipo_prestamo: sanitizeText(body.tipo_prestamo || body.tipoPrestamo || 'libre'),
-    ambito_prestamo:
-      (sanitizeText(body.ambito_prestamo || body.ambitoPrestamo) || '').toLowerCase(),
+    ambito_prestamo: (
+      sanitizeText(body.ambito_prestamo || body.ambitoPrestamo) || ''
+    ).toLowerCase(),
     justificacion_academica: sanitizeText(body.justificacion || body.justificacion_academica),
     categoria_practica: sanitizeText(body.categoria_practica),
     firma_digital: sanitizeText(body.firma_digital),
@@ -4717,13 +4718,9 @@ function buildSalaPayload(body = {}) {
     prestamo_equipos_clase:
       body.prestamo_equipos_clase === undefined ? true : toBoolean(body.prestamo_equipos_clase),
     prestamo_equipos_interno:
-      body.prestamo_equipos_interno === undefined
-        ? true
-        : toBoolean(body.prestamo_equipos_interno),
+      body.prestamo_equipos_interno === undefined ? true : toBoolean(body.prestamo_equipos_interno),
     prestamo_equipos_externo:
-      body.prestamo_equipos_externo === undefined
-        ? true
-        : toBoolean(body.prestamo_equipos_externo),
+      body.prestamo_equipos_externo === undefined ? true : toBoolean(body.prestamo_equipos_externo),
     formato_practica_libre: sanitizeText(body.formato_practica_libre),
     formato_practica_docente: sanitizeText(body.formato_practica_docente),
     activo: body.activo === undefined ? true : toBoolean(body.activo),
@@ -4862,9 +4859,7 @@ async function upsertUalLoanConfiguration(executor, ualId, payload) {
   const capacidadPorBanco = hasBanks ? Number(payload?.capacidad_por_banco || 0) : 0;
   const windows = getUalPracticeLoanWindows(payload);
   const prestamoEquiposClase =
-    payload?.prestamo_equipos_clase === undefined
-      ? true
-      : Boolean(payload.prestamo_equipos_clase);
+    payload?.prestamo_equipos_clase === undefined ? true : Boolean(payload.prestamo_equipos_clase);
   const prestamoEquiposInterno =
     payload?.prestamo_equipos_interno === undefined
       ? true
@@ -10212,8 +10207,7 @@ async function fetchByRequestLoanOptions(facultad, laboratorio, roles = []) {
 
   if (
     activeUal &&
-    (activeUal.prestamo_equipos_interno !== false ||
-      activeUal.prestamo_equipos_externo !== false)
+    (activeUal.prestamo_equipos_interno !== false || activeUal.prestamo_equipos_externo !== false)
   ) {
     solicitudOpciones.push({
       titulo: 'Préstamos de equipos',
@@ -10227,7 +10221,8 @@ async function fetchByRequestLoanOptions(facultad, laboratorio, roles = []) {
   if (activeUal?.practica_libre_activa) {
     solicitudOpciones.push({
       titulo: 'Práctica libre',
-      descripcion: 'Reserva un espacio para práctica libre dentro de las instalaciones del laboratorio.',
+      descripcion:
+        'Reserva un espacio para práctica libre dentro de las instalaciones del laboratorio.',
       icono: 'bi-flask',
       tono: 'practica',
       accion: 'Reservar práctica',
@@ -12050,8 +12045,7 @@ router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function 
     const equipos = equiposRegistrados.filter((equipo) => {
       const ubicacionesPermitidas = equipo.ubicacion_prestamo || {};
       return (
-        (configuracionPrestamo.prestamoEquiposInterno &&
-          ubicacionesPermitidas.dentro !== false) ||
+        (configuracionPrestamo.prestamoEquiposInterno && ubicacionesPermitidas.dentro !== false) ||
         (configuracionPrestamo.prestamoEquiposExterno && Boolean(ubicacionesPermitidas.fuera))
       );
     });
