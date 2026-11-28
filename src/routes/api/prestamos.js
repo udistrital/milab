@@ -9872,10 +9872,16 @@ async function fetchAffectedPracticeReservationsBySchedule(scheduleId, scope) {
 async function fetchPrestamoFacultades() {
   const result = await pool.query(
     `
-      SELECT DISTINCT nombre AS facultad
-      FROM dependencia_facultad
-      WHERE activo = TRUE
-      ORDER BY nombre ASC
+      SELECT DISTINCT f.nombre AS facultad
+      FROM ual u
+      JOIN dependencia_facultad f
+        ON f.dependencia_facultad_id = u.facultad_id
+      JOIN prestamo_activacion_laboratorio activacion
+        ON activacion.ual_id = u.ual_id
+       AND activacion.estado_activacion = TRUE
+      WHERE u.activo = TRUE
+        AND f.activo = TRUE
+      ORDER BY f.nombre ASC
     `
   );
 
@@ -9889,6 +9895,9 @@ async function fetchPrestamoLaboratorios(facultad) {
       FROM ual u
       JOIN dependencia_facultad f
         ON f.dependencia_facultad_id = u.facultad_id
+      JOIN prestamo_activacion_laboratorio activacion
+        ON activacion.ual_id = u.ual_id
+       AND activacion.estado_activacion = TRUE
       WHERE u.activo = TRUE
         AND f.activo = TRUE
         AND UPPER(f.nombre) = UPPER($1)
@@ -9928,6 +9937,19 @@ async function fetchPrestamoEquipos(facultad, laboratorio) {
         e.especificaciones
       FROM equipo_catalogo e
       WHERE e.estado = 'disponible'
+        AND EXISTS (
+          SELECT 1
+          FROM ual u
+          JOIN dependencia_facultad f
+            ON f.dependencia_facultad_id = u.facultad_id
+          JOIN prestamo_activacion_laboratorio activacion
+            ON activacion.ual_id = u.ual_id
+           AND activacion.estado_activacion = TRUE
+          WHERE u.activo = TRUE
+            AND f.activo = TRUE
+            AND UPPER(f.nombre) = UPPER($1)
+            AND UPPER(u.nombre) = UPPER($2)
+        )
         AND UPPER(
           COALESCE(
             e.facultad,

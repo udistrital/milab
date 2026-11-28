@@ -42,6 +42,9 @@ function loadMicrosoftRoute({
       passportPath,
       {
         authenticate: () => (req, res, next) => {
+          if (req.path === '/microsoft') {
+            return res.redirect('/mock-microsoft-login');
+          }
           if (req.path === '/microsoft/callback') {
             req.user = passportUser || null;
           }
@@ -120,6 +123,24 @@ function buildApp(router, sessionState) {
   return app;
 }
 
+test('microsoft login stores a validated by-request return target', async () => {
+  const sessionState = createSessionState();
+  const returnTo =
+    '/milab/prestamos/solicitar?facultad=Facultad+de+Tecnologia&laboratorio=Laboratorio+de+Fisica&auto_consultar=1&origen=by_request';
+  const loaded = loadMicrosoftRoute();
+
+  try {
+    const app = buildApp(loaded.router, sessionState);
+    const response = await request(app).get('/microsoft').query({ returnTo });
+
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.location, '/mock-microsoft-login');
+    assert.equal(sessionState.postAuthReturnTo, returnTo);
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('microsoft exports an Express router with handlers', () => {
   delete require.cache[routePath];
   const router = require(routePath);
@@ -128,6 +149,39 @@ test('microsoft exports an Express router with handlers', () => {
   assert.equal(typeof router.use, 'function');
   assert.equal(Array.isArray(router.stack), true);
   assert.equal(router.stack.length > 0, true);
+});
+
+test('microsoft callback returns an authenticated student to the scanned laboratory', async () => {
+  const returnTo =
+    '/milab/prestamos/solicitar?facultad=Facultad+de+Tecnologia&laboratorio=Laboratorio+de+Fisica&auto_consultar=1&origen=by_request';
+  const sessionState = createSessionState({ postAuthReturnTo: returnTo });
+  const loaded = loadMicrosoftRoute({
+    passportUser: {
+      displayName: 'Estudiante Uno',
+      emails: [{ value: 'estudiante@udistrital.edu.co' }],
+      id: 'ms-123',
+    },
+    fetchUserByEmailImpl: async (correo) => ({
+      id: 25,
+      correo,
+      documento: '10101010',
+      nombre: 'Estudiante Uno',
+      roles: ['estudiante'],
+    }),
+    poolQueryImpl: async () => ({ rows: [] }),
+    requestOatiImpl: async () => ({ docentesCollection: { docente: [] } }),
+  });
+
+  try {
+    const app = buildApp(loaded.router, sessionState);
+    const response = await request(app).get('/microsoft/callback?code=fake&state=fake');
+
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.location, returnTo);
+    assert.equal(sessionState.user?.roles[0], 'estudiante');
+  } finally {
+    loaded.restore();
+  }
 });
 
 test('microsoft callback authenticates when email exists in usuario (admin-corrected email case)', async () => {

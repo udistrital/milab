@@ -360,6 +360,51 @@ test('prestamos reservation lookup redirects when faculty or lab filters are mis
   }
 });
 
+test('prestamos lists only activated faculty and laboratories for student requests', async () => {
+  const activationQueries = [];
+  const loaded = loadReservationApp({
+    queryImpl: async (sql) => {
+      if (sql.includes('SELECT DISTINCT f.nombre AS facultad')) {
+        activationQueries.push(sql);
+        return { rows: [{ facultad: 'Facultad de Tecnologia' }] };
+      }
+
+      if (sql.includes('SELECT DISTINCT u.nombre AS laboratorio')) {
+        activationQueries.push(sql);
+        return { rows: [{ laboratorio: 'Laboratorio de Fisica' }] };
+      }
+
+      if (sql.includes('FROM equipo_catalogo e')) {
+        activationQueries.push(sql);
+        return { rows: [] };
+      }
+    },
+  });
+
+  try {
+    const faculties = await request(loaded.app).get('/api/facultades');
+    const laboratories = await request(loaded.app).get(
+      '/api/laboratorios/Facultad%20de%20Tecnologia'
+    );
+    const equipment = await request(loaded.app).get(
+      '/solicitar/consultar?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica'
+    );
+
+    assert.equal(faculties.status, 200);
+    assert.deepEqual(faculties.body.facultades, [{ facultad: 'Facultad de Tecnologia' }]);
+    assert.equal(laboratories.status, 200);
+    assert.deepEqual(laboratories.body.laboratorios, [{ laboratorio: 'Laboratorio de Fisica' }]);
+    assert.equal(equipment.status, 200);
+    assert.equal(activationQueries.length, 3);
+    for (const sql of activationQueries) {
+      assert.match(sql, /JOIN prestamo_activacion_laboratorio activacion/);
+      assert.match(sql, /activacion\.estado_activacion = TRUE/);
+    }
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('prestamos creates an available equipment reservation transactionally', async () => {
   const database = createLoanReservationDatabase();
   const loaded = loadReservationApp(database);

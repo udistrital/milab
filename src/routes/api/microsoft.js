@@ -5,6 +5,7 @@ const pool = require('../../libs/db');
 const { normalizeRoles } = require('../../libs/roles');
 const { buildSessionUser, fetchUserByEmail } = require('../../libs/user-identity');
 const { startSessionLifetime } = require('../../libs/session-policy');
+const { resolveByRequestLoanReturnTo } = require('../middlewares/session-expiration');
 
 const router = Router();
 const MICROSOFT_OATI_LOOKUP_TIMEOUT_MS = 4000;
@@ -241,14 +242,23 @@ function regenerateSession(req) {
   });
 }
 
-router.get(
-  '/microsoft',
-  passport.authenticate('auth-microsoft', {
+router.get('/microsoft', (req, res, next) => {
+  const returnTo = resolveByRequestLoanReturnTo(req.query?.returnTo);
+
+  if (req.session?.user && returnTo) {
+    return res.redirect(returnTo);
+  }
+
+  if (returnTo && req.session) {
+    req.session.postAuthReturnTo = returnTo;
+  }
+
+  return passport.authenticate('auth-microsoft', {
     prompt: 'select_account',
     state: true,
     session: false,
-  })
-);
+  })(req, res, next);
+});
 
 router.get(
   '/microsoft/callback',
@@ -257,6 +267,8 @@ router.get(
     session: false,
   }),
   async (req, res) => {
+    const postAuthReturnTo = resolveByRequestLoanReturnTo(req.session?.postAuthReturnTo);
+
     console.log('Microsoft callback hit', {
       originalUrl: req.originalUrl,
       path: req.path,
@@ -288,7 +300,7 @@ router.get(
           req.session.microsoftProfile = null;
           req.session.showOatiLoginWarning = true;
         }
-        return res.redirect('/milab/inicio');
+        return res.redirect(postAuthReturnTo || '/milab/inicio');
       }
 
       await regenerateSession(req);

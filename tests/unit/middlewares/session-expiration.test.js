@@ -25,6 +25,53 @@ test('session destruction failures propagate without a success redirect or cooki
   assert.equal(forwarded, failure);
 });
 
+test('expired by-request QR sessions preserve the selected lab through Microsoft authentication', () => {
+  const req = {
+    method: 'GET',
+    originalUrl:
+      '/milab/prestamos/solicitar?facultad=Facultad+de+Tecnologia&laboratorio=Laboratorio+de+Fisica&auto_consultar=1&origen=by_request',
+    session: { destroy: (callback) => callback(null) },
+    get: () => 'text/html',
+  };
+  const res = {
+    clearCookie() {},
+    set() {
+      return this;
+    },
+    redirect(status, location) {
+      this.statusCode = status;
+      this.location = location;
+      return this;
+    },
+  };
+
+  expireSession(req, res, () => assert.fail('Session destruction should succeed'));
+
+  assert.equal(res.statusCode, 303);
+  assert.match(res.location, /^\/milab\/auth\/microsoft\?returnTo=/);
+  assert.match(decodeURIComponent(res.location), /origen=by_request/);
+  assert.match(decodeURIComponent(res.location), /laboratorio=Laboratorio\+de\+Fisica/);
+});
+
+test('by-request login return targets reject external or unrelated routes', () => {
+  const {
+    resolveByRequestLoanReturnTo,
+  } = require('../../../src/routes/middlewares/session-expiration');
+
+  assert.equal(
+    resolveByRequestLoanReturnTo(
+      'https://attacker.example/milab/prestamos/solicitar?auto_consultar=1&origen=by_request&facultad=x&laboratorio=y'
+    ),
+    ''
+  );
+  assert.equal(
+    resolveByRequestLoanReturnTo(
+      '/milab/prestamos/mis-solicitudes?auto_consultar=1&origen=by_request&facultad=x&laboratorio=y'
+    ),
+    ''
+  );
+});
+
 test('expired server sessions cannot be revived by a late activity request', () => {
   let destroyed = false;
   const req = {
