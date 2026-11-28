@@ -14,9 +14,17 @@
     <div class="alert alert-danger" role="alert"><%= errorMessage %></div>
   <% } %>
 
-  <% if (sancionesActivas > 0) { %>
+  <% if (bloqueoBusquedaPorError) { %>
+    <div class="alert alert-danger" role="alert">
+      No fue posible verificar tus sanciones. La búsqueda de laboratorios está temporalmente deshabilitada.
+    </div>
+  <% } else if (bloqueoReciboPago && !esSolicitudQr) { %>
+    <div class="alert alert-danger" role="alert">
+      Tienes una sancion activa con bloqueo de recibo de pago. No puedes buscar laboratorios hasta resolverla.
+    </div>
+  <% } else if (sancionesActivas > 0) { %>
     <div class="alert alert-warning" role="alert">
-      Tienes <strong><%= sancionesActivas %></strong> sancion(es) activa(s). El sistema te permitira consultar equipos, pero no podras crear solicitudes hasta resolverlas.
+      Tienes <strong><%= sancionesActivas %></strong> sancion(es) activa(s). Puedes buscar laboratorios, pero no crear solicitudes mientras las sanciones esten activas.
     </div>
   <% } %>
 
@@ -26,32 +34,34 @@
     </div>
   <% } %>
 
-  <section class="card app-form-panel text-light mx-auto col-lg-8">
-    <div class="card-body">
-      <form id="solicitudBusquedaForm" action="/milab/prestamos/solicitar/consultar" method="get" class="row g-3" novalidate>
-        <div class="col-md-6">
-          <label for="facultad" class="form-label">Facultad *</label>
-          <select class="form-select" id="facultad" name="facultad" required>
-            <option value="">Cargando facultades...</option>
-          </select>
-          <div class="invalid-feedback">Selecciona una facultad valida.</div>
-        </div>
+  <% if (!bloqueoBusquedaPorError && (!bloqueoReciboPago || esSolicitudQr)) { %>
+    <section class="card app-form-panel text-light mx-auto col-lg-8">
+      <div class="card-body">
+        <form id="solicitudBusquedaForm" action="/milab/prestamos/solicitar/consultar" method="get" class="row g-3" novalidate>
+          <div class="col-12">
+            <label for="facultad" class="form-label">Facultad *</label>
+            <select class="form-select" id="facultad" name="facultad" required>
+              <option value="">Cargando facultades...</option>
+            </select>
+            <div class="invalid-feedback">Selecciona una facultad valida.</div>
+          </div>
 
-        <div class="col-md-6">
-          <label for="laboratorio" class="form-label">Laboratorio *</label>
-          <select class="form-select" id="laboratorio" name="laboratorio" required disabled>
-            <option value="">Selecciona primero una facultad...</option>
-          </select>
-          <div class="invalid-feedback">Selecciona un laboratorio valido.</div>
-        </div>
+          <div class="col-12 d-none" id="laboratorioGroup">
+            <label for="laboratorio" class="form-label">Laboratorio *</label>
+            <select class="form-select" id="laboratorio" name="laboratorio" required disabled>
+              <option value="">Selecciona primero una facultad...</option>
+            </select>
+            <div class="invalid-feedback">Selecciona un laboratorio valido.</div>
+          </div>
 
-        <div class="col-12 d-flex justify-content-end gap-2">
-          <a class="btn btn-outline-secondary" href="/milab/inicio">Cancelar</a>
-          <button class="btn btn-perso" id="consultarBtn" type="submit" disabled data-read-only-lock="true">Consultar equipos</button>
-        </div>
-      </form>
-    </div>
-  </section>
+          <div class="col-12 d-flex justify-content-end gap-2">
+            <a class="btn btn-outline-secondary" href="/milab/inicio">Cancelar</a>
+            <button class="btn btn-perso" id="consultarBtn" type="submit" disabled data-read-only-lock="true">Consultar equipos</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  <% } %>
 </main>
 
 <script nonce="<%= cspNonce %>">
@@ -62,13 +72,15 @@
     var form = document.getElementById('solicitudBusquedaForm');
     var facultadSelect = document.getElementById('facultad');
     var laboratorioSelect = document.getElementById('laboratorio');
+    var laboratorioGroup = document.getElementById('laboratorioGroup');
     var consultarBtn = document.getElementById('consultarBtn');
 
-    if (!form || !facultadSelect || !laboratorioSelect || !consultarBtn) return;
+    if (!form || !facultadSelect || !laboratorioSelect || !laboratorioGroup || !consultarBtn) return;
 
     function syncState() {
       var hasFacultad = Boolean(facultadSelect.value);
       var hasLaboratorio = Boolean(laboratorioSelect.value);
+      laboratorioGroup.classList.toggle('d-none', !hasFacultad);
       laboratorioSelect.disabled = !hasFacultad;
       consultarBtn.disabled = !(hasFacultad && hasLaboratorio);
     }

@@ -358,6 +358,8 @@
 <script nonce="<%= cspNonce %>">
   (function() {
     var form = document.getElementById('practicaForm');
+    var selectedFacultad = <%- JSON.stringify(selectedFacultad || '') %>;
+    var selectedLaboratorio = <%- JSON.stringify(selectedLaboratorio || '') %>;
     var alertsContainer = document.getElementById('practicaAlerts');
     var facultadSelect = document.getElementById('facultad');
     var laboratorioSelect = document.getElementById('laboratorio');
@@ -1557,6 +1559,16 @@
         syncSelectedFormatInfo();
         syncModalFields();
         await loadAcademicCatalog();
+      } else if (selectedFacultad) {
+        facultadSelect.value = selectedFacultad;
+        if (facultadSelect.value) {
+          await loadLaboratorios(selectedFacultad);
+          laboratorioSelect.value = selectedLaboratorio;
+          fechaInput.disabled = !laboratorioSelect.value;
+          if (laboratorioSelect.value) {
+            await loadAcademicCatalog();
+          }
+        }
       } else {
         resetAcademicCatalog('Selecciona facultad y laboratorio para cargar el catalogo academico.');
       }

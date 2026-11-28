@@ -60,6 +60,10 @@ function loadReservationApp({ queryImpl, transactionClient, user, validateCertif
               };
             }
 
+            if (sql.includes('bloqueos_recibo_pago')) {
+              return { rows: [{ total: 2, bloqueos_recibo_pago: 0 }] };
+            }
+
             if (sql.includes('SELECT COUNT(*)::int AS total')) {
               return { rows: [{ total: 2 }] };
             }
@@ -344,6 +348,58 @@ test('prestamos reservation form loads visible sanctions count for the current s
   }
 });
 
+test('student with non-blocking sanctions can search, while receipt-blocking sanctions deny search', async () => {
+  const allowed = loadReservationApp({
+    queryImpl: async (sql) => {
+      if (sql.includes('bloqueos_recibo_pago')) {
+        return { rows: [{ total: 2, bloqueos_recibo_pago: 0 }] };
+      }
+    },
+  });
+
+  try {
+    const form = await request(allowed.app).get('/solicitar');
+    assert.equal(form.status, 200);
+    assert.equal(form.body.locals.sancionesActivas, 2);
+    assert.equal(form.body.locals.bloqueoReciboPago, false);
+    assert.equal(form.body.locals.esSolicitudQr, false);
+  } finally {
+    allowed.restore();
+  }
+
+  const blocked = loadReservationApp({
+    queryImpl: async (sql) => {
+      if (sql.includes('bloqueos_recibo_pago')) {
+        return { rows: [{ total: 1, bloqueos_recibo_pago: 1 }] };
+      }
+    },
+  });
+
+  try {
+    const blockedPage = await request(blocked.app).get('/solicitar');
+    assert.equal(blockedPage.status, 200);
+    assert.equal(blockedPage.body.locals.bloqueoReciboPago, true);
+
+    const faculties = await request(blocked.app).get('/api/facultades');
+    assert.equal(faculties.status, 403);
+    assert.equal(faculties.body.bloqueo_recibo_pago, true);
+
+    const laboratories = await request(blocked.app).get(
+      '/api/laboratorios/Facultad%20de%20Tecnologia'
+    );
+    assert.equal(laboratories.status, 403);
+    assert.equal(laboratories.body.bloqueo_recibo_pago, true);
+
+    const lookup = await request(blocked.app).get(
+      '/solicitar/consultar?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica'
+    );
+    assert.equal(lookup.status, 302);
+    assert.match(lookup.headers.location, /No%20puedes%20buscar%20laboratorios/);
+  } finally {
+    blocked.restore();
+  }
+});
+
 test('prestamos reservation lookup redirects when faculty or lab filters are missing', async () => {
   const loaded = loadReservationApp();
 
@@ -400,6 +456,91 @@ test('prestamos lists only activated faculty and laboratories for student reques
       assert.match(sql, /JOIN prestamo_activacion_laboratorio activacion/);
       assert.match(sql, /activacion\.estado_activacion = TRUE/);
     }
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('QR loan request shows only modalities configured for its active laboratory', async () => {
+  const loaded = loadReservationApp({
+    queryImpl: async (sql) => {
+      if (sql.includes('bloqueos_recibo_pago')) {
+        return { rows: [{ total: 1, bloqueos_recibo_pago: 1 }] };
+      }
+
+      if (sql.includes('practica_libre_activa') && sql.includes('clase_magistral_activa')) {
+        return {
+          rows: [
+            {
+              facultad: 'Facultad de Tecnologia',
+              laboratorio: 'Laboratorio de Fisica',
+              practica_libre_activa: true,
+              clase_magistral_activa: true,
+            },
+          ],
+        };
+      }
+    },
+  });
+
+  try {
+    const response = await request(loaded.app).get(
+      '/solicitar?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica&origen=by_request&auto_consultar=1'
+    );
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.view, 'home/prestamos/solicitudes/solicitar-opciones');
+    assert.equal(response.body.locals.bloqueoReciboPago, true);
+    assert.deepEqual(
+      response.body.locals.solicitudOpciones.map((opcion) => opcion.titulo),
+      ['Practica libre', 'Prestamo de equipos', 'Prestamo en clase magistral']
+    );
+    assert.match(response.body.locals.solicitudOpciones[0].href, /practicas\/solicitar\?/);
+    assert.match(response.body.locals.solicitudOpciones[1].href, /tipo_prestamo=libre/);
+    assert.match(response.body.locals.solicitudOpciones[2].href, /tipo_prestamo=clase/);
+
+    const classLoan = await request(loaded.app).get(
+      '/solicitar/consultar?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica&tipo_prestamo=clase&origen=by_request'
+    );
+    assert.equal(classLoan.status, 200);
+    assert.equal(classLoan.body.locals.tipoPrestamoInicial, 'clase');
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('QR loan request hides practice cards when their schedules are not enabled', async () => {
+  const loaded = loadReservationApp({
+    queryImpl: async (sql) => {
+      if (sql.includes('practica_libre_activa') && sql.includes('clase_magistral_activa')) {
+        return {
+          rows: [
+            {
+              facultad: 'Facultad de Tecnologia',
+              laboratorio: 'Laboratorio de Fisica',
+              practica_libre_activa: false,
+              clase_magistral_activa: false,
+            },
+          ],
+        };
+      }
+
+      if (sql.includes('FROM equipo_catalogo e')) {
+        return { rows: [{ id: 8, nombre: 'Equipo disponible' }] };
+      }
+    },
+  });
+
+  try {
+    const response = await request(loaded.app).get(
+      '/solicitar?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica&origen=by_request'
+    );
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(
+      response.body.locals.solicitudOpciones.map((opcion) => opcion.titulo),
+      ['Prestamo de equipos']
+    );
   } finally {
     loaded.restore();
   }

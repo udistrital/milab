@@ -9989,6 +9989,33 @@ async function fetchActiveSanctionsCount(usuarioId) {
   return result.rows[0]?.total || 0;
 }
 
+async function fetchStudentSanctionsStatus(usuarioId) {
+  const result = await pool.query(
+    `
+      SELECT
+        COUNT(*)::int AS total,
+        COUNT(*) FILTER (
+          WHERE EXISTS (
+            SELECT 1
+            FROM incidencia i
+            WHERE i.paz_y_salvo_multa_id = m.id
+              AND i.paz_y_salvo_bloquea = TRUE
+          )
+        )::int AS bloqueos_recibo_pago
+      FROM multa m
+      WHERE m.usuario_sancionado_id = $1
+        AND m.activo = TRUE
+        AND UPPER(COALESCE(m.con_estado_multa, '')) IN ('ACTIVA', 'PENDIENTE', 'POR SALDAR')
+    `,
+    [usuarioId]
+  );
+  const row = result.rows[0] || {};
+  return {
+    total: Number(row.total || 0),
+    bloqueaReciboPago: Number(row.bloqueos_recibo_pago || 0) > 0,
+  };
+}
+
 async function fetchGlobalLoanPracticeParameters() {
   try {
     const result = await pool.query(
@@ -11652,9 +11679,109 @@ router.get('/solicitar', requireSolicitudesAuthorized, async function (req, res)
   const selectedFacultad = sanitizeText(req.query.facultad);
   const selectedLaboratorio = sanitizeText(req.query.laboratorio);
   const autoConsultar = toBoolean(req.query.auto_consultar);
+  const isQrRequest = sanitizeText(req.query.origen) === 'by_request';
+  const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+  const esEstudiante = roles.includes('estudiante');
+  let estadoSanciones = { total: 0, bloqueaReciboPago: false };
+  let estadoSancionesResuelto = !esEstudiante;
   try {
     const usuario = await fetchSessionUsuario(req);
-    const sancionesActivas = usuario ? await fetchActiveSanctionsCount(usuario.id) : 0;
+    if (esEstudiante) {
+      if (!usuario) {
+        throw new Error('No fue posible identificar al estudiante para verificar sus sanciones.');
+      }
+      estadoSanciones = await fetchStudentSanctionsStatus(usuario.id);
+      estadoSancionesResuelto = true;
+    }
+    const sancionesActivas = estadoSanciones.total;
+    if (isQrRequest && selectedFacultad && selectedLaboratorio) {
+      const ualResult = await pool.query(
+        `
+          SELECT
+            u.ual_id,
+            f.nombre AS facultad,
+            u.nombre AS laboratorio,
+            EXISTS (
+              SELECT 1
+              FROM sala s
+              JOIN horario_sala hs
+                ON hs.sala_id = s.id
+               AND hs.activo = TRUE
+               AND hs.tipo_practica = 'libre'
+               AND (hs.fecha IS NULL OR hs.fecha >= CURRENT_DATE)
+              WHERE s.ual_id = u.ual_id
+                AND s.activo = TRUE
+                AND s.permite_practica_libre = TRUE
+            ) AS practica_libre_activa,
+            EXISTS (
+              SELECT 1
+              FROM sala s
+              JOIN horario_sala hs
+                ON hs.sala_id = s.id
+               AND hs.activo = TRUE
+               AND hs.tipo_practica = 'docente'
+               AND (hs.fecha IS NULL OR hs.fecha >= CURRENT_DATE)
+              WHERE s.ual_id = u.ual_id
+                AND s.activo = TRUE
+                AND s.permite_practica_docente = TRUE
+            ) AS clase_magistral_activa
+          FROM ual u
+          JOIN dependencia_facultad f
+            ON f.dependencia_facultad_id = u.facultad_id
+          JOIN prestamo_activacion_laboratorio activacion
+            ON activacion.ual_id = u.ual_id
+           AND activacion.estado_activacion = TRUE
+          WHERE u.activo = TRUE
+            AND f.activo = TRUE
+            AND UPPER(f.nombre) = UPPER($1)
+            AND UPPER(u.nombre) = UPPER($2)
+          LIMIT 1
+        `,
+        [selectedFacultad, selectedLaboratorio]
+      );
+      const activeUal = ualResult.rows[0] || null;
+      const params = new URLSearchParams({
+        facultad: activeUal?.facultad || selectedFacultad,
+        laboratorio: activeUal?.laboratorio || selectedLaboratorio,
+      }).toString();
+      const solicitudOpciones = [];
+
+      if (activeUal?.practica_libre_activa) {
+        solicitudOpciones.push({
+          titulo: 'Practica libre',
+          descripcion: 'Reserva una sala y un horario para realizar una practica libre.',
+          icono: 'bi-people',
+          href: `/milab/prestamos/practicas/solicitar?${params}`,
+        });
+      }
+      if (activeUal) {
+        solicitudOpciones.push({
+          titulo: 'Prestamo de equipos',
+          descripcion: 'Consulta los equipos disponibles para una practica libre.',
+          icono: 'bi-tools',
+          href: `/milab/prestamos/solicitar/consultar?${params}&tipo_prestamo=libre&origen=by_request`,
+        });
+      }
+      if (activeUal?.clase_magistral_activa) {
+        solicitudOpciones.push({
+          titulo: 'Prestamo en clase magistral',
+          descripcion: 'Solicita equipos para una practica docente o clase magistral.',
+          icono: 'bi-easel',
+          href: `/milab/prestamos/solicitar/consultar?${params}&tipo_prestamo=clase&origen=by_request`,
+        });
+      }
+
+      return res.render('home/prestamos/solicitudes/solicitar-opciones', {
+        facultad: activeUal?.facultad || selectedFacultad,
+        laboratorio: activeUal?.laboratorio || selectedLaboratorio,
+        solicitudOpciones,
+        sancionesActivas,
+        bloqueoReciboPago: estadoSanciones.bloqueaReciboPago,
+        errorMessage: activeUal
+          ? ''
+          : 'Este laboratorio no tiene los prestamos activos o ya no esta disponible.',
+      });
+    }
 
     return res.render('home/prestamos/solicitudes/solicitar', {
       successMessage: sanitizeText(req.query.success),
@@ -11663,16 +11790,35 @@ router.get('/solicitar', requireSolicitudesAuthorized, async function (req, res)
       selectedFacultad,
       selectedLaboratorio,
       autoConsultar,
+      bloqueoReciboPago: estadoSanciones.bloqueaReciboPago,
+      esSolicitudQr: isQrRequest,
+      bloqueoBusquedaPorError: false,
     });
   } catch (error) {
     console.error('Error cargando formulario de solicitudes MiLab:', error);
+    if (isQrRequest && selectedFacultad && selectedLaboratorio) {
+      return res.render('home/prestamos/solicitudes/solicitar-opciones', {
+        facultad: selectedFacultad,
+        laboratorio: selectedLaboratorio,
+        solicitudOpciones: [],
+        sancionesActivas: estadoSanciones.total,
+        bloqueoReciboPago: estadoSanciones.bloqueaReciboPago,
+        errorMessage: 'No fue posible cargar las modalidades de solicitud. Intenta nuevamente.',
+      });
+    }
+
     return res.render('home/prestamos/solicitudes/solicitar', {
       successMessage: '',
-      errorMessage: 'No fue posible cargar el formulario de solicitudes.',
-      sancionesActivas: 0,
+      errorMessage: estadoSancionesResuelto
+        ? 'No fue posible cargar el formulario de solicitudes.'
+        : 'No fue posible verificar tus sanciones. Intenta nuevamente más tarde.',
+      sancionesActivas: estadoSanciones.total,
       selectedFacultad,
       selectedLaboratorio,
       autoConsultar: false,
+      bloqueoReciboPago: estadoSanciones.bloqueaReciboPago,
+      esSolicitudQr: isQrRequest,
+      bloqueoBusquedaPorError: !estadoSancionesResuelto,
     });
   }
 });
@@ -11680,6 +11826,10 @@ router.get('/solicitar', requireSolicitudesAuthorized, async function (req, res)
 router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function (req, res) {
   const facultad = sanitizeText(req.query.facultad);
   const laboratorio = sanitizeText(req.query.laboratorio);
+  const requestedTipoPrestamo = sanitizeText(req.query.tipo_prestamo);
+  const tipoPrestamoInicial = ['libre', 'clase'].includes(requestedTipoPrestamo)
+    ? requestedTipoPrestamo
+    : '';
 
   if (!facultad || !laboratorio) {
     return res.redirect(
@@ -11688,12 +11838,33 @@ router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function 
   }
 
   try {
+    const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+    if (roles.includes('estudiante') && sanitizeText(req.query.origen) !== 'by_request') {
+      const usuario = await fetchSessionUsuario(req);
+      if (!usuario) {
+        return res.redirect(
+          `/milab/prestamos/solicitar?error=${encodeURIComponent(
+            'No fue posible verificar tus sanciones. Intenta nuevamente más tarde.'
+          )}`
+        );
+      }
+      const estadoSanciones = await fetchStudentSanctionsStatus(usuario.id);
+      if (estadoSanciones.bloqueaReciboPago) {
+        return res.redirect(
+          `/milab/prestamos/solicitar?error=${encodeURIComponent(
+            'Tienes una sancion activa con bloqueo de recibo de pago. No puedes buscar laboratorios.'
+          )}`
+        );
+      }
+    }
+
     const equipos = await fetchPrestamoEquipos(facultad, laboratorio);
 
     return res.render('home/prestamos/solicitudes/equipos-disponibles', {
       equipos,
       facultad,
       laboratorio,
+      tipoPrestamoInicial,
       successMessage: sanitizeText(req.query.success),
       errorMessage: sanitizeText(req.query.error),
     });
@@ -11709,6 +11880,28 @@ router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function 
 
 router.get('/api/facultades', requireSolicitudesAuthorized, async function (req, res) {
   try {
+    const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+    if (roles.includes('estudiante')) {
+      const usuario = await fetchSessionUsuario(req);
+      if (!usuario) {
+        return res.status(401).json({
+          success: false,
+          facultades: [],
+          message: 'No fue posible identificar al estudiante para verificar sus sanciones.',
+        });
+      }
+      const estadoSanciones = await fetchStudentSanctionsStatus(usuario.id);
+      if (estadoSanciones.bloqueaReciboPago) {
+        return res.status(403).json({
+          success: false,
+          facultades: [],
+          bloqueo_recibo_pago: true,
+          message:
+            'Tienes una sancion activa con bloqueo de recibo de pago. No puedes buscar laboratorios.',
+        });
+      }
+    }
+
     const facultades = await fetchPrestamoFacultades();
     return res.json({ success: true, facultades });
   } catch (error) {
@@ -11731,6 +11924,28 @@ router.get('/api/laboratorios/:facultad', requireSolicitudesAuthorized, async fu
   }
 
   try {
+    const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+    if (roles.includes('estudiante')) {
+      const usuario = await fetchSessionUsuario(req);
+      if (!usuario) {
+        return res.status(401).json({
+          success: false,
+          laboratorios: [],
+          message: 'No fue posible identificar al estudiante para verificar sus sanciones.',
+        });
+      }
+      const estadoSanciones = await fetchStudentSanctionsStatus(usuario.id);
+      if (estadoSanciones.bloqueaReciboPago) {
+        return res.status(403).json({
+          success: false,
+          laboratorios: [],
+          bloqueo_recibo_pago: true,
+          message:
+            'Tienes una sancion activa con bloqueo de recibo de pago. No puedes buscar laboratorios.',
+        });
+      }
+    }
+
     const laboratorios = await fetchPrestamoLaboratorios(facultad);
     return res.json({ success: true, laboratorios });
   } catch (error) {
@@ -15038,6 +15253,8 @@ router.get('/practicas/solicitar', requirePracticasAuthorized, async function (r
       errorMessage: sanitizeText(req.query.error),
       isDocente,
       initialReservation,
+      selectedFacultad: initialReservation ? '' : sanitizeText(req.query.facultad),
+      selectedLaboratorio: initialReservation ? '' : sanitizeText(req.query.laboratorio),
     });
   } catch (error) {
     console.error('Error cargando formulario de practicas MiLab:', error);
@@ -15048,6 +15265,8 @@ router.get('/practicas/solicitar', requirePracticasAuthorized, async function (r
       errorMessage: 'No fue posible cargar el formulario de practicas.',
       isDocente,
       initialReservation: null,
+      selectedFacultad: sanitizeText(req.query.facultad),
+      selectedLaboratorio: sanitizeText(req.query.laboratorio),
     });
   }
 });
