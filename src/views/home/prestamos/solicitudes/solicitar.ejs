@@ -3,7 +3,7 @@
 <main class="container app-page-shell">
   <section class="app-page-header">
     <h1 class="app-page-title">Solicitud de prestamos</h1>
-    <p class="app-page-subtitle">Selecciona la facultad y el laboratorio para consultar los equipos disponibles para prestamo.</p>
+    <p class="app-page-subtitle">Selecciona la facultad y el laboratorio para consultar las solicitudes habilitadas.</p>
   </section>
 
   <% if (successMessage) { %>
@@ -56,7 +56,7 @@
 
           <div class="col-12 d-flex justify-content-end gap-2">
             <a class="btn btn-outline-secondary" href="/milab/inicio">Cancelar</a>
-            <button class="btn btn-perso" id="consultarBtn" type="submit" disabled data-read-only-lock="true">Consultar equipos</button>
+            <button class="btn btn-perso" id="consultarBtn" type="submit" disabled data-read-only-lock="true">Consultar laboratorio</button>
           </div>
         </form>
       </div>

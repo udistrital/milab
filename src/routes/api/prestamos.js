@@ -1831,6 +1831,7 @@ const PARAMETRIZACIONES_MENU_ROUTE = '/milab/prestamos/admin/parametrizaciones';
 const PRACTICAS_CONFIG_MENU_ROUTE = '/milab/prestamos/coordinador/practicas/config';
 const ACTIVACION_LABS_MENU_ROUTE = '/milab/prestamos/activacion/laboratorios';
 const COORDINADOR_FIRMA_ROUTE = '/milab/prestamos/coordinador/firma';
+const UAL_INFO_MENU_ROUTE = '/milab/prestamos/editar-ual';
 
 const LABORATORY_MANAGEMENT_MODULES = [
   {
@@ -1862,6 +1863,12 @@ const LABORATORY_MANAGEMENT_MODULES = [
     icon: 'bi-gear',
   },
   { route: SALAS_MENU_ROUTE, title: 'Horarios', icon: 'bi-calendar-week' },
+  {
+    route: UAL_INFO_MENU_ROUTE,
+    permissionRoute: SALAS_MENU_ROUTE,
+    title: 'Editar información de la UAL',
+    icon: 'bi-building-gear',
+  },
 ];
 
 function buildLaboratoryManagementModules(allowedRoutes, laboratorio) {
@@ -1873,19 +1880,28 @@ function buildLaboratoryManagementModules(allowedRoutes, laboratorio) {
   const dashboardUrl = `/milab/prestamos/activacion/laboratorios/${ualId}/gestion`;
   return LABORATORY_MANAGEMENT_MODULES.filter(
     (module) =>
-      allowedRoutes.has(module.route) &&
+      allowedRoutes.has(module.permissionRoute || module.route) &&
       (module.route !== SALAS_MENU_ROUTE || Number(laboratorio.counters?.salaReferenciaId) > 0)
   ).map((module) => {
-    const href =
-      module.route === SALAS_MENU_ROUTE
-        ? `/milab/prestamos/salas/${Number(laboratorio.counters.salaReferenciaId)}/horarios?dashboard=1&laboratorio=${ualId}&returnTo=${encodeURIComponent(dashboardUrl)}`
-        : `${module.route}?laboratorio=${ualId}`;
+    let href = `${module.route}?laboratorio=${ualId}`;
+    if (module.route === SALAS_MENU_ROUTE) {
+      href = `/milab/prestamos/salas/${Number(laboratorio.counters.salaReferenciaId)}/horarios?dashboard=1&laboratorio=${ualId}&returnTo=${encodeURIComponent(dashboardUrl)}`;
+    } else if (module.route === UAL_INFO_MENU_ROUTE) {
+      const params = new URLSearchParams({
+        ual_id: String(ualId),
+        facultad: sanitizeText(laboratorio.facultad),
+        laboratorio: String(ualId),
+        mode: 'ual_info',
+        returnTo: dashboardUrl,
+      });
+      href = `${SALAS_MENU_ROUTE}?${params.toString()}`;
+    }
     return { ...module, href };
   });
 }
 
 function isLaboratoryManagementModulePath(pathname) {
-  return Boolean(findLaboratoryManagementModule(pathname));
+  return pathname === '/salas' || Boolean(findLaboratoryManagementModule(pathname));
 }
 
 function findLaboratoryManagementModule(pathname) {
@@ -2258,7 +2274,10 @@ router.use(async function attachLaboratoryManagementContext(req, res, next) {
     const selectedIndex = laboratorios.findIndex(
       (item) => Number(item.ualId) === Number(laboratorio.ualId)
     );
-    const currentModule = findLaboratoryManagementModule(req.path);
+    const currentModule =
+      req.path === '/salas' && sanitizeText(req.query.mode) === 'ual_info'
+        ? LABORATORY_MANAGEMENT_MODULES.find((module) => module.route === UAL_INFO_MENU_ROUTE)
+        : findLaboratoryManagementModule(req.path);
     const previousLaboratorio =
       laboratorios.length > 1
         ? laboratorios[(selectedIndex - 1 + laboratorios.length) % laboratorios.length]
@@ -2270,7 +2289,10 @@ router.use(async function attachLaboratoryManagementContext(req, res, next) {
       laboratorio,
       stats,
       modules,
-      activePath: req.path,
+      activePath:
+        currentModule?.route === UAL_INFO_MENU_ROUTE
+          ? UAL_INFO_MENU_ROUTE.replace('/milab/prestamos', '')
+          : req.path,
       selectedIndex,
       previousHref: previousLaboratorio
         ? buildLaboratoryCarouselHref(previousLaboratorio, allowedRoutes, currentModule)
@@ -12053,7 +12075,9 @@ router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function 
 
   try {
     const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
-    if (roles.includes('estudiante') && sanitizeText(req.query.origen) !== 'by_request') {
+    const isQrRequest = sanitizeText(req.query.origen) === 'by_request';
+    let estadoSanciones = { total: 0, bloqueaReciboPago: false };
+    if (roles.includes('estudiante') && !isQrRequest) {
       const usuario = await fetchSessionUsuario(req);
       if (!usuario) {
         return res.redirect(
@@ -12062,7 +12086,7 @@ router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function 
           )}`
         );
       }
-      const estadoSanciones = await fetchStudentSanctionsStatus(usuario.id);
+      estadoSanciones = await fetchStudentSanctionsStatus(usuario.id);
       if (estadoSanciones.bloqueaReciboPago) {
         return res.redirect(
           `/milab/prestamos/solicitar?error=${encodeURIComponent(
@@ -12070,6 +12094,18 @@ router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function 
           )}`
         );
       }
+    }
+
+    if (!isQrRequest) {
+      const options = await fetchByRequestLoanOptions(facultad, laboratorio, roles);
+      return res.render('home/prestamos/solicitudes/solicitar-opciones', {
+        ...options,
+        sancionesActivas: estadoSanciones.total,
+        bloqueoReciboPago: estadoSanciones.bloqueaReciboPago,
+        errorMessage: options.laboratorioActivo
+          ? ''
+          : 'Este laboratorio no tiene los préstamos activos o ya no está disponible.',
+      });
     }
 
     const ualConfiguration = await fetchUalLoanConfigurationByNames(facultad, laboratorio);
@@ -19708,6 +19744,7 @@ router.post('/salas/:id/horarios/libres', requireSalasAuthorized, async function
         SELECT fecha, dia_semana, hora_inicio, hora_fin
         FROM horario_sala
         WHERE sala_id = $1
+          AND activo = TRUE
         FOR UPDATE
       `,
       [sala.id]

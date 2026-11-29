@@ -430,9 +430,21 @@ test('prestamos lists only activated faculty and laboratories for student reques
         return { rows: [{ laboratorio: 'Laboratorio de Fisica' }] };
       }
 
-      if (sql.includes('FROM equipo_catalogo e')) {
+      if (sql.includes('practica_libre_activa')) {
         activationQueries.push(sql);
-        return { rows: [] };
+        return {
+          rows: [
+            {
+              facultad: 'Facultad de Tecnologia',
+              laboratorio: 'Laboratorio de Fisica',
+              prestamo_equipos_clase: true,
+              prestamo_equipos_interno: true,
+              prestamo_equipos_externo: true,
+              practica_libre_activa: false,
+              practica_docente_activa: false,
+            },
+          ],
+        };
       }
     },
   });
@@ -442,7 +454,7 @@ test('prestamos lists only activated faculty and laboratories for student reques
     const laboratories = await request(loaded.app).get(
       '/api/laboratorios/Facultad%20de%20Tecnologia'
     );
-    const equipment = await request(loaded.app).get(
+    const options = await request(loaded.app).get(
       '/solicitar/consultar?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica'
     );
 
@@ -450,12 +462,56 @@ test('prestamos lists only activated faculty and laboratories for student reques
     assert.deepEqual(faculties.body.facultades, [{ facultad: 'Facultad de Tecnologia' }]);
     assert.equal(laboratories.status, 200);
     assert.deepEqual(laboratories.body.laboratorios, [{ laboratorio: 'Laboratorio de Fisica' }]);
-    assert.equal(equipment.status, 200);
+    assert.equal(options.status, 200);
+    assert.equal(options.body.view, 'home/prestamos/solicitudes/solicitar-opciones');
+    assert.deepEqual(
+      options.body.locals.solicitudOpciones.map((opcion) => opcion.titulo),
+      ['Préstamos de equipos']
+    );
     assert.equal(activationQueries.length, 3);
     for (const sql of activationQueries) {
       assert.match(sql, /JOIN prestamo_activacion_laboratorio activacion/);
       assert.match(sql, /activacion\.estado_activacion = TRUE/);
     }
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('laboratory search shows the configured docent options after selection', async () => {
+  const loaded = loadReservationApp({
+    user: { tipo: 'docente', roles: ['docente'] },
+    queryImpl: async (sql) => {
+      if (sql.includes('practica_libre_activa')) {
+        return {
+          rows: [
+            {
+              facultad: 'Facultad de Tecnologia',
+              laboratorio: 'Laboratorio de Fisica',
+              prestamo_equipos_clase: true,
+              prestamo_equipos_interno: true,
+              prestamo_equipos_externo: false,
+              practica_libre_activa: true,
+              practica_docente_activa: true,
+            },
+          ],
+        };
+      }
+    },
+  });
+
+  try {
+    const response = await request(loaded.app).get(
+      '/solicitar/consultar?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica'
+    );
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.view, 'home/prestamos/solicitudes/solicitar-opciones');
+    assert.deepEqual(
+      response.body.locals.solicitudOpciones.map((opcion) => opcion.titulo),
+      ['Préstamos de equipos', 'Práctica libre', 'Práctica docente']
+    );
+    assert.match(response.body.locals.solicitudOpciones[2].href, /tipo_practica=docente/);
   } finally {
     loaded.restore();
   }
@@ -622,6 +678,54 @@ test('by-request options expose docente practice only to docente accounts', asyn
       ['Préstamos de equipos', 'Práctica docente']
     );
     assert.match(response.body.locals.solicitudOpciones[1].href, /tipo_practica=docente/);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('adding free-practice slots ignores inactive schedule rows', async () => {
+  const statements = [];
+  const transactionClient = {
+    query: async (sql) => {
+      statements.push(sql);
+      if (sql.includes('SELECT fecha, dia_semana, hora_inicio, hora_fin')) {
+        return { rows: [] };
+      }
+      return { rows: [] };
+    },
+    release() {},
+  };
+  const loaded = loadReservationApp({
+    user: { tipo: 'admin', roles: ['admin'] },
+    transactionClient,
+    queryImpl: async (sql) => {
+      if (sql.includes('FROM sala s')) {
+        return {
+          rows: [
+            {
+              id: 10,
+              ual_id: 743,
+              nombre: 'Sala de prueba',
+              permite_practica_libre: true,
+              activo: true,
+            },
+          ],
+        };
+      }
+    },
+  });
+
+  try {
+    const response = await request(loaded.app)
+      .post('/salas/10/horarios/libres')
+      .send({ slots: ['2030-10-01|08:00|09:00'], modalidad_libre: 'uno_a_uno' });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.success, true);
+    const existingSchedulesQuery = statements.find((sql) =>
+      sql.includes('SELECT fecha, dia_semana, hora_inicio, hora_fin')
+    );
+    assert.match(existingSchedulesQuery, /AND activo = TRUE/);
   } finally {
     loaded.restore();
   }

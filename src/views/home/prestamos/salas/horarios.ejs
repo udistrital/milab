@@ -288,18 +288,18 @@
       <span class="badge text-bg-secondary"><%= Array.isArray(horarios) ? horarios.length : 0 %> horario(s)</span>
     </div>
     <div class="card-body">
-      <% if (horarios && horarios.length > 0) { %>
-        <div class="row g-3 align-items-end justify-content-center mb-4">
-          <div class="col-sm-6 col-md-4">
-            <label for="fechaSemanaRegistrada" class="form-label">Fecha de referencia</label>
-            <input type="date" class="form-control" id="fechaSemanaRegistrada">
-          </div>
-          <div class="col-sm-6 col-md-4 d-flex justify-content-center">
-            <button type="button" class="btn btn-warning text-dark" id="previsualizarHorariosRegistradosBtn">
-              Previsualizar horario
-            </button>
-          </div>
+      <div class="row g-3 align-items-end justify-content-center mb-4">
+        <div class="col-sm-6 col-md-4">
+          <label for="fechaSemanaRegistrada" class="form-label">Fecha de referencia</label>
+          <input type="date" class="form-control" id="fechaSemanaRegistrada">
         </div>
+        <div class="col-sm-6 col-md-4 d-flex justify-content-center">
+          <button type="button" class="btn btn-warning text-dark" id="previsualizarHorariosRegistradosBtn">
+            Previsualizar horario
+          </button>
+        </div>
+      </div>
+      <% if (horarios && horarios.length > 0) { %>
         <div class="table-responsive">
           <table class="table table-striped table-hover align-middle">
             <thead>
@@ -400,7 +400,9 @@
           </table>
         </div>
       <% } else { %>
-        <div class="alert alert-info mb-0">No hay horarios registrados para esta sala.</div>
+        <div class="alert alert-info mb-0">
+          No hay horarios registrados. Puedes abrir el calendario para agregar espacios de práctica libre.
+        </div>
       <% } %>
     </div>
   </section>
@@ -520,7 +522,7 @@
         </div>
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2 ual-calendar-footer">
           <p class="small text-muted mb-0">
-            En las vistas semanal y diaria puedes marcar espacios vacíos de días configurados como práctica libre.
+            En las vistas semanal y diaria puedes marcar espacios vacíos para agregarlos como práctica libre.
             <span class="badge text-bg-warning ms-1">Festivo</span>
           </p>
           <div class="d-flex flex-wrap align-items-end gap-2">
@@ -936,8 +938,12 @@
       var timeValues = schedules.flatMap(function(item) {
         return [timeMinutes(item.hora_inicio), timeMinutes(item.hora_fin)].filter(Number.isFinite);
       });
-      var minMinute = timeValues.length ? Math.floor(Math.min.apply(null, timeValues) / 60) * 60 : 7 * 60;
-      var maxMinute = timeValues.length ? Math.ceil(Math.max.apply(null, timeValues) / 60) * 60 : 20 * 60;
+      var minMinute = timeValues.length
+        ? Math.min(Math.floor(Math.min.apply(null, timeValues) / 60) * 60, 7 * 60)
+        : 7 * 60;
+      var maxMinute = timeValues.length
+        ? Math.max(Math.ceil(Math.max.apply(null, timeValues) / 60) * 60, 20 * 60)
+        : 20 * 60;
       if (maxMinute <= minMinute) maxMinute = minMinute + 60;
       var slotCount = (maxMinute - minMinute) / 60;
 
@@ -987,9 +993,9 @@
             td.classList.add('ual-calendar-holiday');
             td.setAttribute('aria-label', 'Festivo: ' + holiday.nombre);
           }
-          if (!daySchedules[index].length) {
-            td.classList.add('table-secondary', 'text-muted', 'text-center');
-            td.textContent = 'Sin horario';
+          if (holiday) {
+            td.classList.add('text-center');
+            td.textContent = 'Festivo';
             row.appendChild(td);
             return;
           }
@@ -1016,6 +1022,7 @@
             checkbox.type = 'checkbox';
             checkbox.className = 'form-check-input js-ual-free-slot';
             checkbox.value = day.date + '|' + start + '|' + end;
+            checkbox.disabled = day.date < currentDateKeyInBogota();
             wrapper.appendChild(checkbox);
             td.appendChild(wrapper);
           }

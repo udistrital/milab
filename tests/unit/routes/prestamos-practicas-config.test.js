@@ -367,6 +367,12 @@ test('prestamos prioriza gestión de solicitudes en el panel de laboratorio', ()
     assert.equal(modules[0].title, 'Gestión de Solicitudes');
     assert.equal(modules[0].href, '/milab/prestamos/gestion-solicitudes?laboratorio=71');
     assert.match(modules[1].href, /dashboard=1&laboratorio=71/);
+    const ualInfoModule = modules.find((module) => module.title === 'Editar información de la UAL');
+    assert.ok(ualInfoModule);
+    assert.equal(ualInfoModule.route, '/milab/prestamos/editar-ual');
+    assert.match(ualInfoModule.href, /ual_id=71/);
+    assert.match(ualInfoModule.href, /laboratorio=71/);
+    assert.match(ualInfoModule.href, /mode=ual_info/);
   } finally {
     loaded.restore();
   }
