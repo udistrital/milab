@@ -3773,15 +3773,12 @@ function buildLoanRequestPayload(body = {}) {
       : [];
   return {
     equipo_id: sanitizeText(body.equipoId || body.equipo_id || requestedEquipmentIds[0]),
-    equipo_ids: requestedEquipmentIds
-      .map((id) => sanitizeText(id))
-      .filter(Boolean),
-    inventario_complementario_ids: (
-      Array.isArray(body.inventarioComplementarioIds)
-        ? body.inventarioComplementarioIds
-        : Array.isArray(body.inventario_complementario_ids)
-          ? body.inventario_complementario_ids
-          : []
+    equipo_ids: requestedEquipmentIds.map((id) => sanitizeText(id)).filter(Boolean),
+    inventario_complementario_ids: (Array.isArray(body.inventarioComplementarioIds)
+      ? body.inventarioComplementarioIds
+      : Array.isArray(body.inventario_complementario_ids)
+        ? body.inventario_complementario_ids
+        : []
     )
       .map((id) => sanitizeText(id))
       .filter(Boolean),
@@ -8632,7 +8629,9 @@ function sendLoanComprobantePdf(res, loan) {
 
   drawLegacyTemplateHeader(
     doc,
-    solicitudGrupo ? 'FORMATO DE SOLICITUD DE PRESTAMO DE EQUIPOS' : 'COMPROBANTE DE PRESTAMO DE EQUIPO'
+    solicitudGrupo
+      ? 'FORMATO DE SOLICITUD DE PRESTAMO DE EQUIPOS'
+      : 'COMPROBANTE DE PRESTAMO DE EQUIPO'
   );
 
   try {
@@ -8679,7 +8678,9 @@ function sendLoanComprobantePdf(res, loan) {
       doc.moveDown(0.5);
       doc.text('Inventario complementario (referencia, sin reserva de existencias):');
       solicitudGrupo.complementarios.forEach((elemento) => {
-        doc.text(`- ${elemento.nombre || 'Elemento'}${elemento.codigo ? ` (${elemento.codigo})` : ''}`);
+        doc.text(
+          `- ${elemento.nombre || 'Elemento'}${elemento.codigo ? ` (${elemento.codigo})` : ''}`
+        );
       });
     }
     doc.moveDown(0.5);
@@ -9341,11 +9342,7 @@ async function fetchManagedLoanRequest(id, scope, executor = pool) {
     params.push(scope.facultyIds);
   }
 
-  const laboratoryCondition = buildLaboratoryNameScopeClause(
-    'e.laboratorio',
-    scope,
-    params
-  );
+  const laboratoryCondition = buildLaboratoryNameScopeClause('e.laboratorio', scope, params);
 
   const result = await executor.query(
     `
@@ -12445,7 +12442,8 @@ router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function 
         (configuracionPrestamo.prestamoEquiposExterno && Boolean(ubicacionesPermitidas.fuera))
       );
     });
-    const classWeek = tipoPrestamoInicial === 'clase' ? await fetchClassSchedulesForWeek(ualId) : null;
+    const classWeek =
+      tipoPrestamoInicial === 'clase' ? await fetchClassSchedulesForWeek(ualId) : null;
     const complementarios =
       tipoPrestamoInicial === 'clase'
         ? await fetchComplementaryLoanReferences(
@@ -12893,9 +12891,10 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
       };
       const equipmentAvailability = [];
       for (const equipmentId of payload.equipo_ids) {
-        const equipmentLoan = String(equipmentId) === String(payload.equipo_id)
-          ? disponibilidad
-          : await buildEquipmentLoanAvailability(equipmentId);
+        const equipmentLoan =
+          String(equipmentId) === String(payload.equipo_id)
+            ? disponibilidad
+            : await buildEquipmentLoanAvailability(equipmentId);
         if (!equipmentLoan) {
           return res.status(404).json({
             success: false,
@@ -13003,7 +13002,8 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
       if (complementaryReferences.some((item) => !item)) {
         return res.status(400).json({
           success: false,
-          message: 'Uno o más elementos complementarios ya no pertenecen al inventario aprobado del laboratorio.',
+          message:
+            'Uno o más elementos complementarios ya no pertenecen al inventario aprobado del laboratorio.',
         });
       }
 
@@ -13112,7 +13112,8 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
         await client.query('ROLLBACK');
         return res.status(409).json({
           success: false,
-          message: 'Uno o más equipos dejaron de estar disponibles. Actualiza la página e inténtalo nuevamente.',
+          message:
+            'Uno o más equipos dejaron de estar disponibles. Actualiza la página e inténtalo nuevamente.',
         });
       }
       const equipo = equipmentResult.rows[0] || null;
@@ -13694,7 +13695,8 @@ router.post(
             await client.query('ROLLBACK');
             return res.status(409).json({
               success: false,
-              message: 'Uno de los equipos ya tiene otra solicitud aprobada o activa en ese horario.',
+              message:
+                'Uno de los equipos ya tiene otra solicitud aprobada o activa en ese horario.',
             });
           }
 

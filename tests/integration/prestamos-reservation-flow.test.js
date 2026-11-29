@@ -1153,7 +1153,9 @@ test('class loan request groups equipment and complementary references under one
     assert.match(response.body.codigo_reserva, /^MILAB-[A-F0-9]{8}-[A-F0-9]{3}$/);
     assert.equal(response.body.elementos_solicitados.equipos.length, 2);
     assert.equal(response.body.elementos_solicitados.complementarios[0].nombre, 'Cable HDMI');
-    const inserts = transactionCalls.filter(({ sql }) => sql.includes('INSERT INTO solicitud_prestamo'));
+    const inserts = transactionCalls.filter(({ sql }) =>
+      sql.includes('INSERT INTO solicitud_prestamo')
+    );
     assert.equal(inserts.length, 2);
     assert.ok(inserts.every(({ sql }) => sql.includes('formato_payload')));
     assert.ok(inserts.every(({ params }) => params.includes('pendiente')));

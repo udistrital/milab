@@ -83,10 +83,7 @@ test('student home renders the three requested dashboard shortcuts', () => {
 });
 
 test('class loan view renders the weekly class calendar and complementary references', () => {
-  const templatePath = path.join(
-    viewsPath,
-    'home/prestamos/solicitudes/equipos-disponibles.ejs'
-  );
+  const templatePath = path.join(viewsPath, 'home/prestamos/solicitudes/equipos-disponibles.ejs');
   const template = fs
     .readFileSync(templatePath, 'utf8')
     .replace("<%- include('../../../partials/header'); -%>", '')
