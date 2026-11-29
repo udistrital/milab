@@ -20,7 +20,7 @@
     <% } %>
   </div>
 
-  <section class="card app-table-panel text-light">
+  <section class="card app-table-panel">
     <div class="card-header d-flex justify-content-between align-items-center gap-3 flex-wrap">
       <h5 class="mb-0">Solicitudes por gestionar</h5>
       <span class="badge text-bg-secondary">
@@ -62,7 +62,7 @@
           <button type="submit" class="btn btn-primary flex-grow-1">
             <i class="bi bi-search"></i> Filtrar
           </button>
-          <button type="button" class="btn btn-outline-light" id="limpiarFiltrosSolicitudes">
+          <button type="button" class="btn btn-outline-secondary" id="limpiarFiltrosSolicitudes">
             Limpiar
           </button>
         </div>
@@ -72,7 +72,7 @@
       </p>
 
       <div class="table-responsive">
-        <table class="table table-dark table-hover align-middle mb-0">
+        <table class="table table-hover table-striped align-middle mb-0">
           <thead>
             <tr>
               <th scope="col">Fecha de solicitud</th>
@@ -167,7 +167,7 @@
                           href="/milab/prestamos/solicitudes/<%= item.id %>/formato-pdf"
                           target="_blank"
                           rel="noopener noreferrer"
-                          class="btn btn-sm btn-outline-light"
+                          class="btn btn-sm btn-outline-secondary"
                           title="Ver formato SIGUD"
                         >
                           <i class="bi bi-file-earmark-pdf"></i> SIGUD

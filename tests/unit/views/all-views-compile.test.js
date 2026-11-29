@@ -102,6 +102,8 @@ test('loan management renders pending requests as a list with date and student-c
   assert.match(html, /Préstamo de equipos \(regular\)/);
   assert.match(html, /Préstamo de equipos en clase/);
   assert.match(html, /class="table-responsive"/);
+  assert.match(html, /class="table table-hover table-striped align-middle mb-0"/);
+  assert.doesNotMatch(html, /class="table table-dark/);
   assert.match(html, /<th scope="col">Fecha de solicitud<\/th>/);
   assert.match(html, /data-request-date="2026-11-29"/);
   assert.match(html, /data-student-code="20241001"/);
@@ -150,6 +152,8 @@ test('equipment delivery requires identifiers for official inventory and keeps o
   });
 
   assert.match(html, /ID o código de barras del inventario/);
+  assert.match(html, /class="table table-hover table-striped align-middle mb-0"/);
+  assert.doesNotMatch(html, /class="table table-dark/);
   assert.match(html, /data-identificador-obligatorio="true"/);
   assert.match(html, /data-identificador-obligatorio="false"/);
   assert.match(html, /identificador_inventario: entregaIdentificadorInventario\.value\.trim\(\)/);
