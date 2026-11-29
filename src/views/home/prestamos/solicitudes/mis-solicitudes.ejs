@@ -130,6 +130,40 @@
                     </span>
                   </div>
 
+                  <% if (item.solicitud_grupo) { %>
+                    <div class="alert alert-info py-2">
+                      <strong>Código de reserva:</strong> <%= item.solicitud_grupo.codigo || '-' %>
+                      <div class="small mt-1">
+                        Clase: <%= item.solicitud_grupo.clase?.asignatura || 'Clase programada' %>
+                        · <%= item.solicitud_grupo.clase?.sala || '-' %>
+                        · <%= item.solicitud_grupo.clase?.fecha || '-' %>
+                        (<%= item.solicitud_grupo.clase?.horaInicio || '-' %> - <%= item.solicitud_grupo.clase?.horaFin || '-' %>)
+                      </div>
+                      <% if (item.solicitud_grupo.clase?.docente) { %>
+                        <div class="small">Docente: <%= item.solicitud_grupo.clase.docente %></div>
+                      <% } %>
+                    </div>
+                    <div class="small text-light-emphasis mb-1">Equipos solicitados</div>
+                    <ul class="mb-3">
+                      <% (item.solicitud_grupo.equipos || []).forEach(function(equipo) { %>
+                        <li><%= equipo.nombre %><%= equipo.codigo ? ` · ${equipo.codigo}` : '' %></li>
+                      <% }); %>
+                    </ul>
+                    <% if (item.solicitud_grupo.complementarios?.length) { %>
+                      <div class="small text-light-emphasis mb-1">Inventario complementario (referencia)</div>
+                      <ul class="mb-3">
+                        <% item.solicitud_grupo.complementarios.forEach(function(elemento) { %>
+                          <li><%= elemento.nombre %><%= elemento.codigo ? ` · ${elemento.codigo}` : '' %></li>
+                        <% }); %>
+                      </ul>
+                    <% } %>
+                    <div class="d-flex flex-wrap gap-2 mb-3">
+                      <a class="btn btn-outline-info btn-sm" target="_blank" rel="noopener noreferrer" href="/milab/prestamos/solicitudes/<%= item.id %>/formato-pdf">
+                        <i class="bi bi-file-earmark-pdf"></i> Ver formato SIGUD
+                      </a>
+                    </div>
+                  <% } %>
+
                   <div class="small text-light-emphasis mb-1">Facultad</div>
                   <div class="mb-3"><%= item.facultad || '-' %></div>
 

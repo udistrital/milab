@@ -81,3 +81,51 @@ test('student home renders the three requested dashboard shortcuts', () => {
     3
   );
 });
+
+test('class loan view renders the weekly class calendar and complementary references', () => {
+  const templatePath = path.join(
+    viewsPath,
+    'home/prestamos/solicitudes/equipos-disponibles.ejs'
+  );
+  const template = fs
+    .readFileSync(templatePath, 'utf8')
+    .replace("<%- include('../../../partials/header'); -%>", '')
+    .replace("<%- include('../../../partials/footer'); -%>", '');
+  const html = ejs.render(template, {
+    successMessage: '',
+    errorMessage: '',
+    facultad: 'Facultad de prueba',
+    laboratorio: 'Laboratorio de prueba',
+    tipoPrestamoInicial: 'clase',
+    ambitoPrestamoInicial: 'interno',
+    configuracionPrestamo: { prestamoEquiposClase: true, prestamoEquiposInterno: true },
+    opcionesEquiposHabilitadas: true,
+    equipos: [{ id: 12, nombre: 'Microscopio', codigo: 'EQ-12' }],
+    complementarios: [{ id: 32, nombre: 'Cable HDMI', codigo: 'INV-32' }],
+    classSchedules: [
+      {
+        id: 42,
+        fecha_clase: '2999-12-31',
+        hora_inicio: '10:00',
+        hora_fin: '12:00',
+        sala_nombre: 'Sala 1',
+        asignatura: 'Física',
+        docente: 'Docente Demo',
+      },
+    ],
+    classWeekStart: '2999-12-28',
+    classWeekEnd: '2999-12-31',
+    classLoanWindows: {
+      maxMinutosSolicitudDespuesInicio: 15,
+      minutosAntesFinSegundoBloque: 15,
+    },
+    csrfToken: 'test-token',
+    cspNonce: 'test-nonce',
+  });
+
+  assert.match(html, /Solicitud agrupada para una clase/);
+  assert.match(html, /data-class-id="42"/);
+  assert.match(html, /data-item-kind="equipo"/);
+  assert.match(html, /data-item-kind="complementario"/);
+  assert.match(html, /sin reserva de existencias/);
+});

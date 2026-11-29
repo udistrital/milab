@@ -980,6 +980,189 @@ test('prestamos creates an available equipment reservation transactionally', asy
   }
 });
 
+test('class loan request groups equipment and complementary references under one reservation code', async (t) => {
+  const now = new Date();
+  const dateParts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Bogota',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+  const todayDow = new Date(`${dateParts}T12:00:00-05:00`).getUTCDay();
+  let classDate = dateParts;
+  let startTime = '10:00';
+  if (todayDow === 0) {
+    const timeParts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'America/Bogota',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    })
+      .format(now)
+      .split(':')
+      .map(Number);
+    const startMinutes = timeParts[0] * 60 + timeParts[1] + 5;
+    if (startMinutes + 120 > 23 * 60 + 59) {
+      t.skip('No remaining class time is available in this Sunday test window.');
+      return;
+    }
+    startTime = `${String(Math.floor(startMinutes / 60)).padStart(2, '0')}:${String(startMinutes % 60).padStart(2, '0')}`;
+  } else {
+    const tomorrow = new Date(`${dateParts}T12:00:00-05:00`);
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+    classDate = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Bogota',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(tomorrow);
+  }
+  const [startHour, startMinute] = startTime.split(':').map(Number);
+  const endTotalMinutes = startHour * 60 + startMinute + 120;
+  const endTime = `${String(Math.floor(endTotalMinutes / 60)).padStart(2, '0')}:${String(endTotalMinutes % 60).padStart(2, '0')}`;
+  const equipment = (id) => ({
+    id,
+    codigo: `EQ-${id}`,
+    nombre: `Equipo ${id}`,
+    laboratorio: 'Lab. Ciencias',
+    facultad: 'Facultad Demo',
+    estado: 'disponible',
+    ubicacion_prestamo: { dentro: true, fuera: false },
+    ual_id: 77,
+  });
+  const equipments = [equipment(5), equipment(6)];
+  const poolCalls = [];
+  const transactionCalls = [];
+  let nextRequestId = 901;
+  const queryImpl = async (sql, params = []) => {
+    poolCalls.push({ sql, params });
+    if (sql.includes('FROM usuario u')) {
+      return {
+        rows: [
+          {
+            id: 22,
+            documento: '20241001',
+            nombre: 'Estudiante Demo',
+            correo: 'estudiante@udistrital.edu.co',
+            roles: ['estudiante'],
+          },
+        ],
+      };
+    }
+    if (sql.includes('FROM multa')) return { rows: [{ total: 0 }] };
+    if (sql.includes('FROM equipo_catalogo') && sql.includes('WHERE id = $1')) {
+      return { rows: [equipment(Number(params[0]))] };
+    }
+    if (sql.includes('FROM prestamo_ual_configuracion')) {
+      return {
+        rows: [
+          {
+            ual_id: 77,
+            prestamo_equipos_clase: true,
+            prestamo_equipos_interno: true,
+            prestamo_equipos_externo: true,
+            max_minutos_solicitud_despues_inicio: 15,
+            minutos_antes_fin_segundo_bloque: 15,
+          },
+        ],
+      };
+    }
+    if (sql.includes('FROM horario_equipo')) {
+      return {
+        rows: [{ fecha: classDate, hora_inicio: startTime, hora_fin: endTime, activo: true }],
+      };
+    }
+    if (sql.includes('SELECT fecha_inicio, fecha_fin, estado')) return { rows: [] };
+    if (sql.includes('information_schema.columns')) {
+      return { rows: [{ column_name: 'asignatura' }, { column_name: 'docente' }] };
+    }
+    if (sql.includes('FROM horario_sala hs')) {
+      return {
+        rows: [
+          {
+            id: 44,
+            sala_id: 10,
+            sala_nombre: 'Sala 1',
+            fecha_clase: classDate,
+            hora_inicio: startTime,
+            hora_fin: endTime,
+            asignatura: 'Física',
+            docente: 'Docente Demo',
+          },
+        ],
+      };
+    }
+    if (sql.includes('FROM mantenimiento')) return { rows: [] };
+    if (sql.includes('SELECT id, inventario_id') && sql.includes('FROM equipo_catalogo')) {
+      return {
+        rows: [
+          { id: 5, inventario_id: 105 },
+          { id: 6, inventario_id: 106 },
+        ],
+      };
+    }
+    if (sql.includes('FROM inventario i')) {
+      return { rows: [{ id: 30, nombre: 'Cable HDMI', codigo: 'INV-30' }] };
+    }
+    if (sql.includes('FROM festivo_colombia')) return { rows: [] };
+    if (sql.includes('FROM parametrizacion')) return { rows: [{ max_horas_mes_prestamos: 0 }] };
+    if (sql.includes('SUM(EXTRACT(EPOCH') && sql.includes('FROM solicitud_prestamo')) {
+      return { rows: [{ horas: 0 }] };
+    }
+    return undefined;
+  };
+  const transactionClient = {
+    async query(sql, params = []) {
+      transactionCalls.push({ sql, params });
+      if (sql.includes('FROM equipo_catalogo') && sql.includes('ANY($1::int[])')) {
+        return { rows: equipments };
+      }
+      if (sql.includes('INSERT INTO solicitud_prestamo')) {
+        return { rows: [{ id: nextRequestId++, fecha_creacion: new Date().toISOString() }] };
+      }
+      return { rows: [] };
+    },
+    release() {},
+  };
+  const loaded = loadReservationApp({
+    queryImpl,
+    transactionClient,
+    user: { tipo: 'estudiante', roles: ['estudiante'] },
+  });
+
+  try {
+    const response = await request(loaded.app)
+      .post('/solicitudes/crear')
+      .send({
+        tipo_prestamo: 'clase',
+        equipoId: '5',
+        equipoIds: ['5', '6'],
+        inventarioComplementarioIds: ['30'],
+        horarioSalaId: '44',
+        ambito_prestamo: 'interno',
+        fechaInicio: `${classDate}T${startTime}`,
+        fechaFin: `${classDate}T${endTime}`,
+        justificacion: 'Práctica de laboratorio de ciencias',
+        categoria_practica: 'academica',
+        firma_digital: 'firma de prueba',
+        acepta_reglamento: true,
+      });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.success, true);
+    assert.match(response.body.codigo_reserva, /^MILAB-[A-F0-9]{8}-[A-F0-9]{3}$/);
+    assert.equal(response.body.elementos_solicitados.equipos.length, 2);
+    assert.equal(response.body.elementos_solicitados.complementarios[0].nombre, 'Cable HDMI');
+    const inserts = transactionCalls.filter(({ sql }) => sql.includes('INSERT INTO solicitud_prestamo'));
+    assert.equal(inserts.length, 2);
+    assert.ok(inserts.every(({ sql }) => sql.includes('formato_payload')));
+    assert.ok(inserts.every(({ params }) => params.includes('pendiente')));
+    assert.equal(transactionCalls.at(-1).sql, 'COMMIT');
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('prestamos rolls back a reservation when its database insert fails', async () => {
   const database = createLoanReservationDatabase({ failOnInsert: true });
   const loaded = loadReservationApp(database);

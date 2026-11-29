@@ -71,6 +71,37 @@
                     <p class="mb-1"><strong>Facultad:</strong> <%= item.facultad || '-' %></p>
                   </div>
 
+                  <% if (item.solicitud_grupo) { %>
+                    <div class="alert alert-info py-2">
+                      <strong>Código de reserva:</strong> <%= item.solicitud_grupo.codigo || '-' %>
+                      <div class="small mt-1">
+                        Clase: <%= item.solicitud_grupo.clase?.asignatura || 'Clase programada' %>
+                        · Sala <%= item.solicitud_grupo.clase?.sala || '-' %>
+                        · <%= item.solicitud_grupo.clase?.fecha || '-' %>
+                        (<%= item.solicitud_grupo.clase?.horaInicio || '-' %> - <%= item.solicitud_grupo.clase?.horaFin || '-' %>)
+                      </div>
+                      <% if (item.solicitud_grupo.clase?.docente) { %>
+                        <div class="small">Docente: <%= item.solicitud_grupo.clase.docente %></div>
+                      <% } %>
+                    </div>
+                    <div class="mb-3">
+                      <h6 class="text-info"><i class="bi bi-box-seam"></i> Equipos de la solicitud agrupada:</h6>
+                      <ul class="mb-0">
+                        <% (item.solicitud_grupo.equipos || []).forEach(function(equipo) { %>
+                          <li><%= equipo.nombre %><%= equipo.codigo ? ` · ${equipo.codigo}` : '' %></li>
+                        <% }); %>
+                      </ul>
+                      <% if (item.solicitud_grupo.complementarios?.length) { %>
+                        <h6 class="text-info mt-2">Inventario complementario (referencia):</h6>
+                        <ul class="mb-0">
+                          <% item.solicitud_grupo.complementarios.forEach(function(elemento) { %>
+                            <li><%= elemento.nombre %><%= elemento.codigo ? ` · ${elemento.codigo}` : '' %></li>
+                          <% }); %>
+                        </ul>
+                      <% } %>
+                    </div>
+                  <% } %>
+
                   <div class="mb-3">
                     <h6 class="text-info"><i class="bi bi-calendar"></i> Periodo:</h6>
                     <p class="mb-1">
@@ -117,6 +148,17 @@
                       <i class="bi bi-file-earmark-pdf"></i>
                       <span>Ver Reglamento Firmado</span>
                     </a>
+                    <% if (item.solicitud_grupo) { %>
+                      <a
+                        href="/milab/prestamos/solicitudes/<%= item.id %>/formato-pdf"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="btn btn-outline-light w-100 mt-2"
+                      >
+                        <i class="bi bi-file-earmark-pdf"></i>
+                        <span>Ver formato SIGUD de la solicitud</span>
+                      </a>
+                    <% } %>
                   </div>
                 </div>
 

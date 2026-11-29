@@ -20,7 +20,24 @@
     </div>
   <% } %>
 
-  <% if (equipos && equipos.length > 0) { %>
+  <% if (tipoPrestamoInicial === 'clase') { %>
+    <section class="card app-table-panel text-light">
+      <div class="card-body d-flex justify-content-between align-items-center gap-3 flex-wrap">
+        <div>
+          <h5 class="mb-1">Solicitud agrupada para una clase</h5>
+          <p class="mb-0 text-light-emphasis">Selecciona una clase programada esta semana y agrega los equipos que necesitas.</p>
+        </div>
+        <button type="button" class="btn btn-primary" id="js-open-class-request" <%= !classSchedules?.length ? 'disabled' : '' %>>
+          <i class="bi bi-plus-circle me-1"></i>Iniciar solicitud
+        </button>
+      </div>
+      <% if (!classSchedules?.length) { %>
+        <div class="card-footer">
+          <div class="alert alert-warning mb-0">No hay clases docentes programadas para esta semana en este laboratorio.</div>
+        </div>
+      <% } %>
+    </section>
+  <% } else if (equipos && equipos.length > 0) { %>
     <section class="card app-table-panel text-light">
       <div class="card-header d-flex justify-content-between align-items-center gap-3 flex-wrap">
         <h5 class="mb-0">Listado de equipos</h5>
@@ -98,6 +115,91 @@
           <div class="small text-muted">Equipo</div>
           <div class="fw-semibold" id="solicitudEquipoInfo">-</div>
         </div>
+        <% if (tipoPrestamoInicial === 'clase') { %>
+          <div class="mb-3">
+            <label class="form-label fw-semibold">Clases programadas de la semana *</label>
+            <div class="small text-muted mb-2"><%= classWeekStart %> a <%= classWeekEnd %></div>
+            <div class="row g-2" id="solicitudClassCalendar">
+              <% const classWeekDays = [
+                { label: 'Lunes', dow: 1 }, { label: 'Martes', dow: 2 },
+                { label: 'Miércoles', dow: 3 }, { label: 'Jueves', dow: 4 },
+                { label: 'Viernes', dow: 5 }, { label: 'Sábado', dow: 6 },
+                { label: 'Domingo', dow: 0 }
+              ]; %>
+              <% classWeekDays.forEach(function(day) { %>
+                <div class="col-12 col-md-6 col-xl-4">
+                  <section class="card bg-dark border-secondary h-100">
+                    <div class="card-header py-2"><strong><%= day.label %></strong></div>
+                    <div class="card-body p-2 vstack gap-2">
+                      <% const dayClasses = (classSchedules || []).filter(function(schedule) {
+                        const scheduleDate = new Date(schedule.fecha_clase + 'T12:00:00-05:00');
+                        return scheduleDate.getUTCDay() === day.dow;
+                      }); %>
+                      <% if (!dayClasses.length) { %>
+                        <div class="small text-light-emphasis">Sin clases programadas.</div>
+                      <% } %>
+                      <% dayClasses.forEach(function(schedule) { %>
+                        <button
+                          type="button"
+                          class="btn btn-sm btn-outline-info text-start js-class-schedule"
+                          data-class-id="<%= schedule.id %>"
+                          data-date="<%= schedule.fecha_clase %>"
+                          data-start="<%= schedule.hora_inicio %>"
+                          data-end="<%= schedule.hora_fin %>"
+                          data-room="<%= schedule.sala_nombre || '' %>"
+                          data-subject="<%= schedule.asignatura || '' %>"
+                          data-teacher="<%= schedule.docente || '' %>"
+                        >
+                          <span class="d-block fw-semibold"><%= schedule.asignatura || 'Clase programada' %></span>
+                          <span class="d-block"><%= schedule.hora_inicio %> - <%= schedule.hora_fin %> · <%= schedule.sala_nombre %></span>
+                          <% if (schedule.docente) { %><span class="d-block small">Docente: <%= schedule.docente %></span><% } %>
+                        </button>
+                      <% }); %>
+                    </div>
+                  </section>
+                </div>
+              <% }); %>
+            </div>
+            <div class="invalid-feedback d-block" id="solicitudHorarioError" style="display: none;">Selecciona una clase programada.</div>
+          </div>
+          <input type="hidden" id="solicitudHorarioSalaId">
+          <div class="mb-3">
+            <label for="solicitudItemSearch" class="form-label fw-semibold">Equipos e inventario complementario *</label>
+            <input type="search" class="form-control" id="solicitudItemSearch" placeholder="Busca por nombre o código">
+            <div class="form-text">Selecciona al menos un equipo prestable. Los complementarios se agregarán como referencia, sin reservar existencias.</div>
+            <div class="list-group mt-2" id="solicitudItemResults">
+              <% (equipos || []).forEach(function(equipo) { %>
+                <button
+                  type="button"
+                  class="list-group-item list-group-item-action js-class-item-option"
+                  data-item-kind="equipo"
+                  data-item-id="<%= equipo.id %>"
+                  data-item-name="<%= equipo.nombre || '' %>"
+                  data-item-code="<%= equipo.codigo || '' %>"
+                  data-item-search="<%= `${equipo.nombre || ''} ${equipo.codigo || ''}`.toLowerCase() %>"
+                >
+                  <span class="fw-semibold"><%= equipo.nombre || 'Equipo' %></span>
+                  <span class="small text-muted d-block"><%= equipo.codigo || 'Sin código' %> · Equipo prestable</span>
+                </button>
+              <% }); %>
+              <% (complementarios || []).forEach(function(item) { %>
+                <button
+                  type="button"
+                  class="list-group-item list-group-item-action js-class-item-option"
+                  data-item-kind="complementario"
+                  data-item-id="<%= item.id %>"
+                  data-item-name="<%= item.nombre || '' %>"
+                  data-item-code="<%= item.codigo || '' %>"
+                  data-item-search="<%= `${item.nombre || ''} ${item.codigo || ''}`.toLowerCase() %>"
+                >
+                  <span class="fw-semibold"><%= item.nombre || 'Inventario complementario' %></span>
+                  <span class="small text-muted d-block"><%= item.codigo || 'Sin código' %> · Referencia, sin reserva de existencias</span>
+                </button>
+              <% }); %>
+            </div>
+            <div class="small text-light-emphasis mt-2" id="solicitudSelectedItems">No has agregado elementos.</div>
+          </div>
+        <% } %>
         <form id="solicitudForm" novalidate>
           <input type="hidden" id="solicitudEquipoId" name="equipoId">
           <input type="hidden" id="solicitudFechaInicio" name="fechaInicio">
@@ -117,7 +219,7 @@
             </div>
           </div>
 
-          <div class="mb-3">
+          <div class="mb-3 <%= tipoPrestamoInicial === 'clase' ? 'd-none' : '' %>">
             <label class="form-label">Horario *</label>
             <div id="solicitudHorariosContainer" class="vstack gap-2"></div>
             <div class="invalid-feedback d-block" id="solicitudHorarioError" style="display: none;">Selecciona un horario.</div>
@@ -324,6 +426,13 @@
     var fechaFinInput = document.getElementById('solicitudFechaFin');
     var horariosContainer = document.getElementById('solicitudHorariosContainer');
     var horarioError = document.getElementById('solicitudHorarioError');
+    var horarioSalaIdInput = document.getElementById('solicitudHorarioSalaId');
+    var classCalendar = document.getElementById('solicitudClassCalendar');
+    var classItemSearch = document.getElementById('solicitudItemSearch');
+    var classItemResults = document.getElementById('solicitudItemResults');
+    var selectedItemsElement = document.getElementById('solicitudSelectedItems');
+    var selectedEquipmentIds = [];
+    var selectedComplementaryIds = [];
     var submitButton = document.getElementById('solicitudSubmitBtn');
     var form = document.getElementById('solicitudForm');
     var tipoPrestamoInput = document.getElementById('solicitudTipoPrestamo');
@@ -346,10 +455,10 @@
     var hasBoundSignaturePadResize = false;
     var selectedScheduleKey = '';
     var selectedScheduleData = null;
-    var loanWindows = {
+    var loanWindows = <%- JSON.stringify(classLoanWindows || {
       maxMinutosSolicitudDespuesInicio: 15,
       minutosAntesFinSegundoBloque: 15,
-    };
+    }) %>;
     var capacitacionOk = true;
     var capacitacionPendiente = null;
     var capacitacionErrorTecnico = false;
@@ -660,6 +769,7 @@
       var hasSchedule = Boolean(selectedScheduleKey);
       var selectedAmbito = form.querySelector('input[name="ambito_prestamo"]:checked');
       var isClassLoan = tipoPrestamoInput && tipoPrestamoInput.value === 'clase';
+      var hasEquipmentSelection = !isClassLoan || selectedEquipmentIds.length > 0;
       var modeAllowsSelectedSchedule =
         !selectedScheduleData ||
         (isClassLoan
@@ -672,6 +782,7 @@
       var canSubmit =
         capacitacionOk &&
         hasSchedule &&
+        hasEquipmentSelection &&
         Boolean(selectedAmbito) &&
         modeAllowsSelectedSchedule &&
         hasCategoria &&
@@ -699,6 +810,12 @@
       horariosContainer.querySelectorAll('.js-schedule-option').forEach(function(button) {
         button.classList.remove('active');
       });
+      if (classCalendar) {
+        classCalendar.querySelectorAll('.js-class-schedule').forEach(function(button) {
+          button.classList.remove('active');
+        });
+      }
+      if (horarioSalaIdInput) horarioSalaIdInput.value = '';
       updateSubmitAvailability();
     }
 
@@ -737,7 +854,13 @@
       }
 
       statusElement.className = selectedScheduleData.disponible ? 'alert alert-secondary' : 'alert alert-warning';
-      statusElement.textContent = isClassLoan
+      statusElement.textContent = isClassLoan && selectedScheduleData.salaNombre
+        ? 'Clase seleccionada: ' +
+          (selectedScheduleData.asignatura || 'Clase programada') +
+          ' · ' + selectedScheduleData.salaNombre +
+          (selectedScheduleData.docente ? ' · Docente: ' + selectedScheduleData.docente : '') +
+          '. La solicitud incluirá los equipos seleccionados y quedará pendiente de aprobación.'
+        : isClassLoan
       ? 'Préstamo en clase: solicita hasta ' +
           loanWindows.maxMinutosSolicitudDespuesInicio +
           ' minutos después del inicio y devuelve máximo a las ' +
@@ -790,6 +913,176 @@
         });
 
         horariosContainer.appendChild(button);
+      });
+    }
+
+    function subtractMinutesFromClassTime(time, minutes) {
+      var parts = String(time || '').split(':').map(Number);
+      if (parts.length < 2 || !Number.isInteger(parts[0]) || !Number.isInteger(parts[1])) return '';
+      var total = parts[0] * 60 + parts[1] - Number(minutes || 0);
+      if (total < 0) return '';
+      return String(Math.floor(total / 60)).padStart(2, '0') + ':' +
+        String(total % 60).padStart(2, '0');
+    }
+
+    function renderSelectedClassItems() {
+      if (!selectedItemsElement) return;
+      selectedItemsElement.innerHTML = '';
+      var selected = selectedEquipmentIds.map(function(id) {
+        return { kind: 'equipo', id: id };
+      }).concat(selectedComplementaryIds.map(function(id) {
+        return { kind: 'complementario', id: id };
+      }));
+      if (!selected.length) {
+        selectedItemsElement.textContent = 'No has agregado elementos.';
+        return;
+      }
+
+      selected.forEach(function(item) {
+        var option = classItemResults.querySelector(
+          '.js-class-item-option[data-item-kind="' + item.kind + '"][data-item-id="' + item.id + '"]'
+        );
+        if (!option) return;
+        var badge = document.createElement('span');
+        badge.className = 'badge rounded-pill text-bg-info d-inline-flex align-items-center gap-2 me-2 mb-2';
+        var label = document.createElement('span');
+        label.textContent = option.getAttribute('data-item-name') || 'Elemento';
+        var remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'btn-close btn-close-white js-remove-class-item';
+        remove.setAttribute('aria-label', 'Quitar ' + label.textContent);
+        remove.setAttribute('data-item-kind', item.kind);
+        remove.setAttribute('data-item-id', item.id);
+        badge.appendChild(label);
+        badge.appendChild(remove);
+        selectedItemsElement.appendChild(badge);
+      });
+    }
+
+    if (classCalendar) {
+      classCalendar.addEventListener('click', function(event) {
+        var button = event.target.closest('.js-class-schedule');
+        if (!button || button.disabled) return;
+
+        var date = button.getAttribute('data-date');
+        var start = button.getAttribute('data-start');
+        var end = button.getAttribute('data-end');
+        var endForLoan = subtractMinutesFromClassTime(
+          end,
+          loanWindows.minutosAntesFinSegundoBloque
+        );
+        var startDate = new Date(date + 'T' + start + ':00-05:00');
+        var requestDeadline = new Date(
+          startDate.getTime() + loanWindows.maxMinutosSolicitudDespuesInicio * 60 * 1000
+        );
+        var permittedReturn = Boolean(endForLoan) && endForLoan > start;
+        clearScheduleSelection();
+        button.classList.add('active');
+        selectedScheduleKey = [button.getAttribute('data-class-id'), date, start, end].join('|');
+        selectedScheduleData = {
+          classId: button.getAttribute('data-class-id'),
+          fecha: date,
+          horaInicio: start,
+          horaFin: end,
+          horaFinClase: endForLoan,
+          permiteSolicitudClase: Date.now() <= requestDeadline.getTime(),
+          permitePrestamoClase: permittedReturn,
+          disponible: true,
+          salaNombre: button.getAttribute('data-room') || '',
+          asignatura: button.getAttribute('data-subject') || '',
+          docente: button.getAttribute('data-teacher') || '',
+        };
+        if (horarioSalaIdInput) horarioSalaIdInput.value = selectedScheduleData.classId;
+        applyScheduleSelection();
+        updateSubmitAvailability();
+      });
+    }
+
+    if (classItemSearch && classItemResults) {
+      classItemSearch.addEventListener('input', function() {
+        var query = String(classItemSearch.value || '').trim().toLocaleLowerCase();
+        classItemResults.querySelectorAll('.js-class-item-option').forEach(function(option) {
+          var alreadySelected = option.classList.contains('d-none') &&
+            (selectedEquipmentIds.indexOf(option.getAttribute('data-item-id')) >= 0 ||
+              selectedComplementaryIds.indexOf(option.getAttribute('data-item-id')) >= 0);
+          var matches = String(option.getAttribute('data-item-search') || '').includes(query);
+          option.classList.toggle('d-none', alreadySelected || !matches);
+        });
+      });
+
+      classItemResults.addEventListener('click', function(event) {
+        var option = event.target.closest('.js-class-item-option');
+        if (!option) return;
+        var id = option.getAttribute('data-item-id');
+        var collection = option.getAttribute('data-item-kind') === 'equipo'
+          ? selectedEquipmentIds
+          : selectedComplementaryIds;
+        if (collection.indexOf(id) >= 0) return;
+        collection.push(id);
+        option.classList.add('d-none');
+        renderSelectedClassItems();
+        updateSubmitAvailability();
+      });
+    }
+
+    if (selectedItemsElement) {
+      selectedItemsElement.addEventListener('click', function(event) {
+        var remove = event.target.closest('.js-remove-class-item');
+        if (!remove) return;
+        var id = remove.getAttribute('data-item-id');
+        var collection = remove.getAttribute('data-item-kind') === 'equipo'
+          ? selectedEquipmentIds
+          : selectedComplementaryIds;
+        var index = collection.indexOf(id);
+        if (index >= 0) collection.splice(index, 1);
+        var option = classItemResults.querySelector(
+          '.js-class-item-option[data-item-kind="' + remove.getAttribute('data-item-kind') +
+            '"][data-item-id="' + id + '"]'
+        );
+        if (option) option.classList.remove('d-none');
+        renderSelectedClassItems();
+        updateSubmitAvailability();
+      });
+    }
+
+    var openClassRequestButton = document.getElementById('js-open-class-request');
+    if (openClassRequestButton) {
+      openClassRequestButton.addEventListener('click', function() {
+        clearScheduleSelection();
+        resetCapacitacionBlock();
+        form.classList.remove('was-validated');
+        if (tipoPrestamoInput) tipoPrestamoInput.value = 'clase';
+        if (equipoIdInput) equipoIdInput.value = '';
+        if (horarioSalaIdInput) horarioSalaIdInput.value = '';
+        if (equipoInfoElement) equipoInfoElement.textContent = 'Selecciona los equipos que necesitas';
+        selectedEquipmentIds = [];
+        selectedComplementaryIds = [];
+        if (classItemSearch) classItemSearch.value = '';
+        if (classItemResults) {
+          classItemResults.querySelectorAll('.js-class-item-option').forEach(function(option) {
+            option.classList.remove('d-none');
+          });
+        }
+        renderSelectedClassItems();
+        if (categoriaInput) categoriaInput.value = '';
+        if (justificacionInput) justificacionInput.value = '';
+        if (aceptarReglamentoInput) aceptarReglamentoInput.checked = false;
+        resetSignatureInputs();
+        form.querySelectorAll('input[name="ambito_prestamo"]').forEach(function(input) {
+          input.checked = input.value === 'interno';
+          input.disabled = input.value !== 'interno';
+        });
+        if (ambitoMessage) {
+          ambitoMessage.classList.add('d-none');
+          ambitoMessage.textContent = '';
+        }
+        if (statusElement) {
+          statusElement.className = 'alert alert-info';
+          statusElement.textContent = 'Selecciona una clase y agrega uno o más equipos prestables.';
+        }
+        if (horariosContainer) horariosContainer.innerHTML = '';
+        if (submitButton) submitButton.disabled = true;
+        modal.show();
       });
     }
 
@@ -960,6 +1253,7 @@
 
       try {
         window.MiLabSubmitLock.lock(submitButton, 'Enviando solicitud de prestamo...');
+        var isClassRequest = tipoPrestamoInput && tipoPrestamoInput.value === 'clase';
         var response = await fetch('/milab/prestamos/solicitudes/crear', {
           method: 'POST',
           headers: {
@@ -967,7 +1261,10 @@
             'X-CSRF-Token': <%- JSON.stringify(csrfToken || '') %>,
           },
           body: JSON.stringify({
-            equipoId: equipoIdInput.value,
+            equipoId: isClassRequest ? selectedEquipmentIds[0] : equipoIdInput.value,
+            equipoIds: isClassRequest ? selectedEquipmentIds : undefined,
+            inventarioComplementarioIds: isClassRequest ? selectedComplementaryIds : undefined,
+            horarioSalaId: isClassRequest && horarioSalaIdInput ? horarioSalaIdInput.value : undefined,
             fechaInicio: fechaInicioInput.value,
             fechaFin: fechaFinInput.value,
             tipo_prestamo: tipoPrestamoInput ? tipoPrestamoInput.value : 'libre',
@@ -975,6 +1272,7 @@
             categoria_practica: categoriaInput.value,
             justificacion: justificacionInput.value,
             firma_digital: signatureDataUrl,
+            acepta_reglamento: Boolean(aceptarReglamentoInput && aceptarReglamentoInput.checked),
           }),
         });
 
@@ -984,7 +1282,11 @@
           throw new Error(data.message || 'No fue posible registrar la solicitud.');
         }
 
-        window.location.href = '/milab/prestamos/mis-solicitudes?success=' + encodeURIComponent('Solicitud creada correctamente');
+        var successMessage = 'Solicitud creada correctamente';
+        if (data.codigo_reserva) {
+          successMessage += '. Código de reserva: ' + data.codigo_reserva;
+        }
+        window.location.href = '/milab/prestamos/mis-solicitudes?success=' + encodeURIComponent(successMessage);
       } catch (error) {
         statusElement.className = 'alert alert-danger';
         statusElement.textContent = error.message || 'No fue posible registrar la solicitud.';
