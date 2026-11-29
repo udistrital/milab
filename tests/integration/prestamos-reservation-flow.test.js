@@ -514,12 +514,15 @@ test('laboratory search shows the configured docent options after selection', as
     );
     const images = response.body.locals.solicitudOpciones.map((opcion) => opcion.imagen);
     assert.deepEqual(images, [
-      '/public/img/prestamo-equipos.svg',
-      '/public/img/practica-libre.svg',
-      '/public/img/practica-docente.svg',
+      '/milab/public/img/prestamo-equipos.svg',
+      '/milab/public/img/practica-libre.svg',
+      '/milab/public/img/practica-docente.svg',
     ]);
     for (const image of images) {
-      assert.match(fs.readFileSync(resolveRepoPath(`src${image}`), 'utf8'), /<svg\b/);
+      assert.match(
+        fs.readFileSync(resolveRepoPath(`src/public/img/${image.split('/').pop()}`), 'utf8'),
+        /<svg\b/
+      );
     }
     assert.match(response.body.locals.solicitudOpciones[2].href, /tipo_practica=docente/);
   } finally {
@@ -585,17 +588,24 @@ test('QR loan request returns the student to the prestamos home with its configu
       ['Préstamo de equipos en clase', 'Préstamo de equipos interno', 'Préstamo de equipos externo']
     );
     assert.deepEqual(
+      equipmentModes.body.locals.solicitudOpciones.map((opcion) => opcion.accion),
+      ['Iniciar solicitud', 'Iniciar solicitud', 'Iniciar solicitud']
+    );
+    assert.deepEqual(
       equipmentModes.body.locals.solicitudOpciones.map((opcion) => opcion.imagen),
       [
-        '/public/img/prestamo-clase.svg',
-        '/public/img/prestamo-interno.svg',
-        '/public/img/prestamo-externo.svg',
+        '/milab/public/img/prestamo-clase.svg',
+        '/milab/public/img/prestamo-interno.svg',
+        '/milab/public/img/prestamo-externo.svg',
       ]
     );
     for (const image of equipmentModes.body.locals.solicitudOpciones.map(
       (opcion) => opcion.imagen
     )) {
-      assert.match(fs.readFileSync(resolveRepoPath(`src${image}`), 'utf8'), /<svg\b/);
+      assert.match(
+        fs.readFileSync(resolveRepoPath(`src/public/img/${image.split('/').pop()}`), 'utf8'),
+        /<svg\b/
+      );
     }
     assert.match(equipmentModes.body.locals.solicitudOpciones[0].href, /tipo_prestamo=clase/);
     assert.match(equipmentModes.body.locals.solicitudOpciones[0].href, /ambito_prestamo=interno/);
@@ -736,6 +746,7 @@ test('a class-only UAL still exposes the equipment loan path', async () => {
 });
 
 test('selected internal equipment mode filters the list to equipment usable inside the university', async () => {
+  const equipmentQueries = [];
   const loaded = loadReservationApp({
     queryImpl: async (sql) => {
       if (sql.includes('SELECT u.ual_id')) {
@@ -753,6 +764,7 @@ test('selected internal equipment mode filters the list to equipment usable insi
         };
       }
       if (sql.includes('FROM equipo_catalogo e')) {
+        equipmentQueries.push(sql);
         return {
           rows: [
             { id: 1, ubicacion_prestamo: { dentro: true, fuera: true } },
@@ -775,6 +787,8 @@ test('selected internal equipment mode filters the list to equipment usable insi
       [1]
     );
     assert.equal(response.body.locals.ambitoPrestamoInicial, 'interno');
+    assert.match(equipmentQueries[0], /TRANSLATE\(UPPER\(BTRIM\(e\.laboratorio\)\)/);
+    assert.match(equipmentQueries[0], /TRANSLATE\(UPPER\(BTRIM\(\$2\)\)/);
   } finally {
     loaded.restore();
   }
@@ -853,7 +867,7 @@ test('by-request options expose docente practice only to docente accounts', asyn
     );
     assert.deepEqual(
       response.body.locals.solicitudOpciones.map((opcion) => opcion.imagen),
-      ['/public/img/prestamo-equipos.svg', '/public/img/practica-docente.svg']
+      ['/milab/public/img/prestamo-equipos.svg', '/milab/public/img/practica-docente.svg']
     );
     assert.match(response.body.locals.solicitudOpciones[1].href, /tipo_practica=docente/);
   } finally {

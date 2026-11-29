@@ -10084,7 +10084,8 @@ async function fetchPrestamoEquipos(facultad, laboratorio) {
             FROM ual u
             JOIN dependencia_facultad f
               ON f.dependencia_facultad_id = u.facultad_id
-            WHERE UPPER(u.nombre) = UPPER(e.laboratorio)
+            WHERE TRANSLATE(UPPER(BTRIM(u.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+                  TRANSLATE(UPPER(BTRIM(e.laboratorio)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
             ORDER BY f.nombre ASC
             LIMIT 1
           )
@@ -10105,25 +10106,31 @@ async function fetchPrestamoEquipos(facultad, laboratorio) {
            AND activacion.estado_activacion = TRUE
           WHERE u.activo = TRUE
             AND f.activo = TRUE
-            AND UPPER(f.nombre) = UPPER($1)
-            AND UPPER(u.nombre) = UPPER($2)
+            AND TRANSLATE(UPPER(BTRIM(f.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+                TRANSLATE(UPPER(BTRIM($1)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+            AND TRANSLATE(UPPER(BTRIM(u.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+                TRANSLATE(UPPER(BTRIM($2)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
         )
-        AND UPPER(
-          COALESCE(
+        AND TRANSLATE(
+          UPPER(BTRIM(COALESCE(
             e.facultad,
             (
               SELECT f.nombre
               FROM ual u
               JOIN dependencia_facultad f
                 ON f.dependencia_facultad_id = u.facultad_id
-              WHERE UPPER(u.nombre) = UPPER(e.laboratorio)
+              WHERE TRANSLATE(UPPER(BTRIM(u.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+                    TRANSLATE(UPPER(BTRIM(e.laboratorio)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
               ORDER BY f.nombre ASC
               LIMIT 1
             ),
             ''
-          )
-        ) = UPPER($1)
-        AND UPPER(COALESCE(e.laboratorio, '')) LIKE UPPER($2)
+          ))),
+          'ÁÉÍÓÚÜÑ',
+          'AEIOUUN'
+        ) = TRANSLATE(UPPER(BTRIM($1)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+        AND TRANSLATE(UPPER(BTRIM(COALESCE(e.laboratorio, ''))), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+            LIKE TRANSLATE(UPPER(BTRIM($2)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
       ORDER BY e.nombre ASC
     `,
     [facultad, `%${laboratorio}%`]
@@ -10268,7 +10275,7 @@ async function fetchByRequestLoanOptions(facultad, laboratorio, roles = [], ualI
     solicitudOpciones.push({
       titulo: 'Préstamos de equipos',
       descripcion: 'Elige una modalidad de préstamo habilitada para este laboratorio.',
-      imagen: '/public/img/prestamo-equipos.svg',
+      imagen: '/milab/public/img/prestamo-equipos.svg',
       tono: 'equipos',
       accion: 'Solicitar préstamo',
       href: `/milab/prestamos/solicitar/consultar?${params}&origen=by_request`,
@@ -10279,7 +10286,7 @@ async function fetchByRequestLoanOptions(facultad, laboratorio, roles = [], ualI
       titulo: 'Práctica libre',
       descripcion:
         'Reserva un espacio para práctica libre dentro de las instalaciones del laboratorio.',
-      imagen: '/public/img/practica-libre.svg',
+      imagen: '/milab/public/img/practica-libre.svg',
       tono: 'practica',
       accion: 'Reservar práctica',
       href: `/milab/prestamos/practicas/solicitar?${params}`,
@@ -10289,7 +10296,7 @@ async function fetchByRequestLoanOptions(facultad, laboratorio, roles = [], ualI
     solicitudOpciones.push({
       titulo: 'Práctica docente',
       descripcion: 'Solicita una reserva de práctica docente como usuario con rol docente.',
-      imagen: '/public/img/practica-docente.svg',
+      imagen: '/milab/public/img/practica-docente.svg',
       tono: 'practica',
       accion: 'Reservar práctica docente',
       href: `/milab/prestamos/practicas/solicitar?${params}&tipo_practica=docente`,
@@ -12138,8 +12145,8 @@ router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function 
         titulo: 'Préstamo de equipos en clase',
         descripcion: 'Solicita equipos para desarrollar actividades asociadas a una clase.',
         tono: 'equipos-clase',
-        imagen: '/public/img/prestamo-clase.svg',
-        accion: 'Ver equipos',
+        imagen: '/milab/public/img/prestamo-clase.svg',
+        accion: 'Iniciar solicitud',
         href: buildEquipmentLoanUrl('clase', 'interno'),
       });
     }
@@ -12148,8 +12155,8 @@ router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function 
         titulo: 'Préstamo de equipos interno',
         descripcion: 'Utiliza los equipos dentro de las instalaciones de la Universidad.',
         tono: 'equipos-interno',
-        imagen: '/public/img/prestamo-interno.svg',
-        accion: 'Ver equipos',
+        imagen: '/milab/public/img/prestamo-interno.svg',
+        accion: 'Iniciar solicitud',
         href: buildEquipmentLoanUrl('libre', 'interno'),
       });
     }
@@ -12158,8 +12165,8 @@ router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function 
         titulo: 'Préstamo de equipos externo',
         descripcion: 'Solicita equipos para utilizarlos fuera de la Universidad.',
         tono: 'equipos-externo',
-        imagen: '/public/img/prestamo-externo.svg',
-        accion: 'Ver equipos',
+        imagen: '/milab/public/img/prestamo-externo.svg',
+        accion: 'Iniciar solicitud',
         href: buildEquipmentLoanUrl('libre', 'externo'),
       });
     }
