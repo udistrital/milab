@@ -2292,6 +2292,112 @@ body.app-shell .app-home-quick-link-icon i {
   font-size: 1.1rem;
 }
 
+body.app-shell .app-home-student-dashboard {
+  display: grid;
+  gap: 1.05rem;
+  margin-top: 1.25rem;
+  padding: clamp(1.2rem, 2.4vw, 1.8rem);
+  border: 1px solid var(--app-border);
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.58);
+  box-shadow: var(--app-shadow);
+}
+
+body.app-shell .app-home-student-dashboard-heading h2 {
+  margin: 0.18rem 0 0.3rem;
+  font-family: var(--app-font-display);
+  font-size: clamp(1.25rem, 2vw, 1.6rem);
+  font-weight: 800;
+  color: var(--app-text-main);
+}
+
+body.app-shell .app-home-student-dashboard-heading > p:last-child {
+  margin: 0;
+  color: var(--app-text-muted);
+}
+
+body.app-shell .app-home-student-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+body.app-shell .app-home-student-card {
+  --student-card-accent: #1d70c9;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 100px;
+  padding: 1rem;
+  border: 1px solid color-mix(in srgb, var(--student-card-accent) 24%, white);
+  border-radius: 18px;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--student-card-accent) 8%, white),
+    rgba(255, 255, 255, 0.92) 68%
+  );
+  color: var(--app-text-main);
+  text-decoration: none;
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.06);
+  transition:
+    transform 0.18s ease,
+    box-shadow 0.18s ease,
+    border-color 0.18s ease;
+}
+
+body.app-shell .app-home-student-card--requests {
+  --student-card-accent: #16835d;
+}
+
+body.app-shell .app-home-student-card--claims {
+  --student-card-accent: #9a6a0a;
+}
+
+body.app-shell .app-home-student-card--sanctions {
+  --student-card-accent: #b83b48;
+}
+
+body.app-shell .app-home-student-card:hover,
+body.app-shell .app-home-student-card:focus-visible {
+  transform: translateY(-3px);
+  border-color: color-mix(in srgb, var(--student-card-accent) 52%, white);
+  box-shadow: 0 15px 26px rgba(15, 23, 42, 0.12);
+  color: var(--app-text-main);
+}
+
+body.app-shell .app-home-student-card:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--student-card-accent) 42%, white);
+  outline-offset: 3px;
+}
+
+body.app-shell .app-home-student-card-image {
+  display: block;
+  width: 3.5rem;
+  height: 3.5rem;
+  object-fit: contain;
+}
+
+body.app-shell .app-home-student-card-copy {
+  display: grid;
+  gap: 0.25rem;
+}
+
+body.app-shell .app-home-student-card-title {
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+body.app-shell .app-home-student-card-description {
+  color: var(--app-text-muted);
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+body.app-shell .app-home-student-card-arrow {
+  color: var(--student-card-accent);
+}
+
 body.app-shell .app-home-quick-link-copy {
   display: grid;
   gap: 0.12rem;
@@ -2436,6 +2542,10 @@ body.app-shell .app-home-news-dot.is-active {
   body.app-shell .app-home-hero {
     grid-template-columns: 1fr;
   }
+
+  body.app-shell .app-home-student-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 767.98px) {
@@ -2443,8 +2553,23 @@ body.app-shell .app-home-news-dot.is-active {
     min-height: auto;
   }
 
+  body.app-shell .app-home-student-cards {
+    grid-template-columns: 1fr;
+  }
+
   body.app-shell .app-home-news-controls {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.app-shell .app-home-student-card {
+    transition: none;
+  }
+
+  body.app-shell .app-home-student-card:hover,
+  body.app-shell .app-home-student-card:focus-visible {
+    transform: none;
   }
 }
 

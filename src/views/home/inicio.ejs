@@ -26,6 +26,39 @@
     ...(Array.isArray(locals.roles) ? locals.roles : []),
     locals.tipo || navigation.role || '',
   ];
+  const isStudent = userRoles.some(
+    (role) => (role || '').toString().trim().toLowerCase() === 'estudiante'
+  );
+  const studentDashboardCards = [
+    {
+      label: 'Solicitar un préstamo',
+      description: 'Busca un laboratorio e inicia tu solicitud.',
+      href: '/milab/prestamos/solicitar',
+      image: '/milab/public/img/student-dashboard-loan.svg',
+      tone: 'loan',
+    },
+    {
+      label: 'Solicitudes',
+      description: 'Consulta el estado de tus préstamos.',
+      href: '/milab/prestamos/mis-solicitudes',
+      image: '/milab/public/img/student-dashboard-requests.svg',
+      tone: 'requests',
+    },
+    {
+      label: 'Reclamaciones',
+      description: 'Presenta una reclamación sobre una sanción.',
+      href: '/milab/api/sanciones/mis-sanciones?accion=reclamar',
+      image: '/milab/public/img/student-dashboard-claims.svg',
+      tone: 'claims',
+    },
+    {
+      label: 'Multas',
+      description: 'Revisa las sanciones registradas a tu nombre.',
+      href: '/milab/api/sanciones/mis-sanciones',
+      image: '/milab/public/img/student-dashboard-sanctions.svg',
+      tone: 'sanctions',
+    },
+  ];
   const canViewEncounterBanner = userRoles.some((role) =>
     bannerAudience.has((role || '').toString().trim().toLowerCase())
   );
@@ -52,6 +85,31 @@
 %>
 
 <main class="container app-page-shell app-home-welcome-page">
+  <% if (isStudent) { %>
+    <section class="app-home-student-dashboard" aria-labelledby="studentDashboardTitle">
+      <div class="app-home-student-dashboard-heading">
+        <p class="app-home-welcome-kicker">Mi MILab</p>
+        <h2 id="studentDashboardTitle">¿Qué necesitas hacer?</h2>
+        <p>Accede rápidamente a tus préstamos, solicitudes y sanciones.</p>
+      </div>
+      <div class="app-home-student-cards">
+        <% studentDashboardCards.forEach(function(card) { %>
+          <a
+            class="app-home-student-card app-home-student-card--<%= card.tone %>"
+            href="<%= card.href %>"
+          >
+            <img class="app-home-student-card-image" src="<%= card.image %>" alt="" aria-hidden="true" loading="lazy" decoding="async">
+            <span class="app-home-student-card-copy">
+              <span class="app-home-student-card-title"><%= card.label %></span>
+              <span class="app-home-student-card-description"><%= card.description %></span>
+            </span>
+            <i class="bi bi-arrow-up-right app-home-student-card-arrow" aria-hidden="true"></i>
+          </a>
+        <% }) %>
+      </div>
+    </section>
+  <% } %>
+
   <section class="app-home-hero">
     <div class="app-home-welcome-panel">
       <h1 class="app-home-welcome-title">
@@ -66,7 +124,7 @@
         MILab centraliza certificados, sanciones, verificaciones y control operativo de las Unidades Académicas de Laboratorios.
       </p>
 
-      <% if (quickLinks.length) { %>
+      <% if (quickLinks.length && !isStudent) { %>
         <div class="app-home-quick-links">
           <% quickLinks.forEach(function(link) { %>
             <a class="app-home-quick-link" href="<%= link.href %>">
@@ -121,6 +179,7 @@
       </div>
     </aside>
   </section>
+
 </main>
 
 <% if (canViewEncounterBanner) { %>

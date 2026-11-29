@@ -119,6 +119,18 @@ test('student submits once to the creator and sees success; claim is committed b
         usuario_id: 888,
         responsable_documento: 'forged',
       });
+
+    test('student home reclamation shortcut opens the sanctions page in claim mode', async () => {
+      const fixture = setup();
+      try {
+        const response = await request(fixture.app).get('/mis-sanciones?accion=reclamar');
+        assert.equal(response.status, 200);
+        assert.equal(response.body.view, 'home/mis_sanciones');
+        assert.equal(response.body.locals.openClaimForm, true);
+      } finally {
+        fixture.restore();
+      }
+    });
     assert.equal(response.status, 303);
     assert.equal(response.headers.location, '/milab/api/sanciones/mis-sanciones');
     assert.equal(fixture.calls.at(-2).sql, 'COMMIT');
