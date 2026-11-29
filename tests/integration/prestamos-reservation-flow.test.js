@@ -1018,7 +1018,9 @@ test('class loan request groups equipment and complementary references under one
     }).format(tomorrow);
   }
   const [startHour, startMinute] = startTime.split(':').map(Number);
+  const firstBlockEndMinutes = startHour * 60 + startMinute + 60;
   const endTotalMinutes = startHour * 60 + startMinute + 120;
+  const firstBlockEnd = `${String(Math.floor(firstBlockEndMinutes / 60)).padStart(2, '0')}:${String(firstBlockEndMinutes % 60).padStart(2, '0')}`;
   const endTime = `${String(Math.floor(endTotalMinutes / 60)).padStart(2, '0')}:${String(endTotalMinutes % 60).padStart(2, '0')}`;
   const equipment = (id) => ({
     id,
@@ -1085,6 +1087,16 @@ test('class loan request groups equipment and complementary references under one
             sala_nombre: 'Sala 1',
             fecha_clase: classDate,
             hora_inicio: startTime,
+            hora_fin: firstBlockEnd,
+            asignatura: 'Física',
+            docente: 'Docente Demo',
+          },
+          {
+            id: 45,
+            sala_id: 10,
+            sala_nombre: 'Sala 1',
+            fecha_clase: classDate,
+            hora_inicio: firstBlockEnd,
             hora_fin: endTime,
             asignatura: 'Física',
             docente: 'Docente Demo',
@@ -1153,6 +1165,9 @@ test('class loan request groups equipment and complementary references under one
     assert.match(response.body.codigo_reserva, /^MILAB-[A-F0-9]{8}-[A-F0-9]{3}$/);
     assert.equal(response.body.elementos_solicitados.equipos.length, 2);
     assert.equal(response.body.elementos_solicitados.complementarios[0].nombre, 'Cable HDMI');
+    assert.deepEqual(response.body.elementos_solicitados.clase.horarioSalaIds, [44, 45]);
+    assert.equal(response.body.elementos_solicitados.clase.horaInicio, startTime);
+    assert.equal(response.body.elementos_solicitados.clase.horaFin, endTime);
     const classScheduleQuery = poolCalls.find(({ sql }) => sql.includes('FROM horario_sala hs'));
     assert.ok(classScheduleQuery.sql.includes('generate_series'));
     const rangeDays =
@@ -1166,6 +1181,10 @@ test('class loan request groups equipment and complementary references under one
     assert.equal(inserts.length, 2);
     assert.ok(inserts.every(({ sql }) => sql.includes('formato_payload')));
     assert.ok(inserts.every(({ params }) => params.includes('pendiente')));
+    const persistedClass = JSON.parse(inserts[0].params[11]).solicitudGrupo.clase;
+    assert.deepEqual(persistedClass.horarioSalaIds, [44, 45]);
+    assert.equal(persistedClass.horaInicio, startTime);
+    assert.equal(persistedClass.horaFin, endTime);
     assert.equal(transactionCalls.at(-1).sql, 'COMMIT');
   } finally {
     loaded.restore();

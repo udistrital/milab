@@ -131,6 +131,8 @@ test('class loan view renders the weekly class calendar and complementary refere
 
   assert.match(html, /Solicitud agrupada para una clase/);
   assert.match(html, /esta semana y la siguiente/);
+  assert.match(html, /class="mb-3 d-none" id="solicitudAmbitoBlock"/);
+  assert.match(html, /class="mb-3 d-none">\s*<label for="solicitudTipoPrestamo"/);
   assert.doesNotMatch(
     html,
     /Modalidad seleccionada: <strong>Préstamo de equipos en clase · Dentro de la universidad<\/strong>/

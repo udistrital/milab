@@ -10303,20 +10303,97 @@ async function fetchClassSchedulesForWeek(ualId) {
     [ualId, range.start, range.end]
   );
 
+  const schedules = (result.rows || [])
+    .map((schedule) => ({
+      ...schedule,
+      fecha_clase:
+        typeof schedule.fecha_clase === 'string'
+          ? schedule.fecha_clase
+          : schedule.fecha_clase?.toISOString?.().slice(0, 10),
+      hora_inicio: String(schedule.hora_inicio || '').slice(0, 5),
+      hora_fin: String(schedule.hora_fin || '').slice(0, 5),
+    }))
+    .filter((schedule) => schedule.fecha_clase >= range.today);
+
   return {
     ...range,
-    schedules: (result.rows || [])
-      .map((schedule) => ({
-        ...schedule,
-        fecha_clase:
-          typeof schedule.fecha_clase === 'string'
-            ? schedule.fecha_clase
-            : schedule.fecha_clase?.toISOString?.().slice(0, 10),
-        hora_inicio: String(schedule.hora_inicio || '').slice(0, 5),
-        hora_fin: String(schedule.hora_fin || '').slice(0, 5),
-      }))
-      .filter((schedule) => schedule.fecha_clase >= range.today),
+    schedules: mergeAdjacentClassScheduleBlocks(schedules),
   };
+}
+
+function mergeAdjacentClassScheduleBlocks(schedules) {
+  const orderedSchedules = [...schedules].sort(
+    (left, right) =>
+      left.fecha_clase.localeCompare(right.fecha_clase) ||
+      Number(left.sala_id) - Number(right.sala_id) ||
+      String(left.asignatura || '')
+        .trim()
+        .localeCompare(String(right.asignatura || '').trim()) ||
+      String(left.docente || '')
+        .trim()
+        .localeCompare(String(right.docente || '').trim()) ||
+      left.hora_inicio.localeCompare(right.hora_inicio)
+  );
+  const mergedSchedules = [];
+
+  for (let index = 0; index < orderedSchedules.length; index += 1) {
+    const current = orderedSchedules[index];
+    const next = orderedSchedules[index + 1];
+    const currentStart = timeKeyToMinutes(current.hora_inicio);
+    const currentEnd = timeKeyToMinutes(current.hora_fin);
+    const nextStart = next ? timeKeyToMinutes(next.hora_inicio) : null;
+    const nextEnd = next ? timeKeyToMinutes(next.hora_fin) : null;
+    const currentSubject = String(current.asignatura || '')
+      .trim()
+      .toLocaleLowerCase();
+    const nextSubject = String(next?.asignatura || '')
+      .trim()
+      .toLocaleLowerCase();
+    const currentTeacher = String(current.docente || '')
+      .trim()
+      .toLocaleLowerCase();
+    const nextTeacher = String(next?.docente || '')
+      .trim()
+      .toLocaleLowerCase();
+    const sameClass =
+      next &&
+      current.fecha_clase === next.fecha_clase &&
+      Number(current.sala_id) === Number(next.sala_id) &&
+      (currentSubject || currentTeacher) &&
+      currentSubject === nextSubject &&
+      currentTeacher === nextTeacher;
+
+    if (
+      sameClass &&
+      currentStart !== null &&
+      currentEnd !== null &&
+      nextStart !== null &&
+      nextEnd !== null &&
+      currentEnd - currentStart === 60 &&
+      nextEnd - nextStart === 60 &&
+      currentEnd === nextStart
+    ) {
+      mergedSchedules.push({
+        ...current,
+        hora_fin: next.hora_fin,
+        horario_sala_ids: [Number(current.id), Number(next.id)],
+      });
+      index += 1;
+      continue;
+    }
+
+    mergedSchedules.push({
+      ...current,
+      horario_sala_ids: [Number(current.id)],
+    });
+  }
+
+  return mergedSchedules.sort(
+    (left, right) =>
+      left.fecha_clase.localeCompare(right.fecha_clase) ||
+      left.hora_inicio.localeCompare(right.hora_inicio) ||
+      String(left.sala_nombre || '').localeCompare(String(right.sala_nombre || ''))
+  );
 }
 
 async function fetchComplementaryLoanReferences(ualId, equipmentInventoryIds = []) {
@@ -12862,7 +12939,7 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
       if (!classSchedule) {
         return res.status(400).json({
           success: false,
-          message: 'La clase seleccionada ya no está programada para esta semana.',
+          message: 'La clase seleccionada ya no está programada para las semanas disponibles.',
         });
       }
 
@@ -13133,6 +13210,7 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
             fechaAceptacionReglamento: new Date().toISOString(),
             clase: {
               horarioSalaId: Number(classSchedule.id),
+              horarioSalaIds: classSchedule.horario_sala_ids || [Number(classSchedule.id)],
               fecha: classSchedule.fecha_clase,
               horaInicio: classSchedule.hora_inicio,
               horaFin: classSchedule.hora_fin,

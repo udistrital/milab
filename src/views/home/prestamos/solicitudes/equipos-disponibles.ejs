@@ -1,5 +1,63 @@
 <%- include('../../../partials/header'); -%>
 
+<style>
+  #solicitudClassCalendar .class-calendar-day {
+    overflow: hidden;
+    border: 1px solid #cbd9e8;
+    border-radius: 0.9rem;
+    background: #f5f9fd;
+    box-shadow: 0 0.25rem 0.75rem rgb(20 54 88 / 8%);
+  }
+
+  #solicitudClassCalendar .class-calendar-day-header {
+    border-bottom: 0;
+    background: linear-gradient(110deg, #174a73, #2676a8);
+    color: #fff;
+    text-transform: capitalize;
+  }
+
+  #solicitudClassCalendar .class-calendar-day-body {
+    background: linear-gradient(160deg, #f8fbff, #edf5fb);
+  }
+
+  #solicitudClassCalendar .class-schedule-option {
+    position: relative;
+    width: 100%;
+    padding: 0.65rem 0.75rem;
+    border: 1px solid #bfd2e3;
+    border-left: 4px solid #2185a8;
+    border-radius: 0.65rem;
+    background: #fff;
+    color: #17344d;
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease,
+      box-shadow 140ms ease,
+      transform 140ms ease;
+  }
+
+  #solicitudClassCalendar .class-schedule-option:hover {
+    transform: translateY(-1px);
+    border-color: #2185a8;
+    background: #eaf5fb;
+    color: #123b5a;
+    box-shadow: 0 0.25rem 0.65rem rgb(23 74 115 / 14%);
+  }
+
+  #solicitudClassCalendar .class-schedule-option:focus-visible {
+    outline: 3px solid #f0ad4e;
+    outline-offset: 2px;
+  }
+
+  #solicitudClassCalendar .class-schedule-option.active {
+    border-color: #198754;
+    border-left-color: #146c43;
+    background: #dff3e8;
+    color: #124b32;
+    box-shadow: 0 0 0 2px rgb(25 135 84 / 16%);
+  }
+</style>
+
 <main class="container app-page-shell">
   <section class="app-page-header">
     <h1 class="app-page-title">Equipos disponibles</h1>
@@ -111,7 +169,7 @@
         <div id="solicitudModalStatus" class="alert alert-info">
           Cargando horarios del equipo...
         </div>
-        <div class="mb-3">
+        <div class="mb-3 <%= tipoPrestamoInicial === 'clase' ? 'd-none' : '' %>">
           <div class="small text-muted">Equipo</div>
           <div class="fw-semibold" id="solicitudEquipoInfo">-</div>
         </div>
@@ -125,8 +183,8 @@
               }))]; %>
               <% classScheduleDates.forEach(function(scheduleDate) { %>
                 <div class="col-12 col-md-6 col-xl-4">
-                  <section class="card bg-dark border-secondary h-100">
-                    <div class="card-header py-2">
+                  <section class="card class-calendar-day h-100">
+                    <div class="card-header class-calendar-day-header py-2">
                       <strong><%= new Intl.DateTimeFormat('es-CO', {
                         timeZone: 'America/Bogota',
                         weekday: 'long',
@@ -134,14 +192,14 @@
                         month: 'long'
                       }).format(new Date(scheduleDate + 'T12:00:00-05:00')) %></strong>
                     </div>
-                    <div class="card-body p-2 vstack gap-2">
+                    <div class="card-body class-calendar-day-body p-2 vstack gap-2">
                       <% const dayClasses = (classSchedules || []).filter(function(schedule) {
                         return schedule.fecha_clase === scheduleDate;
                       }); %>
                       <% dayClasses.forEach(function(schedule) { %>
                         <button
                           type="button"
-                          class="btn btn-sm btn-outline-info text-start js-class-schedule"
+                          class="btn btn-sm text-start class-schedule-option js-class-schedule"
                           data-class-id="<%= schedule.id %>"
                           data-date="<%= schedule.fecha_clase %>"
                           data-start="<%= schedule.hora_inicio %>"
@@ -225,7 +283,7 @@
             <div class="invalid-feedback d-block" id="solicitudHorarioError" style="display: none;">Selecciona un horario.</div>
           </div>
 
-          <div class="mb-3">
+          <div class="mb-3 <%= tipoPrestamoInicial === 'clase' ? 'd-none' : '' %>">
             <label for="solicitudTipoPrestamo" class="form-label <%= tipoPrestamoInicial ? 'visually-hidden' : '' %>">Modalidad del préstamo de equipos *</label>
             <select class="form-select <%= tipoPrestamoInicial ? 'd-none' : '' %>" id="solicitudTipoPrestamo" name="tipo_prestamo" required>
               <option value="libre" <%= tipoPrestamoInicial === 'libre' ? 'selected' : '' %>>Préstamo regular</option>
@@ -236,7 +294,7 @@
             </div>
           </div>
 
-          <fieldset class="mb-3" id="solicitudAmbitoBlock">
+          <fieldset class="mb-3 <%= tipoPrestamoInicial === 'clase' ? 'd-none' : '' %>" id="solicitudAmbitoBlock">
             <legend class="form-label">¿Dónde utilizarás el equipo? *</legend>
             <div class="d-flex flex-column gap-2" id="solicitudAmbitoOpciones">
               <% if (configuracionPrestamo?.prestamoEquiposInterno !== false) { %>
