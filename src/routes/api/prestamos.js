@@ -5946,7 +5946,22 @@ function resolveLoanDbErrorMessage(error, fallbackMessage) {
       return 'La tabla prestamo_ual_configuracion no existe aun. Actualiza la base con la definicion en sql-scripts/preprod/db_structure_inventarios.sql.';
     }
 
-    return 'La tabla solicitud_prestamo no existe aun. Actualiza la base con la definicion de prestamos en sql-scripts/prod/db_structure_prestamos.sql.';
+    const databaseMessage = String(error?.message || '');
+    if (databaseMessage.toLowerCase().includes('solicitud_prestamo')) {
+      return 'La tabla solicitud_prestamo no existe aun. Actualiza la base con la definicion de prestamos en sql-scripts/prod/db_structure_prestamos.sql.';
+    }
+
+    const missingAlias = databaseMessage.match(/missing from-clause entry for table "([^"]+)"/i);
+    if (missingAlias) {
+      return 'La consulta del modulo de prestamos contiene una referencia inconsistente. Contacta al equipo de soporte.';
+    }
+
+    const missingRelation = databaseMessage.match(/relation "([^"]+)" does not exist/i);
+    if (missingRelation) {
+      return `No se encontro la tabla o vista ${missingRelation[1]} requerida por el modulo de prestamos.`;
+    }
+
+    return fallbackMessage;
   }
 
   if (error?.code === '23502') {
@@ -9435,11 +9450,7 @@ async function fetchManagedDeliveryLoanRequest(id, scope, executor = pool) {
     params.push(scope.facultyIds);
   }
 
-  const laboratoryCondition = buildLaboratoryNameScopeClause(
-    'COALESCE(e.laboratorio, rp.laboratorio)',
-    scope,
-    params
-  );
+  const laboratoryCondition = buildLaboratoryNameScopeClause('e.laboratorio', scope, params);
 
   const result = await executor.query(
     `

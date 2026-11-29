@@ -259,6 +259,17 @@ function createLoanLifecycleDatabase({
     const normalizedSql = sql.replace(/\s+/g, ' ').trim().toLowerCase();
     events.push({ source: 'pool', sql: normalizedSql });
 
+    if (normalizedSql.includes('from ( select documento from laboratorista')) {
+      return {
+        rows: [
+          {
+            facultades: [1],
+            laboratorios: ['LAB. CIENCIAS'],
+            ual_ids: [743],
+          },
+        ],
+      };
+    }
     if (normalizedSql.includes('from usuario u')) {
       return {
         rows: [
@@ -1240,7 +1251,7 @@ test('prestamos completes the approval, delivery, and return lifecycle transacti
   const loaded = loadReservationApp({
     queryImpl: database.queryImpl,
     transactionClient: database.transactionClient,
-    user: { tipo: 'admin', roles: ['admin'], documento: 'admin-1' },
+    user: { tipo: 'laboratorista', roles: ['laboratorista'], documento: 'lab-1' },
   });
 
   try {
@@ -1256,6 +1267,15 @@ test('prestamos completes the approval, delivery, and return lifecycle transacti
     assert.equal(delivery.body.success, true);
     assert.equal(database.getLoanState(), 'activo');
     assert.equal(database.getEquipmentState(), 'prestado');
+    const deliveryLookup = database.events.find(
+      ({ source, sql }) =>
+        source === 'transaction' &&
+        sql.includes('from solicitud_prestamo sp') &&
+        sql.includes('ee.fecha_entrega')
+    );
+    assert.ok(deliveryLookup);
+    assert.match(deliveryLookup.sql, /coalesce\(e\.laboratorio, ''\)/);
+    assert.doesNotMatch(deliveryLookup.sql, /\brp\.laboratorio\b/);
 
     const returned = await request(loaded.app)
       .post('/entrega-equipos/901/recibir')

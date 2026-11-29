@@ -326,10 +326,11 @@
         try {
           window.MiLabSubmitLock.lock(button, 'Aprobando solicitud...');
           var result = await postJson('/milab/prestamos/gestion-solicitudes/' + encodeURIComponent(requestId) + '/aprobar');
-          showAlert('success', result.message || 'Solicitud aprobada correctamente.');
-          window.setTimeout(function() {
-            window.location.reload();
-          }, 900);
+          var successMessage = (result.message || 'Solicitud aprobada correctamente.') +
+            ' Siguiente paso: registra la entrega al estudiante.';
+          window.location.assign(
+            '/milab/prestamos/entrega-equipos?success=' + encodeURIComponent(successMessage)
+          );
         } catch (error) {
           showAlert('danger', error.message || 'No fue posible aprobar la solicitud.');
         } finally {
