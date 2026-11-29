@@ -212,6 +212,12 @@
                   <% } %>
                   <dt class="col-sm-4">Equipos solicitados</dt><dd class="col-sm-8"><%= (solicitudGrupo.equipos || []).map(function(equipo) { return equipo.nombre; }).join(', ') || '-' %></dd>
                   <dt class="col-sm-4">Complementarios</dt><dd class="col-sm-8"><%= (solicitudGrupo.complementarios || []).map(function(elemento) { return elemento.nombre; }).join(', ') || '-' %></dd>
+                  <% if (solicitudGrupo.tipo === 'externo') { %>
+                    <dt class="col-sm-4">Correo personal</dt><dd class="col-sm-8"><%= solicitudGrupo.contactoExterno?.correoPersonal || '-' %></dd>
+                    <dt class="col-sm-4">Dirección</dt><dd class="col-sm-8"><%= solicitudGrupo.contactoExterno?.direccion || '-' %></dd>
+                    <dt class="col-sm-4">Barrio</dt><dd class="col-sm-8"><%= solicitudGrupo.contactoExterno?.barrio || '-' %></dd>
+                    <dt class="col-sm-4">Celular</dt><dd class="col-sm-8"><%= solicitudGrupo.contactoExterno?.celular || '-' %></dd>
+                  <% } %>
                   <dt class="col-sm-4">Reglamento aceptado</dt><dd class="col-sm-8"><%= solicitudGrupo.reglamentoAceptado ? 'Sí' : 'No' %></dd>
                 </dl>
               <% } %>

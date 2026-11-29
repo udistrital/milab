@@ -238,6 +238,12 @@
                   <% } %>
                   <dt class="col-sm-4">Equipos</dt><dd class="col-sm-8"><%= (item.solicitud_grupo.equipos || []).map(function(equipo) { return equipo.nombre + (equipo.codigo ? ' · ' + equipo.codigo : ''); }).join(', ') || '-' %></dd>
                   <dt class="col-sm-4">Complementarios</dt><dd class="col-sm-8"><%= (item.solicitud_grupo.complementarios || []).map(function(elemento) { return elemento.nombre + (elemento.codigo ? ' · ' + elemento.codigo : ''); }).join(', ') || '-' %></dd>
+                  <% if (item.solicitud_grupo.tipo === 'externo') { %>
+                    <dt class="col-sm-4">Correo personal</dt><dd class="col-sm-8"><%= item.solicitud_grupo.contactoExterno?.correoPersonal || '-' %></dd>
+                    <dt class="col-sm-4">Dirección</dt><dd class="col-sm-8"><%= item.solicitud_grupo.contactoExterno?.direccion || '-' %></dd>
+                    <dt class="col-sm-4">Barrio</dt><dd class="col-sm-8"><%= item.solicitud_grupo.contactoExterno?.barrio || '-' %></dd>
+                    <dt class="col-sm-4">Celular</dt><dd class="col-sm-8"><%= item.solicitud_grupo.contactoExterno?.celular || '-' %></dd>
+                  <% } %>
                 </dl>
               <% } %>
               <h6>Datos de la solicitud</h6>

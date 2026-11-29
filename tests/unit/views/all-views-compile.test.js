@@ -334,6 +334,9 @@ test('internal equipment loan defers its schedule choice to laboratorista approv
   assert.match(html, /El laboratorista definirá el horario al aprobar la solicitud/);
   assert.match(html, /id="js-open-deferred-group-request"/);
   assert.match(html, /var isGroupedInternalRequest = true/);
+  assert.match(html, /var shouldAutoOpenDeferredGroupRequest = true/);
+  assert.match(html, /shouldAutoOpenDeferredGroupRequest && openDeferredGroupButton/);
+  assert.match(html, /onEnd: updateSubmitAvailability/);
   assert.match(html, /class="mb-3 d-none">\s*<label class="form-label">Horario \*/);
   assert.match(html, /data-item-kind="complementario"/);
   assert.doesNotMatch(html, /id="solicitudClassCalendar"/);
@@ -370,6 +373,12 @@ test('external equipment loan renders an autocomplete request with a deferred sc
   assert.match(html, /Préstamo de equipos externo/);
   assert.match(html, /El laboratorista definirá el horario al aprobar la solicitud/);
   assert.match(html, /var isGroupedExternalRequest = true/);
+  assert.match(html, /var shouldAutoOpenDeferredGroupRequest = true/);
+  assert.match(html, /id="solicitudCorreoPersonal"[^>]+required/);
+  assert.match(html, /id="solicitudDireccion"[^>]+required/);
+  assert.match(html, /id="solicitudBarrio"[^>]+required/);
+  assert.match(html, /id="solicitudCelular"[^>]+required/);
+  assert.match(html, /correo_personal: correoPersonalInput\.value\.trim\(\)/);
   assert.match(html, /data-item-kind="equipo"/);
   assert.match(html, /data-item-kind="complementario"/);
   assert.match(html, /value="externo" required disabled checked/);

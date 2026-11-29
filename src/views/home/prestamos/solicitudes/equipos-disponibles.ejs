@@ -344,6 +344,34 @@
             <div class="invalid-feedback">La justificacion es obligatoria y debe tener al menos 10 caracteres.</div>
           </div>
 
+          <% if (isGroupedExternalRequest) { %>
+            <fieldset class="mb-4">
+              <legend class="form-label">Datos de contacto para el préstamo externo *</legend>
+              <div class="row g-3">
+                <div class="col-12">
+                  <label for="solicitudCorreoPersonal" class="form-label">Correo personal *</label>
+                  <input type="email" class="form-control" id="solicitudCorreoPersonal" maxlength="255" autocomplete="email" required>
+                  <div class="invalid-feedback">Ingresa un correo personal válido.</div>
+                </div>
+                <div class="col-12">
+                  <label for="solicitudDireccion" class="form-label">Dirección *</label>
+                  <input type="text" class="form-control" id="solicitudDireccion" maxlength="300" autocomplete="street-address" required>
+                  <div class="invalid-feedback">Ingresa la dirección de residencia.</div>
+                </div>
+                <div class="col-md-6">
+                  <label for="solicitudBarrio" class="form-label">Barrio *</label>
+                  <input type="text" class="form-control" id="solicitudBarrio" maxlength="120" autocomplete="address-level3" required>
+                  <div class="invalid-feedback">Ingresa el barrio.</div>
+                </div>
+                <div class="col-md-6">
+                  <label for="solicitudCelular" class="form-label">Celular *</label>
+                  <input type="tel" class="form-control" id="solicitudCelular" maxlength="20" pattern="\+?[\d\s().-]{7,20}" autocomplete="tel" required>
+                  <div class="invalid-feedback">Ingresa un número de celular válido.</div>
+                </div>
+              </div>
+            </fieldset>
+          <% } %>
+
           <div class="mb-4">
             <div class="card border-info">
               <div class="card-body py-3">
@@ -512,9 +540,14 @@
     var isDeferredScheduleGroupRequest = isGroupedInternalRequest || isGroupedExternalRequest;
     var isGroupedRequest = tipoPrestamoInicial === 'clase' || isDeferredScheduleGroupRequest;
     var shouldAutoOpenClassRequest = <%- JSON.stringify(tipoPrestamoInicial === 'clase' && Boolean(classSchedules?.length)) %>;
+    var shouldAutoOpenDeferredGroupRequest = <%- JSON.stringify(isDeferredScheduleGroupRequest) %>;
     var ambitoPrestamoInicial = <%- JSON.stringify(ambitoPrestamoInicial || '') %>;
     var categoriaInput = document.getElementById('solicitudCategoria');
     var justificacionInput = document.getElementById('solicitudJustificacion');
+    var correoPersonalInput = document.getElementById('solicitudCorreoPersonal');
+    var direccionInput = document.getElementById('solicitudDireccion');
+    var barrioInput = document.getElementById('solicitudBarrio');
+    var celularInput = document.getElementById('solicitudCelular');
     var aceptarReglamentoInput = document.getElementById('solicitudAceptarReglamento');
     var firmaError = document.getElementById('solicitudFirmaError');
     var drawTab = document.getElementById('solicitud-draw-tab');
@@ -750,11 +783,9 @@
       if (!signaturePadSolicitud) {
         signaturePadSolicitud = new SignaturePad(canvas, {
           backgroundColor: 'rgb(255,255,255)',
-          penColor: 'rgb(0,0,0)'
+          penColor: 'rgb(0,0,0)',
+          onEnd: updateSubmitAvailability
         });
-
-        canvas.addEventListener('mouseup', updateSubmitAvailability);
-        canvas.addEventListener('touchend', updateSubmitAvailability);
       }
 
       if (!hasBoundSignaturePadResize) {
@@ -853,6 +884,18 @@
       var hasJustificacion = Boolean(justificacionInput && justificacionInput.value.trim().length >= 10);
       var hasReglamento = Boolean(aceptarReglamentoInput && aceptarReglamentoInput.checked);
       var hasFirma = Boolean(getSignatureDataUrl());
+      var hasExternalContact = !isGroupedExternalRequest || Boolean(
+        correoPersonalInput &&
+        correoPersonalInput.validity.valid &&
+        correoPersonalInput.value.trim() &&
+        direccionInput &&
+        direccionInput.value.trim() &&
+        barrioInput &&
+        barrioInput.value.trim() &&
+        celularInput &&
+        celularInput.validity.valid &&
+        celularInput.value.trim()
+      );
       var canSubmit =
         capacitacionOk &&
         hasSchedule &&
@@ -861,6 +904,7 @@
         modeAllowsSelectedSchedule &&
         hasCategoria &&
         hasJustificacion &&
+        hasExternalContact &&
         hasReglamento &&
         hasFirma;
       submitButton.disabled = !canSubmit;
@@ -1169,6 +1213,9 @@
         renderSelectedClassItems();
         if (categoriaInput) categoriaInput.value = '';
         if (justificacionInput) justificacionInput.value = '';
+        [correoPersonalInput, direccionInput, barrioInput, celularInput].forEach(function(input) {
+          if (input) input.value = '';
+        });
         if (aceptarReglamentoInput) aceptarReglamentoInput.checked = false;
         resetSignatureInputs();
         form.querySelectorAll('input[name="ambito_prestamo"]').forEach(function(input) {
@@ -1319,6 +1366,9 @@
       ambitoOptions.addEventListener('change', updateSubmitAvailability);
     }
     if (justificacionInput) justificacionInput.addEventListener('input', updateSubmitAvailability);
+    [correoPersonalInput, direccionInput, barrioInput, celularInput].forEach(function(input) {
+      if (input) input.addEventListener('input', updateSubmitAvailability);
+    });
     if (aceptarReglamentoInput) aceptarReglamentoInput.addEventListener('change', updateSubmitAvailability);
     if (signatureTextInput) signatureTextInput.addEventListener('input', updateTypedSignaturePreview);
     if (signatureStyleInput) signatureStyleInput.addEventListener('change', updateTypedSignaturePreview);
@@ -1389,6 +1439,14 @@
             ambito_prestamo: form.querySelector('input[name="ambito_prestamo"]:checked')?.value || '',
             categoria_practica: categoriaInput.value,
             justificacion: justificacionInput.value,
+            contacto_externo: isGroupedExternalRequest
+              ? {
+                  correo_personal: correoPersonalInput.value.trim(),
+                  direccion: direccionInput.value.trim(),
+                  barrio: barrioInput.value.trim(),
+                  celular: celularInput.value.trim(),
+                }
+              : undefined,
             firma_digital: signatureDataUrl,
             acepta_reglamento: Boolean(aceptarReglamentoInput && aceptarReglamentoInput.checked),
           }),
@@ -1433,6 +1491,9 @@
     filterClassItems();
     if (shouldAutoOpenClassRequest && openClassRequestButton) {
       openClassRequestButton.click();
+    }
+    if (shouldAutoOpenDeferredGroupRequest && openDeferredGroupButton) {
+      openDeferredGroupButton.click();
     }
   })();
 </script>

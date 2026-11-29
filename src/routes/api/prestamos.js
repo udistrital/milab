@@ -3791,6 +3791,14 @@ function buildLoanRequestPayload(body = {}) {
     justificacion_academica: sanitizeText(body.justificacion || body.justificacion_academica),
     categoria_practica: sanitizeText(body.categoria_practica),
     firma_digital: sanitizeText(body.firma_digital),
+    contacto_externo: {
+      correo_personal: sanitizeText(
+        body.contacto_externo?.correo_personal || body.contactoExterno?.correoPersonal
+      ),
+      direccion: sanitizeText(body.contacto_externo?.direccion || body.contactoExterno?.direccion),
+      barrio: sanitizeText(body.contacto_externo?.barrio || body.contactoExterno?.barrio),
+      celular: sanitizeText(body.contacto_externo?.celular || body.contactoExterno?.celular),
+    },
     solicitud_agrupada:
       body.solicitudAgrupada === true ||
       body.solicitud_agrupada === true ||
@@ -8739,6 +8747,13 @@ function sendLoanComprobantePdf(res, loan) {
   doc.text(`Nombre: ${loan.usuario_nombre || '-'}`);
   doc.text(`Codigo: ${loan.usuario_codigo || '-'}`);
   doc.text(`Documento: ${loan.usuario_documento || '-'}`);
+  if (solicitudGrupo?.tipo === 'externo') {
+    const contacto = solicitudGrupo.contactoExterno || {};
+    doc.text(`Correo personal: ${contacto.correoPersonal || '-'}`);
+    doc.text(`Direccion: ${contacto.direccion || '-'}`);
+    doc.text(`Barrio: ${contacto.barrio || '-'}`);
+    doc.text(`Celular: ${contacto.celular || '-'}`);
+  }
   if (solicitudGrupo?.codigo) {
     doc.text(`Codigo de reserva: ${solicitudGrupo.codigo}`);
   }
@@ -12979,6 +12994,27 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
         message: 'Debes aceptar el reglamento de préstamos antes de enviar la solicitud.',
       });
     }
+    if (isGroupedExternalRequest) {
+      const { correo_personal, direccion, barrio, celular } = payload.contacto_externo;
+      if (
+        !correo_personal ||
+        correo_personal.length > 255 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo_personal) ||
+        !direccion ||
+        direccion.length > 300 ||
+        !barrio ||
+        barrio.length > 120 ||
+        !celular ||
+        celular.length > 20 ||
+        !/^\+?[\d\s().-]{7,20}$/.test(celular)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Para el préstamo externo ingresa un correo personal válido, dirección, barrio y celular.',
+        });
+      }
+    }
     payload.equipo_id = equipmentIds[0];
     payload.ambito_prestamo = isGroupedExternalRequest ? 'externo' : 'interno';
     if (isDeferredScheduleGroupRequest) {
@@ -13421,6 +13457,16 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
               codigo: item.codigo || '',
               nombre: item.nombre || 'Inventario complementario',
             })),
+            ...(isGroupedExternalRequest
+              ? {
+                  contactoExterno: {
+                    correoPersonal: payload.contacto_externo.correo_personal,
+                    direccion: payload.contacto_externo.direccion,
+                    barrio: payload.contacto_externo.barrio,
+                    celular: payload.contacto_externo.celular,
+                  },
+                }
+              : {}),
           }
         : null;
       const formatPayload = solicitudGrupo ? { solicitudGrupo } : null;

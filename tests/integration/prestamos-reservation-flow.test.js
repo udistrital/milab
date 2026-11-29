@@ -1254,7 +1254,7 @@ test('class loan request groups equipment and complementary references under one
   }
 });
 
-async function assertGroupedDeferredLoanRequest(ambito) {
+async function assertGroupedDeferredLoanRequest(ambito, includeExternalContact = true) {
   const date = '2999-12-31';
   const equipment = (id) => ({
     id,
@@ -1366,7 +1366,24 @@ async function assertGroupedDeferredLoanRequest(ambito) {
         categoria_practica: 'academica',
         firma_digital: 'firma de prueba',
         acepta_reglamento: true,
+        ...(ambito === 'externo' && includeExternalContact
+          ? {
+              contacto_externo: {
+                correo_personal: 'estudiante.personal@example.com',
+                direccion: 'Calle 10 # 20-30',
+                barrio: 'Centro',
+                celular: '+57 3001234567',
+              },
+            }
+          : {}),
       });
+
+    if (ambito === 'externo' && !includeExternalContact) {
+      assert.equal(response.status, 400);
+      assert.match(response.body.message, /correo personal válido.*dirección.*barrio.*celular/i);
+      assert.equal(transactionCalls.length, 0);
+      return;
+    }
 
     assert.equal(response.status, 200);
     assert.equal(response.body.success, true);
@@ -1384,6 +1401,14 @@ async function assertGroupedDeferredLoanRequest(ambito) {
     assert.ok(inserts.every(({ sql }) => sql.includes('formato_payload')));
     assert.ok(inserts.every(({ params }) => params.includes('pendiente')));
     assert.equal(JSON.parse(inserts[0].params[11]).solicitudGrupo.tipo, ambito);
+    if (ambito === 'externo') {
+      assert.deepEqual(JSON.parse(inserts[0].params[11]).solicitudGrupo.contactoExterno, {
+        correoPersonal: 'estudiante.personal@example.com',
+        direccion: 'Calle 10 # 20-30',
+        barrio: 'Centro',
+        celular: '+57 3001234567',
+      });
+    }
     assert.equal(inserts[0].params[2].getUTCFullYear(), 9999);
     assert.equal(transactionCalls.at(-1).sql, 'COMMIT');
   } finally {
@@ -1397,6 +1422,10 @@ test('internal equipment loan groups selected items under one pending reservatio
 
 test('external equipment loan groups selected items under one pending reservation', async () => {
   await assertGroupedDeferredLoanRequest('externo');
+});
+
+test('external equipment loan requires personal contact details', async () => {
+  await assertGroupedDeferredLoanRequest('externo', false);
 });
 
 async function assertDeferredScheduleApproval(ambito) {
