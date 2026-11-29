@@ -23,7 +23,10 @@
   <section class="card app-table-panel text-light">
     <div class="card-header d-flex justify-content-between align-items-center gap-3 flex-wrap">
       <h5 class="mb-0">Solicitudes por gestionar</h5>
-      <span class="badge text-bg-secondary"><%= Array.isArray(solicitudes) ? solicitudes.length : 0 %> pendiente(s)</span>
+      <span class="badge text-bg-secondary">
+        <span id="gestionSolicitudesVisibleCount"><%= Array.isArray(solicitudes) ? solicitudes.length : 0 %></span>
+        de <%= Array.isArray(solicitudes) ? solicitudes.length : 0 %> solicitudes pendientes
+      </span>
     </div>
 
     <div class="card-body">
@@ -32,215 +35,215 @@
           Tu perfil tiene acceso de consulta sobre las solicitudes, pero no permisos para aprobar, rechazar o reasignar por ultima hora.
         </div>
       <% } %>
-      <% if (solicitudes && solicitudes.length > 0) { %>
-        <div class="row g-3">
-          <% solicitudes.forEach(function(item) { %>
-            <div class="col-xl-4 col-lg-6">
-              <article class="card bg-secondary h-100">
-                <div class="card-header d-flex justify-content-between align-items-center">
-                  <h6 class="mb-0">
-                    <i class="bi bi-gear"></i>
-                    <span><%= item.equipo_nombre || 'Equipo' %></span>
-                  </h6>
-                  <% if (item.estado === 'en_cola') { %>
-                    <span class="badge bg-warning text-dark">
-                      <i class="bi bi-clock-history"></i>
-                      <span>En cola</span>
-                    </span>
-                  <% } else { %>
-                    <span class="badge bg-warning text-dark">
-                      <i class="bi bi-clock"></i>
-                      <span>Pendiente</span>
-                    </span>
-                  <% } %>
-                </div>
+      <form id="gestionSolicitudesFilters" class="row g-3 align-items-end mb-4">
+        <div class="col-md-3">
+          <label for="filtroFechaSolicitud" class="form-label">Fecha de solicitud</label>
+          <input type="date" class="form-control" id="filtroFechaSolicitud">
+        </div>
+        <div class="col-md-3">
+          <label for="filtroCodigoEstudiante" class="form-label">Código del estudiante</label>
+          <input
+            type="search"
+            class="form-control"
+            id="filtroCodigoEstudiante"
+            placeholder="Escribe el código del estudiante"
+            autocomplete="off"
+          >
+        </div>
+        <div class="col-md-3">
+          <label for="filtroTipoSolicitud" class="form-label">Tipo de solicitud</label>
+          <select class="form-select" id="filtroTipoSolicitud">
+            <option value="">Todos los tipos</option>
+            <option value="regular">Préstamo de equipos (regular)</option>
+            <option value="clase">Préstamo de equipos en clase</option>
+          </select>
+        </div>
+        <div class="col-md-3 d-flex gap-2">
+          <button type="submit" class="btn btn-primary flex-grow-1">
+            <i class="bi bi-search"></i> Filtrar
+          </button>
+          <button type="button" class="btn btn-outline-light" id="limpiarFiltrosSolicitudes">
+            Limpiar
+          </button>
+        </div>
+      </form>
+      <p class="small text-light-emphasis">
+        Se muestran únicamente solicitudes pendientes o en cola. La fecha corresponde al momento en que se registró la solicitud.
+      </p>
 
-                <div class="card-body">
-                  <div class="mb-3">
-                    <h6 class="text-info"><i class="bi bi-person"></i> Solicitante:</h6>
-                    <p class="mb-1"><strong>Nombre:</strong> <%= item.usuario_nombre || '-' %></p>
-                    <p class="mb-1"><strong>Documento:</strong> <%= item.usuario_documento || '-' %></p>
-                    <p class="mb-1"><strong>Email:</strong> <%= item.usuario_correo || '-' %></p>
-                  </div>
-
-                  <div class="mb-3">
-                    <h6 class="text-info"><i class="bi bi-gear"></i> Equipo:</h6>
-                    <p class="mb-1"><strong>Codigo:</strong> <%= item.equipo_codigo || '-' %></p>
-                    <p class="mb-1"><strong>Descripcion:</strong> <%= item.equipo_descripcion || '-' %></p>
-                    <p class="mb-1"><strong>Laboratorio:</strong> <%= item.laboratorio || '-' %></p>
-                    <p class="mb-1"><strong>Facultad:</strong> <%= item.facultad || '-' %></p>
-                  </div>
-
-                  <% if (item.solicitud_grupo) { %>
-                    <div class="alert alert-info py-2">
-                      <strong>Código de reserva:</strong> <%= item.solicitud_grupo.codigo || '-' %>
+      <div class="table-responsive">
+        <table class="table table-dark table-hover align-middle mb-0">
+          <thead>
+            <tr>
+              <th scope="col">Fecha de solicitud</th>
+              <th scope="col">Estudiante</th>
+              <th scope="col">Equipo / solicitud</th>
+              <th scope="col">Periodo</th>
+              <th scope="col">Estado</th>
+              <th scope="col">Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="gestionSolicitudesTableBody">
+            <% if (solicitudes && solicitudes.length > 0) { %>
+              <% solicitudes.forEach(function(item) { %>
+                <tr
+                  data-request-date="<%= item.fecha_creacion ? new Date(item.fecha_creacion).toLocaleDateString('en-CA', { timeZone: 'America/Bogota' }) : '' %>"
+                  data-student-code="<%= item.usuario_documento || '' %>"
+                  data-request-type="<%= item.tipo_prestamo === 'clase' || item.solicitud_grupo ? 'clase' : 'regular' %>"
+                >
+                  <td class="text-nowrap">
+                    <%= item.fecha_creacion ? new Date(item.fecha_creacion).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %>
+                  </td>
+                  <td>
+                    <div class="fw-semibold"><%= item.usuario_nombre || 'Estudiante' %></div>
+                    <div class="small">Código: <%= item.usuario_documento || '-' %></div>
+                    <div class="small text-light-emphasis"><%= item.usuario_correo || '' %></div>
+                  </td>
+                  <td>
+                    <div class="fw-semibold"><%= item.equipo_nombre || 'Equipo' %></div>
+                    <div class="small"><%= item.equipo_codigo || '-' %> · <%= item.laboratorio || '-' %></div>
+                    <% if (item.facultad) { %>
+                      <div class="small text-light-emphasis"><%= item.facultad %></div>
+                    <% } %>
+                    <% if (item.equipo_descripcion) { %>
+                      <div class="small text-light-emphasis"><%= item.equipo_descripcion %></div>
+                    <% } %>
+                    <% if (item.solicitud_grupo) { %>
                       <div class="small mt-1">
-                        Clase: <%= item.solicitud_grupo.clase?.asignatura || 'Clase programada' %>
-                        · Sala <%= item.solicitud_grupo.clase?.sala || '-' %>
+                        Reserva <%= item.solicitud_grupo.codigo || '-' %> ·
+                        <%= item.solicitud_grupo.clase?.asignatura || 'Clase programada' %> ·
+                        <%= item.solicitud_grupo.clase?.sala || '-' %>
                         · <%= item.solicitud_grupo.clase?.fecha || '-' %>
-                        (<%= item.solicitud_grupo.clase?.horaInicio || '-' %> - <%= item.solicitud_grupo.clase?.horaFin || '-' %>)
+                        (<%= item.solicitud_grupo.clase?.horaInicio || '-' %>–<%= item.solicitud_grupo.clase?.horaFin || '-' %>)
+                      </div>
+                      <div class="small">
+                        Equipos: <%= (item.solicitud_grupo.equipos || []).map(function(equipo) { return equipo.nombre; }).join(', ') %>
                       </div>
                       <% if (item.solicitud_grupo.clase?.docente) { %>
                         <div class="small">Docente: <%= item.solicitud_grupo.clase.docente %></div>
                       <% } %>
-                    </div>
-                    <div class="mb-3">
-                      <h6 class="text-info"><i class="bi bi-box-seam"></i> Equipos de la solicitud agrupada:</h6>
-                      <ul class="mb-0">
-                        <% (item.solicitud_grupo.equipos || []).forEach(function(equipo) { %>
-                          <li><%= equipo.nombre %><%= equipo.codigo ? ` · ${equipo.codigo}` : '' %></li>
-                        <% }); %>
-                      </ul>
                       <% if (item.solicitud_grupo.complementarios?.length) { %>
-                        <h6 class="text-info mt-2">Inventario complementario (referencia):</h6>
-                        <ul class="mb-0">
-                          <% item.solicitud_grupo.complementarios.forEach(function(elemento) { %>
-                            <li><%= elemento.nombre %><%= elemento.codigo ? ` · ${elemento.codigo}` : '' %></li>
-                          <% }); %>
-                        </ul>
+                        <div class="small">
+                          Inventario complementario: <%= item.solicitud_grupo.complementarios.map(function(elemento) { return elemento.nombre; }).join(', ') %>
+                        </div>
                       <% } %>
+                    <% } %>
+                    <div class="small text-light-emphasis">
+                      <%= item.tipo_prestamo_label || 'Préstamo regular' %>
+                      <% if (item.categoria_practica) { %> · <%= item.categoria_practica %><% } %>
+                      · <%= item.ambito_prestamo === 'externo' ? 'Fuera de la universidad' : 'Dentro de la universidad' %>
                     </div>
-                  <% } %>
-
-                  <div class="mb-3">
-                    <h6 class="text-info"><i class="bi bi-calendar"></i> Periodo:</h6>
-                    <p class="mb-1">
+                  </td>
+                  <td class="text-nowrap">
+                    <div>
                       <strong>Inicio:</strong>
                       <%= item.fecha_inicio ? new Date(item.fecha_inicio).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %>
-                    </p>
-                    <p class="mb-1">
+                    </div>
+                    <div>
                       <strong>Fin:</strong>
                       <%= item.fecha_fin ? new Date(item.fecha_fin).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %>
-                    </p>
-                    <p class="mb-1">
-                      <strong>Solicitado:</strong>
-                      <%= item.fecha_creacion ? new Date(item.fecha_creacion).toLocaleDateString('es-CO', { timeZone: 'America/Bogota' }) : '-' %>
-                    </p>
-                  </div>
-
-                  <div class="mb-3">
-                    <h6 class="text-info"><i class="bi bi-tags"></i> Categoria:</h6>
-                    <p class="mb-0 text-capitalize"><%= item.categoria_practica || '-' %></p>
-                  </div>
-
-                  <div class="mb-3">
-                    <h6 class="text-info"><i class="bi bi-diagram-3"></i> Modalidad:</h6>
-                    <p class="mb-0"><%= item.tipo_prestamo_label || 'Prestamo regular' %></p>
-                  </div>
-
-                  <div class="mb-3">
-                    <h6 class="text-info"><i class="bi bi-geo-alt"></i> Lugar de uso:</h6>
-                    <p class="mb-0"><%= item.ambito_prestamo === 'externo' ? 'Fuera de la universidad' : 'Dentro de la universidad' %></p>
-                  </div>
-
-                  <div class="mb-3">
-                    <h6 class="text-info"><i class="bi bi-file-text"></i> Justificacion:</h6>
-                    <p class="small mb-0"><%= item.justificacion_academica || '-' %></p>
-                  </div>
-
-                  <div class="mb-3">
-                    <a
-                      href="/milab/prestamos/solicitudes/<%= item.id %>/reglamento-pdf"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="btn btn-outline-info w-100"
-                    >
-                      <i class="bi bi-file-earmark-pdf"></i>
-                      <span>Ver Reglamento Firmado</span>
-                    </a>
-                    <% if (item.solicitud_grupo) { %>
+                    </div>
+                  </td>
+                  <td class="text-nowrap">
+                    <% if (item.estado === 'en_cola') { %>
+                      <span class="badge bg-warning text-dark">En cola</span>
+                    <% } else { %>
+                      <span class="badge bg-info text-dark">Pendiente</span>
+                    <% } %>
+                  </td>
+                  <td>
+                    <div class="d-flex flex-wrap gap-1">
                       <a
-                        href="/milab/prestamos/solicitudes/<%= item.id %>/formato-pdf"
+                        href="/milab/prestamos/solicitudes/<%= item.id %>/reglamento-pdf"
                         target="_blank"
                         rel="noopener noreferrer"
-                        class="btn btn-outline-light w-100 mt-2"
+                        class="btn btn-sm btn-outline-info"
+                        title="Ver reglamento firmado"
                       >
-                        <i class="bi bi-file-earmark-pdf"></i>
-                        <span>Ver formato SIGUD de la solicitud</span>
+                        <i class="bi bi-file-earmark-pdf"></i> Reglamento
                       </a>
-                    <% } %>
-                  </div>
-                </div>
-
-                <div class="card-footer">
-                  <div class="d-grid gap-2">
-                    <% if (item.estado === 'en_cola') { %>
-                      <% if (item.cupo_libre && canApproveLoanRequests) { %>
+                      <% if (item.solicitud_grupo) { %>
+                        <a
+                          href="/milab/prestamos/solicitudes/<%= item.id %>/formato-pdf"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          class="btn btn-sm btn-outline-light"
+                          title="Ver formato SIGUD"
+                        >
+                          <i class="bi bi-file-earmark-pdf"></i> SIGUD
+                        </a>
+                      <% } %>
+                      <% if (item.estado === 'en_cola') { %>
+                        <% if (item.cupo_libre && canApproveLoanRequests) { %>
+                          <button
+                            type="button"
+                            class="btn btn-sm btn-success js-approve-request"
+                            data-request-id="<%= item.id %>"
+                            data-submit-lock="true"
+                          >
+                            <i class="bi bi-check-circle"></i> Aprobar
+                          </button>
+                        <% } else if (canAssignLastMinute && item.puede_ultima_hora && item.cola_id && item.solicitud_fuente_id) { %>
+                          <button
+                            type="button"
+                            class="btn btn-sm btn-warning js-assign-queue-last-minute"
+                            data-queue-id="<%= item.cola_id %>"
+                            data-source-request-id="<%= item.solicitud_fuente_id %>"
+                            data-submit-lock="true"
+                          >
+                            <i class="bi bi-lightning-charge"></i> Asignar
+                          </button>
+                        <% } else if (canApproveLoanRequests || canAssignLastMinute) { %>
+                          <button type="button" class="btn btn-sm btn-secondary" disabled title="Esperando cupo o ventana de última hora">
+                            <i class="bi bi-hourglass-split"></i> En espera
+                          </button>
+                        <% } %>
+                      <% } else if (canApproveLoanRequests) { %>
                         <button
                           type="button"
-                          class="btn btn-success js-approve-request"
+                          class="btn btn-sm btn-success js-approve-request"
                           data-request-id="<%= item.id %>"
                           data-submit-lock="true"
                         >
-                          <i class="bi bi-check-circle"></i>
-                          <span>Aprobar</span>
+                          <i class="bi bi-check-circle"></i> Aprobar
                         </button>
-                      <% } else if (canAssignLastMinute && item.puede_ultima_hora && item.cola_id && item.solicitud_fuente_id) { %>
-                        <button
-                          type="button"
-                          class="btn btn-warning js-assign-queue-last-minute"
-                          data-queue-id="<%= item.cola_id %>"
-                          data-source-request-id="<%= item.solicitud_fuente_id %>"
-                          data-submit-lock="true"
-                        >
-                          <i class="bi bi-lightning-charge"></i>
-                          <span>Asignar ultima hora</span>
-                        </button>
-                      <% } else if (canApproveLoanRequests || canAssignLastMinute) { %>
-                        <button
-                          type="button"
-                          class="btn btn-secondary"
-                          disabled
-                          title="Esperando cancelacion o ventana de ultima hora"
-                        >
-                          <i class="bi bi-hourglass-split"></i>
-                          <span>En espera de cupo</span>
-                        </button>
-                      <% } else { %>
-                        <span class="small text-light-emphasis">Sin acciones disponibles</span>
                       <% } %>
-                    <% } else if (canApproveLoanRequests) { %>
-                      <button
-                        type="button"
-                        class="btn btn-success js-approve-request"
-                        data-request-id="<%= item.id %>"
-                        data-submit-lock="true"
-                      >
-                        <i class="bi bi-check-circle"></i>
-                        <span>Aprobar</span>
-                      </button>
+                      <% if (canRejectLoanRequests) { %>
+                        <button
+                          type="button"
+                          class="btn btn-sm btn-danger js-open-reject-modal"
+                          data-request-id="<%= item.id %>"
+                          data-equipo="<%= item.equipo_nombre || '' %>"
+                        >
+                          <i class="bi bi-x-circle"></i>
+                          <%= item.estado === 'en_cola' ? 'Cancelar cola' : 'Rechazar' %>
+                        </button>
+                      <% } %>
+                      <% if (!canApproveLoanRequests && !canRejectLoanRequests && !canAssignLastMinute) { %>
+                        <span class="small text-light-emphasis">Solo consulta</span>
+                      <% } %>
+                    </div>
+                    <% if (item.justificacion_academica) { %>
+                      <div class="small text-light-emphasis mt-2" title="<%= item.justificacion_academica %>">
+                        <%= item.justificacion_academica %>
+                      </div>
                     <% } %>
-                    <% if (canRejectLoanRequests) { %>
-                      <button
-                        type="button"
-                        class="btn btn-danger js-open-reject-modal"
-                        data-request-id="<%= item.id %>"
-                        data-equipo="<%= item.equipo_nombre || '' %>"
-                      >
-                        <i class="bi bi-x-circle"></i>
-                        <span><%= item.estado === 'en_cola' ? 'Cancelar Cola' : 'Rechazar' %></span>
-                      </button>
-                    <% } %>
-                    <% if (!canApproveLoanRequests && !canRejectLoanRequests && !canAssignLastMinute) { %>
-                      <span class="small text-light-emphasis">Solo consulta</span>
-                    <% } else if (item.estado !== 'en_cola' && !canApproveLoanRequests && !canRejectLoanRequests) { %>
-                      <span class="small text-light-emphasis">Sin acciones disponibles</span>
-                    <% } else if (item.estado === 'en_cola' && !item.cupo_libre && !item.puede_ultima_hora && !canRejectLoanRequests && !(canApproveLoanRequests || canAssignLastMinute)) { %>
-                      <span class="small text-light-emphasis">Sin acciones disponibles</span>
-                    <% } %>
-                  </div>
-                </div>
-              </article>
-            </div>
-          <% }) %>
-        </div>
-      <% } else { %>
-        <div class="text-center py-5">
-          <i class="bi bi-inbox display-1 text-muted"></i>
-          <h3 class="text-muted mt-3">No hay solicitudes pendientes</h3>
-          <p class="text-muted mb-0">Todas las solicitudes han sido procesadas.</p>
-        </div>
-      <% } %>
+                  </td>
+                </tr>
+              <% }) %>
+              <tr id="gestionSolicitudesNoResults" hidden>
+                <td colspan="6" class="text-center py-4">No hay solicitudes pendientes que coincidan con los filtros.</td>
+              </tr>
+            <% } else { %>
+              <tr id="gestionSolicitudesNoResults">
+                <td colspan="6" class="text-center py-4">
+                  <i class="bi bi-inbox me-2"></i>No hay solicitudes pendientes.
+                </td>
+              </tr>
+            <% } %>
+          </tbody>
+        </table>
+      </div>
     </div>
   </section>
 </main>
@@ -284,6 +287,14 @@
     var rejectEquipoLabel = document.getElementById('rechazoSolicitudEquipo');
     var rejectReasonInput = document.getElementById('rechazoSolicitudMotivo');
     var rejectSubmitButton = document.getElementById('rechazoSolicitudSubmitBtn');
+    var filtersForm = document.getElementById('gestionSolicitudesFilters');
+    var requestDateFilter = document.getElementById('filtroFechaSolicitud');
+    var studentCodeFilter = document.getElementById('filtroCodigoEstudiante');
+    var requestTypeFilter = document.getElementById('filtroTipoSolicitud');
+    var clearFiltersButton = document.getElementById('limpiarFiltrosSolicitudes');
+    var tableRows = Array.from(document.querySelectorAll('#gestionSolicitudesTableBody tr[data-request-date]'));
+    var visibleCount = document.getElementById('gestionSolicitudesVisibleCount');
+    var noResultsRow = document.getElementById('gestionSolicitudesNoResults');
 
     if (!alertsContainer || !rejectModalElement || !rejectForm) return;
 
@@ -316,6 +327,41 @@
       }
 
       return data;
+    }
+
+    function applyRequestFilters(event) {
+      if (event) event.preventDefault();
+
+      var selectedDate = requestDateFilter.value;
+      var studentCode = studentCodeFilter.value.trim().toLocaleLowerCase();
+      var selectedType = requestTypeFilter.value;
+      var matchingCount = 0;
+
+      tableRows.forEach(function(row) {
+        var matchesDate = !selectedDate || row.dataset.requestDate === selectedDate;
+        var matchesStudent = !studentCode ||
+          (row.dataset.studentCode || '').toLocaleLowerCase().includes(studentCode);
+        var matchesType = !selectedType || row.dataset.requestType === selectedType;
+        var isVisible = matchesDate && matchesStudent && matchesType;
+        row.hidden = !isVisible;
+        if (isVisible) matchingCount += 1;
+      });
+
+      if (visibleCount) visibleCount.textContent = String(matchingCount);
+      if (noResultsRow && tableRows.length > 0) noResultsRow.hidden = matchingCount > 0;
+    }
+
+    if (filtersForm && requestDateFilter && studentCodeFilter && requestTypeFilter) {
+      filtersForm.addEventListener('submit', applyRequestFilters);
+      requestDateFilter.addEventListener('change', applyRequestFilters);
+      studentCodeFilter.addEventListener('input', applyRequestFilters);
+    }
+
+    if (clearFiltersButton && filtersForm) {
+      clearFiltersButton.addEventListener('click', function() {
+        filtersForm.reset();
+        applyRequestFilters();
+      });
     }
 
     document.querySelectorAll('.js-approve-request').forEach(function(button) {

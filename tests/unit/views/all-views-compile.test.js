@@ -45,6 +45,119 @@ test('loan option view renders without equipment-selection locals', () => {
   assert.match(html, /href="\/milab\/inicio"/);
 });
 
+test('loan management renders pending requests as a list with date and student-code filters', () => {
+  const templatePath = path.join(viewsPath, 'home/prestamos/solicitudes/gestion-solicitudes.ejs');
+  const template = fs
+    .readFileSync(templatePath, 'utf8')
+    .replace("<%- include('../../../partials/header'); -%>", '')
+    .replace("<%- include('../../../partials/footer'); -%>", '');
+  const html = ejs.render(template, {
+    solicitudes: [
+      {
+        id: 101,
+        estado: 'pendiente',
+        tipo_prestamo: 'libre',
+        fecha_creacion: '2026-11-29T14:00:00.000Z',
+        fecha_inicio: '2026-12-01T14:00:00.000Z',
+        fecha_fin: '2026-12-01T16:00:00.000Z',
+        usuario_nombre: 'Estudiante Demo',
+        usuario_documento: '20241001',
+        usuario_correo: 'estudiante@example.edu',
+        equipo_nombre: 'Microscopio',
+        equipo_codigo: 'EQ-101',
+        laboratorio: 'Laboratorio de Física',
+        tipo_prestamo_label: 'Préstamo regular',
+        categoria_practica: 'academica',
+      },
+      {
+        id: 102,
+        estado: 'pendiente',
+        tipo_prestamo: 'clase',
+        fecha_creacion: '2026-11-29T15:00:00.000Z',
+        fecha_inicio: '2026-12-01T14:00:00.000Z',
+        fecha_fin: '2026-12-01T16:00:00.000Z',
+        usuario_nombre: 'Estudiante Clase',
+        usuario_documento: '20241002',
+        equipo_nombre: 'Préstamo de equipos en clase',
+        equipo_codigo: 'RS-102',
+        laboratorio: 'Laboratorio de Física',
+        tipo_prestamo_label: 'Préstamo de equipos en clase',
+        solicitud_grupo: {
+          codigo: 'RS-102',
+          clase: { asignatura: 'Física', sala: 'Sala 1', fecha: '2026-12-01' },
+          equipos: [{ nombre: 'Microscopio' }],
+        },
+      },
+    ],
+    capabilities: { canApproveLoanRequests: true },
+    successMessage: '',
+    errorMessage: '',
+    csrfToken: 'test-token',
+    cspNonce: 'test-nonce',
+  });
+
+  assert.match(html, /id="filtroFechaSolicitud"/);
+  assert.match(html, /id="filtroCodigoEstudiante"/);
+  assert.match(html, /id="filtroTipoSolicitud"/);
+  assert.match(html, /Préstamo de equipos \(regular\)/);
+  assert.match(html, /Préstamo de equipos en clase/);
+  assert.match(html, /class="table-responsive"/);
+  assert.match(html, /<th scope="col">Fecha de solicitud<\/th>/);
+  assert.match(html, /data-request-date="2026-11-29"/);
+  assert.match(html, /data-student-code="20241001"/);
+  assert.match(html, /data-request-type="regular"/);
+  assert.match(html, /data-request-type="clase"/);
+  assert.match(html, /row\.dataset\.requestDate === selectedDate/);
+  assert.match(html, /row\.dataset\.studentCode \|\| ''/);
+  assert.match(html, /row\.dataset\.requestType === selectedType/);
+  assert.match(html, /js-approve-request/);
+  assert.match(html, /No hay solicitudes pendientes que coincidan con los filtros/);
+});
+
+test('equipment delivery requires identifiers for official inventory and keeps other types optional', () => {
+  const templatePath = path.join(viewsPath, 'home/prestamos/solicitudes/entrega-equipos.ejs');
+  const template = fs
+    .readFileSync(templatePath, 'utf8')
+    .replace("<%- include('../../../partials/header'); -%>", '')
+    .replace("<%- include('../../../partials/footer'); -%>", '');
+  const html = ejs.render(template, {
+    solicitudes: [
+      {
+        id: 501,
+        estado: 'aprobado',
+        fecha_inicio: '2026-12-01T14:00:00.000Z',
+        fecha_fin: '2026-12-01T16:00:00.000Z',
+        tipo_inventario: 'equipo_arka',
+        equipo_nombre: 'Microscopio',
+        equipo_codigo: 'EQ-501',
+      },
+      {
+        id: 502,
+        estado: 'aprobado',
+        fecha_inicio: '2026-12-01T14:00:00.000Z',
+        fecha_fin: '2026-12-01T16:00:00.000Z',
+        tipo_inventario: 'complementario',
+        equipo_nombre: 'Cable HDMI',
+        equipo_codigo: 'INV-502',
+      },
+    ],
+    colasPrestamo: [],
+    capabilities: { canDeliverLoanItems: true },
+    successMessage: '',
+    errorMessage: '',
+    csrfToken: 'test-token',
+    cspNonce: 'test-nonce',
+  });
+
+  assert.match(html, /ID o código de barras del inventario/);
+  assert.match(html, /data-identificador-obligatorio="true"/);
+  assert.match(html, /data-identificador-obligatorio="false"/);
+  assert.match(html, /identificador_inventario: entregaIdentificadorInventario\.value\.trim\(\)/);
+  assert.match(html, /Agregar equipos adicionales/);
+  assert.match(html, /inventario-disponible\?q=/);
+  assert.match(html, /equipos_adicionales: equiposAdicionalesSeleccionados/);
+});
+
 test('loan laboratory search renders a three-character autocomplete', () => {
   const templatePath = path.join(viewsPath, 'home/prestamos/solicitudes/solicitar.ejs');
   const template = fs

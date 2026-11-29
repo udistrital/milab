@@ -953,6 +953,116 @@ test('hojas-vida ver view renders the maintenance summary and history', async ()
   assert.match(html, /Servitec/);
 });
 
+test('hojas-vida ver view shows a loaned asset as blocked until return', async () => {
+  const html = await renderView(
+    'src/views/home/prestamos/hojas-vida/ver.ejs',
+    buildBaseViewLocals({
+      hojaVida: { id: 42, equipo_id: 7, estado: 'ACTIVA' },
+      equipo: {
+        codigo: 'ARKA-77',
+        nombre: 'Proyector',
+        ubicacion: 'Lab 11',
+        estado: 'prestado',
+        disponible_prestamo: true,
+      },
+      secciones: CAMPOS_POR_SECCION,
+      documentos: [],
+      mantenimientos: [],
+      resumen: { dias_alerta_vencimiento: 30, alerta: null, prestamos_total: 1 },
+      baja: null,
+      successMessage: null,
+      errorMessage: null,
+    })
+  );
+
+  assert.match(html, /En préstamo; bloqueado hasta su devolución/);
+});
+
+test('loan delivery page renders a filterable list and complete request details', async () => {
+  const html = await renderView(
+    'src/views/home/prestamos/solicitudes/entrega-equipos.ejs',
+    buildBaseViewLocals({
+      solicitudes: [
+        {
+          id: 901,
+          estado: 'aprobado',
+          usuario_nombre: 'Estudiante Demo',
+          usuario_codigo: 2026001,
+          usuario_documento: '10001',
+          usuario_correo: 'estudiante@example.edu',
+          equipo_nombre: 'Microscopio',
+          equipo_codigo: 'EQ-901',
+          equipo_descripcion: 'Microscopio óptico',
+          tipo_inventario: 'equipo_arka',
+          laboratorio: 'Laboratorio de Física',
+          facultad: 'Facultad de Ciencias',
+          tipo_prestamo_label: 'Préstamo regular',
+          ambito_prestamo: 'interno',
+          fecha_creacion: '2026-11-29T10:00:00Z',
+          fecha_inicio: '2026-12-01T10:00:00Z',
+          fecha_fin: '2026-12-01T12:00:00Z',
+          reglamento_firmado: true,
+          justificacion_academica: 'Práctica de laboratorio',
+          formato_payload: {},
+          lista_componentes: [],
+        },
+      ],
+      colasPrestamo: [],
+      capabilities: {
+        canDeliverLoanItems: true,
+        canReceiveLoanItems: true,
+        canCreateIncidents: true,
+        canAssignLastMinute: false,
+      },
+      successMessage: '',
+      errorMessage: '',
+    })
+  );
+
+  assert.match(html, /filtroCodigoEstudianteEntrega/);
+  assert.match(html, /data-student-code="2026001 10001"/);
+  assert.match(html, /Ver detalle/);
+  assert.match(html, /Detalle de solicitud #901/);
+  assert.match(html, /Código institucional/);
+  assert.match(html, /Microscopio óptico/);
+  assert.match(html, /Práctica de laboratorio/);
+  assert.match(html, /<option value="danio_fisico">Daño físico<\/option>/);
+});
+
+test('loan delivery page allows receiving an active loan before its scheduled return', async () => {
+  const html = await renderView(
+    'src/views/home/prestamos/solicitudes/entrega-equipos.ejs',
+    buildBaseViewLocals({
+      solicitudes: [
+        {
+          id: 902,
+          estado: 'activo',
+          usuario_codigo: 2026002,
+          usuario_documento: '10002',
+          equipo_nombre: 'Proyector',
+          tipo_inventario: 'equipo_arka',
+          equipo_estado: 'prestado',
+          fecha_fin: '2999-12-31T12:00:00Z',
+          formato_payload: {},
+          lista_componentes: [],
+        },
+      ],
+      colasPrestamo: [],
+      capabilities: {
+        canDeliverLoanItems: false,
+        canReceiveLoanItems: true,
+        canCreateIncidents: false,
+        canAssignLastMinute: false,
+      },
+      successMessage: '',
+      errorMessage: '',
+    })
+  );
+
+  assert.match(html, /Registrar devolución/);
+  assert.match(html, /Puedes hacerlo antes de la fecha prevista/);
+});
+
 test('hojas-vida ver view renders the empty maintenance history', async () => {
   const html = await renderView(
     'src/views/home/prestamos/hojas-vida/ver.ejs',

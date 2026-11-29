@@ -378,6 +378,33 @@ test('prestamos prioriza gestión de solicitudes en el panel de laboratorio', ()
   }
 });
 
+test('laboratorista dashboard incluye Gestión de prácticas cuando el rol puede usar el módulo', async () => {
+  const loaded = loadRoute();
+
+  try {
+    let permissionQuery = '';
+    const allowedRoutes = await loaded.route.__private.fetchPrestamosAllowedMenuRoutes(
+      ['laboratorista'],
+      {
+        query: async (sql) => {
+          permissionQuery = sql;
+          return { rows: [{ route: '/milab/prestamos/practicas/gestion' }] };
+        },
+      }
+    );
+
+    assert.match(permissionQuery, /\(rp\.can_use = TRUE OR rp\.can_view = TRUE\)/);
+    const modules = loaded.route.__private.buildLaboratoryManagementModules(allowedRoutes, {
+      ualId: 71,
+    });
+    assert.equal(modules.length, 1);
+    assert.equal(modules[0].title, 'Gestión de prácticas');
+    assert.equal(modules[0].href, '/milab/prestamos/practicas/gestion?laboratorio=71');
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('prestamos conserva el submódulo al deslizar entre laboratorios activados', () => {
   const loaded = loadRoute();
 

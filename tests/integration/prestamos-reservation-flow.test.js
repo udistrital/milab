@@ -116,6 +116,7 @@ function createLoanReservationDatabase({
   usedMonthlyHours = 0,
   scheduleStartTime = '10:00',
   scheduleEndTime = '11:00',
+  equipmentState = 'disponible',
 } = {}) {
   const poolCalls = [];
   const transactionCalls = [];
@@ -149,6 +150,7 @@ function createLoanReservationDatabase({
               codigo: 'EQ-5',
               nombre: 'Microscopio',
               laboratorio: 'Lab. Ciencias',
+              estado: equipmentState,
             },
           ],
         };
@@ -197,6 +199,7 @@ function createLoanReservationDatabase({
                 codigo: 'EQ-5',
                 nombre: 'Microscopio',
                 laboratorio: 'Lab. Ciencias',
+                estado: equipmentState,
               },
             ],
           };
@@ -219,6 +222,11 @@ function createLoanLifecycleDatabase({
   initialEquipmentState = 'disponible',
   activeIncident = false,
   overlappingRequest = false,
+  inventoryType = 'equipo_arka',
+  inventoryIdentifierMatches = true,
+  additionalInventory = [],
+  initialFormatPayload = {},
+  hojaVidaEquipmentIds = [],
 } = {}) {
   const events = [];
   let loanState = initialLoanState;
@@ -230,6 +238,10 @@ function createLoanLifecycleDatabase({
       id: 901,
       usuario_id: 22,
       equipo_id: 5,
+      inventario_id: 5005,
+      laboratorio_ual_id: 743,
+      tipo_inventario: inventoryType,
+      formato_payload: initialFormatPayload,
       fecha_inicio: '2999-12-31T15:00:00Z',
       fecha_fin: '2999-12-31T16:00:00Z',
       justificacion_academica: 'Practica de laboratorio de ciencias',
@@ -295,16 +307,47 @@ function createLoanLifecycleDatabase({
         ],
       };
     }
+    if (normalizedSql.includes('from solicitud_prestamo sp')) {
+      return { rows: [requestRow(normalizedSql.includes('from incidencia i'))] };
+    }
+    if (
+      normalizedSql.includes('from inventario i') &&
+      normalizedSql.includes('i.laboratorio_ual_id = $1')
+    ) {
+      return { rows: additionalInventory };
+    }
     return { rows: [] };
   };
 
   const transactionClient = {
-    async query(sql) {
+    async query(sql, params = []) {
       const normalizedSql = sql.replace(/\s+/g, ' ').trim().toLowerCase();
-      events.push({ source: 'transaction', sql: normalizedSql });
+      events.push({ source: 'transaction', sql: normalizedSql, params });
 
       if (normalizedSql === 'begin' || normalizedSql === 'commit' || normalizedSql === 'rollback') {
         return { rows: [] };
+      }
+      if (
+        normalizedSql.includes('from inventario i') &&
+        normalizedSql.includes('i.laboratorio_ual_id = $2')
+      ) {
+        const selectedIds = (params[0] || []).map(Number);
+        return {
+          rows: additionalInventory.filter((item) =>
+            selectedIds.includes(Number(item.inventario_id))
+          ),
+        };
+      }
+      if (
+        normalizedSql.includes('from inventario inv') &&
+        normalizedSql.includes('inventario_identificador')
+      ) {
+        return { rows: inventoryIdentifierMatches ? [{ id: Number(params[0]) }] : [] };
+      }
+      if (normalizedSql.includes('insert into hoja_vida_historial')) {
+        return {
+          rows: hojaVidaEquipmentIds.includes(Number(params[0])) ? [{ equipo_id: params[0] }] : [],
+        };
       }
       if (normalizedSql.startsWith('select 1 from solicitud_prestamo')) {
         return { rows: overlappingRequest ? [{ exists: 1 }] : [] };
@@ -327,7 +370,7 @@ function createLoanLifecycleDatabase({
         equipmentState = normalizedSql.includes("set estado = 'prestado'")
           ? 'prestado'
           : 'disponible';
-        return { rows: [] };
+        return { rows: [{ id: Number(params[0]) }] };
       }
       return { rows: [] };
     },
@@ -991,6 +1034,29 @@ test('prestamos creates an available equipment reservation transactionally', asy
   }
 });
 
+test('prestamos rejects new reservations when the equipment is already loaned', async () => {
+  const database = createLoanReservationDatabase({ equipmentState: 'prestado' });
+  const loaded = loadReservationApp(database);
+
+  try {
+    const response = await request(loaded.app).post('/solicitudes/crear').send({
+      equipo_id: '5',
+      ambito_prestamo: 'interno',
+      fecha_inicio: '2999-12-31T10:00',
+      fecha_fin: '2999-12-31T10:45',
+      justificacion_academica: 'Practica de laboratorio de ciencias',
+      categoria_practica: 'academica',
+      firma_digital: 'Acepto el reglamento',
+    });
+
+    assert.equal(response.status, 409);
+    assert.match(response.body.message, /no está disponible/i);
+    assert.equal(database.transactionCalls.length, 0);
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('class loan request groups equipment and complementary references under one reservation code', async () => {
   const now = new Date();
   const dateParts = new Intl.DateTimeFormat('en-CA', {
@@ -1260,13 +1326,22 @@ test('prestamos completes the approval, delivery, and return lifecycle transacti
     assert.equal(approval.body.success, true);
     assert.equal(database.getLoanState(), 'aprobado');
 
-    const delivery = await request(loaded.app)
-      .post('/entrega-equipos/901/marcar-prestado')
-      .send({ condicion_entrega: 'Equipo entregado en buen estado' });
+    const delivery = await request(loaded.app).post('/entrega-equipos/901/marcar-prestado').send({
+      condicion_entrega: 'Equipo entregado en buen estado',
+      identificador_inventario: '5005',
+    });
     assert.equal(delivery.status, 200);
     assert.equal(delivery.body.success, true);
     assert.equal(database.getLoanState(), 'activo');
     assert.equal(database.getEquipmentState(), 'prestado');
+    const deliveryRequestUpdate = database.events.find(
+      ({ source, sql }) =>
+        source === 'transaction' &&
+        sql.includes('update solicitud_prestamo') &&
+        sql.includes('jsonb_set')
+    );
+    assert.ok(deliveryRequestUpdate);
+    assert.equal(JSON.parse(deliveryRequestUpdate.params[1]).valor, '5005');
     const deliveryLookup = database.events.find(
       ({ source, sql }) =>
         source === 'transaction' &&
@@ -1295,6 +1370,276 @@ test('prestamos completes the approval, delivery, and return lifecycle transacti
       .map(({ sql }) => sql);
     assert.deepEqual(transactions, ['begin', 'commit', 'begin', 'commit', 'begin', 'commit']);
     assert.equal(database.getReleaseCount(), 3);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('prestamos requires a matching inventory identifier before delivering official equipment', async () => {
+  const missingIdentifierDatabase = createLoanLifecycleDatabase({
+    initialLoanState: 'aprobado',
+  });
+  const missingIdentifierApp = loadReservationApp({
+    queryImpl: missingIdentifierDatabase.queryImpl,
+    transactionClient: missingIdentifierDatabase.transactionClient,
+    user: { tipo: 'admin', roles: ['admin'], documento: 'admin-1' },
+  });
+
+  try {
+    const response = await request(missingIdentifierApp.app)
+      .post('/entrega-equipos/901/marcar-prestado')
+      .send({ condicion_entrega: 'Equipo entregado en buen estado' });
+
+    assert.equal(response.status, 400);
+    assert.match(response.body.message, /obligatorio/i);
+    assert.equal(missingIdentifierDatabase.getLoanState(), 'aprobado');
+  } finally {
+    missingIdentifierApp.restore();
+  }
+
+  const mismatchedIdentifierDatabase = createLoanLifecycleDatabase({
+    initialLoanState: 'aprobado',
+    inventoryIdentifierMatches: false,
+  });
+  const mismatchedIdentifierApp = loadReservationApp({
+    queryImpl: mismatchedIdentifierDatabase.queryImpl,
+    transactionClient: mismatchedIdentifierDatabase.transactionClient,
+    user: { tipo: 'admin', roles: ['admin'], documento: 'admin-1' },
+  });
+
+  try {
+    const response = await request(mismatchedIdentifierApp.app)
+      .post('/entrega-equipos/901/marcar-prestado')
+      .send({
+        condicion_entrega: 'Equipo entregado en buen estado',
+        identificador_inventario: 'BARCODE-OTHER-ITEM',
+      });
+
+    assert.equal(response.status, 400);
+    assert.match(response.body.message, /no corresponde al equipo solicitado/i);
+    assert.equal(mismatchedIdentifierDatabase.getLoanState(), 'aprobado');
+  } finally {
+    mismatchedIdentifierApp.restore();
+  }
+});
+
+test('prestamos permits complementary and reactive inventory delivery without an identifier', async () => {
+  for (const inventoryType of ['complementario', 'reactivo']) {
+    const database = createLoanLifecycleDatabase({
+      initialLoanState: 'aprobado',
+      inventoryType,
+    });
+    const loaded = loadReservationApp({
+      queryImpl: database.queryImpl,
+      transactionClient: database.transactionClient,
+      user: { tipo: 'admin', roles: ['admin'], documento: 'admin-1' },
+    });
+
+    try {
+      const response = await request(loaded.app)
+        .post('/entrega-equipos/901/marcar-prestado')
+        .send({ condicion_entrega: 'Inventario entregado' });
+
+      assert.equal(response.status, 200);
+      assert.equal(database.getLoanState(), 'activo');
+    } finally {
+      loaded.restore();
+    }
+  }
+});
+
+test('prestamos records complementary delivery additions as references without changing inventory state', async () => {
+  const database = createLoanLifecycleDatabase({
+    initialLoanState: 'aprobado',
+    additionalInventory: [
+      {
+        inventario_id: 6006,
+        nombre: 'Cable HDMI',
+        tipo_inventario: 'complementario',
+        equipo_id: null,
+        equipo_estado: null,
+      },
+    ],
+  });
+  const loaded = loadReservationApp({
+    queryImpl: database.queryImpl,
+    transactionClient: database.transactionClient,
+    user: { tipo: 'admin', roles: ['admin'], documento: 'admin-1' },
+  });
+
+  try {
+    const response = await request(loaded.app)
+      .post('/entrega-equipos/901/marcar-prestado')
+      .send({
+        condicion_entrega: 'Equipo entregado',
+        identificador_inventario: '5005',
+        equipos_adicionales: [{ inventario_id: 6006 }],
+      });
+
+    assert.equal(response.status, 200);
+    const requestUpdate = database.events.find(
+      ({ source, sql }) => source === 'transaction' && sql.includes('update solicitud_prestamo')
+    );
+    assert.deepEqual(JSON.parse(requestUpdate.params[2]), [
+      {
+        inventario_id: 6006,
+        equipo_id: null,
+        nombre: 'Cable HDMI',
+        tipo_inventario: 'complementario',
+        identificador: null,
+      },
+    ]);
+    assert.equal(
+      database.events.filter(
+        ({ source, sql }) => source === 'transaction' && sql.includes('update equipo')
+      ).length,
+      1
+    );
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('prestamos marks additional official equipment as loaned after validating its identifier', async () => {
+  const database = createLoanLifecycleDatabase({
+    initialLoanState: 'aprobado',
+    hojaVidaEquipmentIds: [5, 77],
+    additionalInventory: [
+      {
+        inventario_id: 7007,
+        nombre: 'Proyector',
+        tipo_inventario: 'equipo_arka',
+        equipo_id: 77,
+        equipo_estado: 'disponible',
+      },
+    ],
+  });
+  const loaded = loadReservationApp({
+    queryImpl: database.queryImpl,
+    transactionClient: database.transactionClient,
+    user: { tipo: 'admin', roles: ['admin'], documento: 'admin-1' },
+  });
+
+  try {
+    const response = await request(loaded.app)
+      .post('/entrega-equipos/901/marcar-prestado')
+      .send({
+        condicion_entrega: 'Equipos entregados',
+        identificador_inventario: '5005',
+        equipos_adicionales: [{ inventario_id: 7007, identificador_inventario: 'BARCODE-7007' }],
+      });
+
+    assert.equal(response.status, 200);
+    const extraEquipmentUpdate = database.events.find(
+      ({ source, sql, params }) =>
+        source === 'transaction' && sql.includes('update equipo') && Number(params[0]) === 77
+    );
+    assert.ok(extraEquipmentUpdate);
+    assert.equal(extraEquipmentUpdate.sql.includes("set estado = 'prestado'"), true);
+    const historyEvents = database.events.filter(
+      ({ source, sql }) =>
+        source === 'transaction' && sql.includes('insert into hoja_vida_historial')
+    );
+    assert.deepEqual(
+      historyEvents.map(({ params }) => Number(params[0])).sort((left, right) => left - right),
+      [5, 77]
+    );
+    assert.ok(
+      historyEvents.every(({ params }) => params[1] === 'Disponible' && params[2] === 'Prestado')
+    );
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('prestamos searches approved same-laboratory equipment for delivery additions', async () => {
+  const database = createLoanLifecycleDatabase({
+    initialLoanState: 'aprobado',
+    additionalInventory: [
+      {
+        inventario_id: 7007,
+        nombre: 'Proyector',
+        tipo_inventario: 'equipo_arka',
+        equipo_id: 77,
+        codigo: 'ARKA-77',
+      },
+    ],
+  });
+  const loaded = loadReservationApp({
+    queryImpl: database.queryImpl,
+    transactionClient: database.transactionClient,
+    user: { tipo: 'admin', roles: ['admin'], documento: 'admin-1' },
+  });
+
+  try {
+    const tooShort = await request(loaded.app).get(
+      '/entrega-equipos/901/inventario-disponible?q=pr'
+    );
+    assert.equal(tooShort.status, 200);
+    assert.deepEqual(tooShort.body.equipos, []);
+
+    const results = await request(loaded.app).get(
+      '/entrega-equipos/901/inventario-disponible?q=pro'
+    );
+    assert.equal(results.status, 200);
+    assert.equal(results.body.equipos[0].inventario_id, 7007);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('prestamos releases additional official equipment when receiving the loan', async () => {
+  const database = createLoanLifecycleDatabase({
+    initialLoanState: 'activo',
+    initialEquipmentState: 'prestado',
+    hojaVidaEquipmentIds: [5, 77],
+    initialFormatPayload: {
+      entrega_equipos_adicionales: [
+        {
+          inventario_id: 7007,
+          equipo_id: 77,
+          nombre: 'Proyector',
+          tipo_inventario: 'equipo_arka',
+        },
+      ],
+    },
+  });
+  const loaded = loadReservationApp({
+    queryImpl: database.queryImpl,
+    transactionClient: database.transactionClient,
+    user: { tipo: 'admin', roles: ['admin'], documento: 'admin-1' },
+  });
+
+  try {
+    const response = await request(loaded.app)
+      .post('/entrega-equipos/901/recibir')
+      .send({ condicion_devolucion: 'Equipos recibidos' });
+
+    assert.equal(response.status, 200);
+    assert.ok(
+      database.events.some(
+        ({ source, sql, params }) =>
+          source === 'transaction' &&
+          sql.includes('update equipo') &&
+          sql.includes('id = any($1::int[])') &&
+          Number(params[0]?.[0]) === 77
+      )
+    );
+    const returnHistoryEvents = database.events.filter(
+      ({ source, sql }) =>
+        source === 'transaction' && sql.includes('insert into hoja_vida_historial')
+    );
+    assert.deepEqual(
+      returnHistoryEvents
+        .map(({ params }) => Number(params[0]))
+        .sort((left, right) => left - right),
+      [5, 77]
+    );
+    assert.ok(
+      returnHistoryEvents.every(
+        ({ params }) => params[1] === 'Prestado' && params[2] === 'Disponible'
+      )
+    );
   } finally {
     loaded.restore();
   }

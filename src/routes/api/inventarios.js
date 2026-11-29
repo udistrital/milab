@@ -2022,9 +2022,23 @@ router.get('/hojas-vida/:equipoId', requireInventoryAccess, async function (req,
     const prestamosResult = await pool.query(
       `
         SELECT COUNT(*)::int AS total
-        FROM solicitud_prestamo
-        WHERE equipo_id = $1
-          AND activo = TRUE
+        FROM solicitud_prestamo sp
+        WHERE sp.activo = TRUE
+          AND (
+            sp.equipo_id = $1
+            OR EXISTS (
+              SELECT 1
+              FROM jsonb_array_elements(
+                CASE
+                  WHEN jsonb_typeof(sp.formato_payload->'entrega_equipos_adicionales') = 'array'
+                    THEN sp.formato_payload->'entrega_equipos_adicionales'
+                  ELSE '[]'::jsonb
+                END
+              ) adicional
+              WHERE adicional->>'tipo_inventario' = 'equipo_arka'
+                AND adicional->>'equipo_id' = $1::text
+            )
+          )
       `,
       [equipoId]
     );

@@ -21,6 +21,7 @@ const { fetchOperationalRoleScopeByUser } = require('../../libs/operational-role
 const { APP_PERMISSIONS, hasPermission } = require('../../libs/permissions');
 const { getPrestamosModuleAccess } = require('../../libs/prestamos-module-access');
 const { getPrimaryRole, normalizeRoles } = require('../../libs/roles');
+const { normalizeIdentifier } = require('../../libs/inventario-import');
 const {
   fetchUserByEmail,
   fetchUserById,
@@ -1632,9 +1633,7 @@ async function renderLaboratoristaDashboard(req, res) {
         activatedLaboratories.find((laboratorio) => Number(laboratorio.ualId) === requestedUalId) ||
         activatedLaboratories.find((laboratorio) => Number(laboratorio.ualId) === sessionUalId) ||
         activatedLaboratories[0];
-      const allowedRoutes = await fetchPrestamosAllowedMenuRoutes(roles, pool, {
-        viewOnly: true,
-      });
+      const allowedRoutes = await fetchPrestamosAllowedMenuRoutes(roles, pool);
       const modules = buildLaboratoryManagementModules(allowedRoutes, selectedLaboratorio);
       return res.redirect(
         modules[0]?.href ||
@@ -4044,8 +4043,56 @@ function isValidLoanRequestId(id) {
 function buildLoanDeliveryPayload(body = {}) {
   return {
     condicion_entrega: sanitizeText(body.condicion_entrega || body.condicionEntrega),
+    identificador_inventario:
+      sanitizeText(body.identificador_inventario || body.identificadorInventario) || '',
+    equipos_adicionales: Array.isArray(body.equipos_adicionales) ? body.equipos_adicionales : [],
     capacitacion_realizada_raw: body?.capacitacion_realizada ?? body?.capacitacionRealizada ?? null,
   };
+}
+
+async function insertLoanLifecycleHistoryEvent(client, equipoId, requestId, event) {
+  const result = await client.query(
+    `
+      INSERT INTO hoja_vida_historial (
+        hoja_vida_id,
+        equipo_id,
+        tipo_evento,
+        campo_modificado,
+        valor_anterior,
+        valor_nuevo,
+        referencia_tipo,
+        referencia_id,
+        descripcion,
+        usuario,
+        usuario_creacion
+      )
+      SELECT
+        hv.id,
+        hv.equipo_id,
+        'PRESTAMO',
+        'estado',
+        $2,
+        $3,
+        'PRESTAMO',
+        $4,
+        $5,
+        $6,
+        $6
+      FROM hoja_vida hv
+      WHERE hv.equipo_id = $1
+        AND hv.activo = TRUE
+      RETURNING equipo_id
+    `,
+    [
+      Number(equipoId),
+      event.estado_anterior,
+      event.estado_nuevo,
+      Number(requestId),
+      event.descripcion,
+      (sanitizeText(event.usuario) || '').slice(0, 50) || null,
+    ]
+  );
+  return result.rows.length > 0;
 }
 
 function buildLoanReturnPayload(body = {}) {
@@ -8354,7 +8401,7 @@ async function fetchLoanDocumentRecord(req, loanId) {
           sp.categoria_practica,
           sp.estado,
           sp.formato_payload,
-          sp.firma_digital,
+          BTRIM(COALESCE(sp.firma_digital, '')) <> '' AS reglamento_firmado,
           sp.fecha_firma,
           sp.fecha_creacion,
           e.codigo AS equipo_codigo,
@@ -9365,6 +9412,7 @@ async function fetchManagedLoanRequest(id, scope, executor = pool) {
         sp.id,
         sp.usuario_id,
         sp.equipo_id,
+        sp.formato_payload,
         sp.fecha_inicio,
         sp.fecha_fin,
         sp.justificacion_academica,
@@ -9417,6 +9465,7 @@ async function fetchManagedGroupedLoanRequests(group, request, scope, executor) 
         sp.id,
         sp.usuario_id,
         sp.equipo_id,
+        sp.formato_payload,
         sp.fecha_inicio,
         sp.fecha_fin,
         sp.estado,
@@ -9458,6 +9507,7 @@ async function fetchManagedDeliveryLoanRequest(id, scope, executor = pool) {
         sp.id,
         sp.usuario_id,
         sp.equipo_id,
+        sp.formato_payload,
         sp.fecha_inicio,
         sp.fecha_fin,
         sp.justificacion_academica,
@@ -9468,7 +9518,10 @@ async function fetchManagedDeliveryLoanRequest(id, scope, executor = pool) {
         e.codigo AS equipo_codigo,
         e.nombre AS equipo_nombre,
         e.laboratorio,
+        u.ual_id AS laboratorio_ual_id,
         e.estado AS equipo_estado,
+        e.inventario_id,
+        inv.tipo_inventario,
         EXISTS (
           SELECT 1
           FROM incidencia i
@@ -9487,6 +9540,8 @@ async function fetchManagedDeliveryLoanRequest(id, scope, executor = pool) {
       FROM solicitud_prestamo sp
       JOIN equipo_catalogo e
         ON e.id = sp.equipo_id
+      LEFT JOIN inventario inv
+        ON inv.id = e.inventario_id
       LEFT JOIN entrega_equipo ee
         ON ee.solicitud_prestamo_id = sp.id
       LEFT JOIN ual u
@@ -12784,6 +12839,12 @@ router.get(
           message: 'El equipo no existe.',
         });
       }
+      if (String(disponibilidad.equipo.estado || '').toLowerCase() !== 'disponible') {
+        return res.status(409).json({
+          success: false,
+          message: 'El equipo no está disponible para nuevas solicitudes de préstamo.',
+        });
+      }
 
       return res.json({
         success: true,
@@ -12959,6 +13020,12 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
         message: 'El equipo no existe.',
       });
     }
+    if (String(disponibilidad.equipo.estado || '').toLowerCase() !== 'disponible') {
+      return res.status(409).json({
+        success: false,
+        message: 'El equipo no está disponible para nuevas solicitudes de préstamo.',
+      });
+    }
 
     let selectedSlot = null;
     let classSchedule = null;
@@ -13022,6 +13089,12 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
           return res.status(404).json({
             success: false,
             message: 'Uno de los equipos seleccionados ya no está disponible.',
+          });
+        }
+        if (String(equipmentLoan.equipo.estado || '').toLowerCase() !== 'disponible') {
+          return res.status(409).json({
+            success: false,
+            message: `El equipo ${equipmentLoan.equipo.nombre || ''} no está disponible para nuevas solicitudes de préstamo.`,
           });
         }
         if (Number(equipmentLoan.equipo.ual_id) !== ualId) {
@@ -13451,6 +13524,7 @@ router.get('/mis-solicitudes', requireMisSolicitudesAuthorized, async function (
       `
         SELECT
           sp.id,
+          sp.formato_payload,
           sp.fecha_inicio,
           sp.fecha_fin,
           sp.justificacion_academica,
@@ -14205,18 +14279,24 @@ router.get('/entrega-equipos', requireEntregaEquiposAuthorized, async function (
         `
           SELECT
             sp.id,
+            sp.formato_payload,
             sp.fecha_inicio,
             sp.fecha_fin,
             sp.justificacion_academica,
+            sp.ambito_prestamo,
             sp.categoria_practica,
             sp.estado,
             sp.fecha_creacion,
+            sp.firma_digital,
+            sp.fecha_firma,
             e.id AS equipo_id,
             e.codigo AS equipo_codigo,
             e.nombre AS equipo_nombre,
             e.descripcion AS equipo_descripcion,
             e.laboratorio,
             e.estado AS equipo_estado,
+            e.inventario_id,
+            inv.tipo_inventario,
             EXISTS (
               SELECT 1
               FROM incidencia i
@@ -14234,6 +14314,7 @@ router.get('/entrega-equipos', requireEntregaEquiposAuthorized, async function (
             COALESCE(e.facultad, f.nombre) AS facultad,
             u.nombre AS usuario_nombre,
             u.documento AS usuario_documento,
+            u.codigo AS usuario_codigo,
             u.correo AS usuario_correo,
             ee.id AS entrega_id,
             ee.fecha_entrega,
@@ -14245,6 +14326,8 @@ router.get('/entrega-equipos', requireEntregaEquiposAuthorized, async function (
           FROM solicitud_prestamo sp
           JOIN equipo_catalogo e
             ON e.id = sp.equipo_id
+          LEFT JOIN inventario inv
+            ON inv.id = e.inventario_id
           JOIN usuario u
             ON u.id = sp.usuario_id
           LEFT JOIN entrega_equipo ee
@@ -14264,6 +14347,7 @@ router.get('/entrega-equipos', requireEntregaEquiposAuthorized, async function (
         const eligibility = buildLastMinuteEligibilityResult(item.fecha_inicio, item.fecha_fin);
         return {
           ...item,
+          formato_payload: sanitizeJsonObject(row.formato_payload) || {},
           habilitarUltimaHora: String(item.estado || '') === 'aprobado' && eligibility.allowed,
         };
       });
@@ -14341,6 +14425,120 @@ router.get('/entrega-equipos', requireEntregaEquiposAuthorized, async function (
   }
 });
 
+router.get(
+  '/entrega-equipos/:id/inventario-disponible',
+  requireEntregaEquiposAuthorized,
+  requirePermissions(APP_PERMISSIONS.PRESTAMOS_DELIVER, {
+    message: 'Acceso denegado',
+    message2: 'No tienes permisos para consultar inventario de entrega.',
+    limit: 'loginOnly',
+  }),
+  async function (req, res) {
+    if (!isValidLoanRequestId(req.params.id)) {
+      return res.status(400).json({ success: false, message: 'La solicitud no es valida.' });
+    }
+
+    const query = sanitizeText(req.query.q) || '';
+    if (query.length < 3) {
+      return res.json({ success: true, equipos: [] });
+    }
+
+    try {
+      const scope = await resolveLoanManagementScope(req);
+      const solicitud = await fetchManagedDeliveryLoanRequest(req.params.id, scope);
+      if (!solicitud) {
+        return res.status(404).json({
+          success: false,
+          message: 'La solicitud no existe o no pertenece a tu alcance de gestion.',
+        });
+      }
+      if (solicitud.estado !== 'aprobado') {
+        return res.status(409).json({
+          success: false,
+          message:
+            'Solo puedes agregar equipos a una solicitud aprobada que aun no se ha entregado.',
+        });
+      }
+      if (!solicitud.laboratorio_ual_id) {
+        return res.status(409).json({
+          success: false,
+          message: 'No se pudo determinar el laboratorio de la solicitud.',
+        });
+      }
+
+      const formatPayload = sanitizeJsonObject(solicitud.formato_payload) || {};
+      const existingInventoryIds = [
+        Number(solicitud.inventario_id),
+        ...(Array.isArray(formatPayload.entrega_equipos_adicionales)
+          ? formatPayload.entrega_equipos_adicionales.map((item) => Number(item.inventario_id))
+          : []),
+      ].filter(Number.isInteger);
+      const result = await pool.query(
+        `
+          SELECT
+            i.id AS inventario_id,
+            i.nombre_bien AS nombre,
+            i.tipo_inventario,
+            e.id AS equipo_id,
+            COALESCE(
+              NULLIF(i.placa, ''),
+              NULLIF(i.atributos->>'codigoEquipo', ''),
+              NULLIF(i.atributos->>'codigoInterno', '')
+            ) AS codigo
+          FROM inventario i
+          LEFT JOIN equipo e
+            ON e.inventario_id = i.id
+          WHERE i.laboratorio_ual_id = $1
+            AND i.tipo_inventario IN ('equipo_arka', 'complementario')
+            AND i.estado_aprobacion = 'aprobado'
+            AND i.activo = TRUE
+            AND NOT (i.id = ANY($2::int[]))
+            AND (
+              i.nombre_bien ILIKE $3
+              OR COALESCE(i.placa, '') ILIKE $3
+              OR COALESCE(i.atributos->>'codigoEquipo', '') ILIKE $3
+              OR COALESCE(i.atributos->>'codigoInterno', '') ILIKE $3
+            )
+            AND (
+              i.tipo_inventario = 'complementario'
+              OR (
+                e.id IS NOT NULL
+                AND e.estado = 'disponible'
+                AND NOT EXISTS (
+                  SELECT 1
+                  FROM solicitud_prestamo reservada
+                  WHERE reservada.equipo_id = e.id
+                    AND reservada.id <> $4
+                    AND reservada.estado IN ('pendiente', 'en_cola', 'aprobado', 'activo')
+                    AND reservada.fecha_inicio < $6
+                    AND reservada.fecha_fin > $5
+                )
+              )
+            )
+          ORDER BY i.nombre_bien ASC, i.id ASC
+          LIMIT 20
+        `,
+        [
+          solicitud.laboratorio_ual_id,
+          existingInventoryIds,
+          `%${query}%`,
+          solicitud.id,
+          solicitud.fecha_inicio,
+          solicitud.fecha_fin,
+        ]
+      );
+
+      return res.json({ success: true, equipos: result.rows || [] });
+    } catch (error) {
+      console.error('Error buscando equipos adicionales para entrega MiLab:', error);
+      return res.status(500).json({
+        success: false,
+        message: resolveLoanDbErrorMessage(error, 'No fue posible buscar equipos disponibles.'),
+      });
+    }
+  }
+);
+
 router.post(
   '/entrega-equipos/:id/marcar-prestado',
   requireEntregaEquiposAuthorized,
@@ -14362,6 +14560,22 @@ router.post(
       return res.status(400).json({
         success: false,
         message: 'La condicion de la entrega es obligatoria.',
+      });
+    }
+    if (payload.identificador_inventario.length > 255) {
+      return res.status(400).json({
+        success: false,
+        message: 'El identificador del inventario no puede superar 255 caracteres.',
+      });
+    }
+    if (
+      payload.equipos_adicionales.some((item) => !isValidLoanRequestId(item?.inventario_id)) ||
+      new Set(payload.equipos_adicionales.map((item) => String(item.inventario_id))).size !==
+        payload.equipos_adicionales.length
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'La lista de equipos adicionales no es valida.',
       });
     }
 
@@ -14390,6 +14604,231 @@ router.post(
           message: 'Solo las solicitudes aprobadas pueden marcarse como prestadas.',
         });
       }
+      if (String(solicitud.equipo_estado || '').toLowerCase() !== 'disponible') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message: 'El equipo principal ya no está disponible para esta entrega.',
+        });
+      }
+
+      const inventoryType = String(solicitud.tipo_inventario || '').toLowerCase();
+      const identifierIsRequired = !['complementario', 'reactivo'].includes(inventoryType);
+      if (identifierIsRequired && !payload.identificador_inventario) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          success: false,
+          message:
+            'El ID o codigo de barras del inventario oficial es obligatorio para registrar la entrega.',
+        });
+      }
+
+      let deliveryInventoryIdentifier = null;
+      if (payload.identificador_inventario) {
+        const normalizedIdentifier = normalizeIdentifier(payload.identificador_inventario);
+        const identifierResult = await client.query(
+          `
+            SELECT inv.id
+            FROM inventario inv
+            WHERE inv.id = $1
+              AND inv.estado_aprobacion <> 'rechazado'
+              AND (
+                inv.id::text = $2
+                OR UPPER(REGEXP_REPLACE(COALESCE(inv.placa, ''), '\\s', '', 'g')) = $3
+                OR UPPER(REGEXP_REPLACE(COALESCE(inv.serie, ''), '\\s', '', 'g')) = $3
+                OR UPPER(REGEXP_REPLACE(COALESCE(inv.atributos->>'codigoInterno', ''), '\\s', '', 'g')) = $3
+                OR UPPER(REGEXP_REPLACE(COALESCE(inv.atributos->>'codigoEquipo', ''), '\\s', '', 'g')) = $3
+                OR EXISTS (
+                  SELECT 1
+                  FROM inventario_identificador ii
+                  WHERE ii.inventario_id = inv.id
+                    AND ii.activo = TRUE
+                    AND ii.valor_normalizado = $3
+                )
+              )
+            LIMIT 1
+          `,
+          [solicitud.inventario_id, payload.identificador_inventario, normalizedIdentifier]
+        );
+
+        if (!identifierResult.rows.length) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({
+            success: false,
+            message: 'El ID o codigo de barras no corresponde al equipo solicitado.',
+          });
+        }
+
+        deliveryInventoryIdentifier = {
+          inventario_id: Number(solicitud.inventario_id),
+          valor: payload.identificador_inventario,
+          valor_normalizado: normalizedIdentifier,
+        };
+      }
+
+      const additionalEquipment = [];
+      if (payload.equipos_adicionales.length) {
+        const additionalIds = payload.equipos_adicionales.map((item) => Number(item.inventario_id));
+        if (additionalIds.includes(Number(solicitud.inventario_id))) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({
+            success: false,
+            message: 'El equipo principal no puede agregarse nuevamente como equipo adicional.',
+          });
+        }
+
+        const additionalResult = await client.query(
+          `
+            SELECT
+              i.id AS inventario_id,
+              i.nombre_bien AS nombre,
+              i.tipo_inventario,
+              e.id AS equipo_id,
+              e.estado AS equipo_estado
+            FROM inventario i
+            LEFT JOIN equipo e
+              ON e.inventario_id = i.id
+            WHERE i.id = ANY($1::int[])
+              AND i.laboratorio_ual_id = $2
+              AND i.tipo_inventario IN ('equipo_arka', 'complementario')
+              AND i.estado_aprobacion = 'aprobado'
+              AND i.activo = TRUE
+            FOR UPDATE OF i
+          `,
+          [additionalIds, solicitud.laboratorio_ual_id]
+        );
+        if (additionalResult.rows.length !== additionalIds.length) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({
+            success: false,
+            message:
+              'Uno o más equipos adicionales ya no pertenecen al inventario aprobado de este laboratorio.',
+          });
+        }
+
+        const selectedById = new Map(
+          payload.equipos_adicionales.map((item) => [Number(item.inventario_id), item])
+        );
+        for (const inventoryItem of additionalResult.rows) {
+          const selection = selectedById.get(Number(inventoryItem.inventario_id));
+          const official = inventoryItem.tipo_inventario === 'equipo_arka';
+          if (
+            official &&
+            (!inventoryItem.equipo_id || inventoryItem.equipo_estado !== 'disponible')
+          ) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({
+              success: false,
+              message: `El equipo adicional ${inventoryItem.nombre} ya no está disponible.`,
+            });
+          }
+
+          let identifier = null;
+          if (official) {
+            const rawIdentifier =
+              sanitizeText(selection.identificador_inventario || selection.identificador) || '';
+            if (!rawIdentifier) {
+              await client.query('ROLLBACK');
+              return res.status(400).json({
+                success: false,
+                message: `El ID o código de barras de ${inventoryItem.nombre} es obligatorio.`,
+              });
+            }
+            if (rawIdentifier.length > 255) {
+              await client.query('ROLLBACK');
+              return res.status(400).json({
+                success: false,
+                message: `El identificador de ${inventoryItem.nombre} supera 255 caracteres.`,
+              });
+            }
+
+            const normalizedIdentifier = normalizeIdentifier(rawIdentifier);
+            const identifierResult = await client.query(
+              `
+                SELECT inv.id
+                FROM inventario inv
+                WHERE inv.id = $1
+                  AND inv.estado_aprobacion <> 'rechazado'
+                  AND (
+                    inv.id::text = $2
+                    OR UPPER(REGEXP_REPLACE(COALESCE(inv.placa, ''), '\\s', '', 'g')) = $3
+                    OR UPPER(REGEXP_REPLACE(COALESCE(inv.serie, ''), '\\s', '', 'g')) = $3
+                    OR UPPER(REGEXP_REPLACE(COALESCE(inv.atributos->>'codigoInterno', ''), '\\s', '', 'g')) = $3
+                    OR UPPER(REGEXP_REPLACE(COALESCE(inv.atributos->>'codigoEquipo', ''), '\\s', '', 'g')) = $3
+                    OR EXISTS (
+                      SELECT 1
+                      FROM inventario_identificador ii
+                      WHERE ii.inventario_id = inv.id
+                        AND ii.activo = TRUE
+                        AND ii.valor_normalizado = $3
+                    )
+                  )
+                LIMIT 1
+              `,
+              [inventoryItem.inventario_id, rawIdentifier, normalizedIdentifier]
+            );
+            if (!identifierResult.rows.length) {
+              await client.query('ROLLBACK');
+              return res.status(400).json({
+                success: false,
+                message: `El identificador no corresponde a ${inventoryItem.nombre}.`,
+              });
+            }
+
+            const overlappingLoan = await client.query(
+              `
+                SELECT 1
+                FROM solicitud_prestamo reservada
+                WHERE reservada.equipo_id = $1
+                  AND reservada.id <> $2
+                  AND reservada.estado IN ('pendiente', 'en_cola', 'aprobado', 'activo')
+                  AND reservada.fecha_inicio < $4
+                  AND reservada.fecha_fin > $3
+                LIMIT 1
+              `,
+              [inventoryItem.equipo_id, solicitud.id, solicitud.fecha_inicio, solicitud.fecha_fin]
+            );
+            if (overlappingLoan.rows.length) {
+              await client.query('ROLLBACK');
+              return res.status(409).json({
+                success: false,
+                message: `El equipo adicional ${inventoryItem.nombre} tiene otra solicitud en ese horario.`,
+              });
+            }
+
+            const updateExtraEquipment = await client.query(
+              `
+                UPDATE equipo
+                SET estado = 'prestado',
+                    fecha_modificacion = CURRENT_TIMESTAMP
+                WHERE id = $1
+                  AND estado = 'disponible'
+                RETURNING id
+              `,
+              [inventoryItem.equipo_id]
+            );
+            if (!updateExtraEquipment.rows.length) {
+              await client.query('ROLLBACK');
+              return res.status(409).json({
+                success: false,
+                message: `El equipo adicional ${inventoryItem.nombre} ya no está disponible.`,
+              });
+            }
+            identifier = {
+              valor: rawIdentifier,
+              valor_normalizado: normalizedIdentifier,
+            };
+          }
+
+          additionalEquipment.push({
+            inventario_id: Number(inventoryItem.inventario_id),
+            equipo_id: inventoryItem.equipo_id ? Number(inventoryItem.equipo_id) : null,
+            nombre: inventoryItem.nombre,
+            tipo_inventario: inventoryItem.tipo_inventario,
+            identificador: identifier,
+          });
+        }
+      }
 
       const sessionUsuario = await fetchSessionUsuario(req);
       const cursosEquipo = await getCursosActivosDeEquipo(client, solicitud.equipo_id);
@@ -14416,12 +14855,30 @@ router.post(
         `
           UPDATE solicitud_prestamo
           SET estado = 'activo',
+              formato_payload = jsonb_set(
+                CASE
+                  WHEN $2::jsonb IS NULL THEN COALESCE(formato_payload, '{}'::jsonb)
+                  ELSE jsonb_set(
+                    COALESCE(formato_payload, '{}'::jsonb),
+                    '{entrega_identificador}',
+                    $2::jsonb,
+                    TRUE
+                  )
+                END,
+                '{entrega_equipos_adicionales}',
+                $3::jsonb,
+                TRUE
+              ),
               fecha_modificacion = CURRENT_TIMESTAMP
           WHERE id = $1
             AND estado = 'aprobado'
           RETURNING id
         `,
-        [solicitud.id]
+        [
+          solicitud.id,
+          deliveryInventoryIdentifier ? JSON.stringify(deliveryInventoryIdentifier) : null,
+          JSON.stringify(additionalEquipment),
+        ]
       );
 
       if (!updateRequest.rows.length) {
@@ -14477,15 +14934,60 @@ router.post(
         entregaEquipoInsertedId = Number(entregaInsert.rows[0].id) || null;
       }
 
-      await client.query(
+      const updatePrimaryEquipment = await client.query(
         `
           UPDATE equipo
           SET estado = 'prestado',
               fecha_modificacion = CURRENT_TIMESTAMP
           WHERE id = $1
+            AND estado = 'disponible'
+          RETURNING id
         `,
         [solicitud.equipo_id]
       );
+      if (!updatePrimaryEquipment.rows.length) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message: 'El equipo principal ya no está disponible para esta entrega.',
+        });
+      }
+
+      const officialEquipmentForHistory = [
+        ...(inventoryType === 'equipo_arka'
+          ? [
+              {
+                equipo_id: solicitud.equipo_id,
+                nombre: solicitud.equipo_nombre,
+                identificador: deliveryInventoryIdentifier?.valor,
+              },
+            ]
+          : []),
+        ...additionalEquipment
+          .filter((item) => item.tipo_inventario === 'equipo_arka')
+          .map((item) => ({
+            equipo_id: item.equipo_id,
+            nombre: item.nombre,
+            identificador: item.identificador?.valor,
+          })),
+      ];
+      const equiposSinHojaVida = [];
+      for (const item of officialEquipmentForHistory) {
+        const recorded = await insertLoanLifecycleHistoryEvent(
+          client,
+          item.equipo_id,
+          solicitud.id,
+          {
+            estado_anterior: 'Disponible',
+            estado_nuevo: 'Prestado',
+            descripcion:
+              `Entrega del equipo ${item.nombre || ''} al usuario ${solicitud.usuario_id} ` +
+              `en la solicitud de préstamo ${solicitud.id}. Identificador: ${item.identificador || 'No registrado'}.`,
+            usuario: sessionUsuario?.documento || sessionUsuario?.nombre,
+          }
+        );
+        if (!recorded) equiposSinHojaVida.push(item.nombre || String(item.equipo_id));
+      }
 
       if (entregaEntregaParsed) {
         const usuarioPrestamista = await client.query(
@@ -14530,8 +15032,12 @@ router.post(
 
       const responsePayload = {
         success: true,
+        history_warning: equiposSinHojaVida.length > 0,
         message:
           'Equipo entregado y solicitud marcada como activa.' +
+          (equiposSinHojaVida.length
+            ? ` No se pudo registrar el evento de uso en la hoja de vida de: ${equiposSinHojaVida.join(', ')}.`
+            : '') +
           (entregaEntregaParsed
             ? certificacionesEntrega.count > 0
               ? ' ' +
@@ -15252,6 +15758,36 @@ router.post(
         });
       }
 
+      const deliveryFormat = sanitizeJsonObject(solicitud.formato_payload) || {};
+      const additionalEquipmentIds = Array.isArray(deliveryFormat.entrega_equipos_adicionales)
+        ? deliveryFormat.entrega_equipos_adicionales
+            .filter(
+              (item) =>
+                item?.tipo_inventario === 'equipo_arka' && isValidLoanRequestId(item.equipo_id)
+            )
+            .map((item) => Number(item.equipo_id))
+        : [];
+      if (additionalEquipmentIds.length) {
+        const additionalIncidents = await client.query(
+          `
+            SELECT equipo_id
+            FROM incidencia
+            WHERE equipo_id = ANY($1::int[])
+              AND estado <> 'cerrada'
+            LIMIT 1
+          `,
+          [additionalEquipmentIds]
+        );
+        if (additionalIncidents.rows.length) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({
+            success: false,
+            message:
+              'Uno de los equipos oficiales adicionales tiene una incidencia activa y no puede recibirse hasta resolverla.',
+          });
+        }
+      }
+
       const updateRequest = await client.query(
         `
           UPDATE solicitud_prestamo
@@ -15323,6 +15859,69 @@ router.post(
         [solicitud.equipo_id]
       );
 
+      if (additionalEquipmentIds.length) {
+        const returnedAdditionalEquipment = await client.query(
+          `
+            UPDATE equipo
+            SET estado = 'disponible',
+                fecha_modificacion = CURRENT_TIMESTAMP
+            WHERE id = ANY($1::int[])
+              AND estado = 'prestado'
+            RETURNING id
+          `,
+          [additionalEquipmentIds]
+        );
+        if (returnedAdditionalEquipment.rows.length !== additionalEquipmentIds.length) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({
+            success: false,
+            message:
+              'No se pudo liberar uno o más equipos oficiales adicionales; verifica su estado antes de recibir la solicitud.',
+          });
+        }
+      }
+
+      const officialEquipmentForHistory = [
+        ...(String(solicitud.tipo_inventario || '').toLowerCase() === 'equipo_arka'
+          ? [
+              {
+                equipo_id: solicitud.equipo_id,
+                nombre: solicitud.equipo_nombre,
+                identificador: deliveryFormat.entrega_identificador?.valor,
+              },
+            ]
+          : []),
+        ...(Array.isArray(deliveryFormat.entrega_equipos_adicionales)
+          ? deliveryFormat.entrega_equipos_adicionales
+              .filter(
+                (item) =>
+                  item?.tipo_inventario === 'equipo_arka' && isValidLoanRequestId(item.equipo_id)
+              )
+              .map((item) => ({
+                equipo_id: Number(item.equipo_id),
+                nombre: item.nombre,
+                identificador: item.identificador?.valor,
+              }))
+          : []),
+      ];
+      const equiposSinHojaVida = [];
+      for (const item of officialEquipmentForHistory) {
+        const recorded = await insertLoanLifecycleHistoryEvent(
+          client,
+          item.equipo_id,
+          solicitud.id,
+          {
+            estado_anterior: 'Prestado',
+            estado_nuevo: 'Disponible',
+            descripcion:
+              `Devolución recibida del equipo ${item.nombre || ''} para la solicitud de préstamo ${solicitud.id}. ` +
+              `Identificador: ${item.identificador || 'No registrado'}. Condición: ${payload.condicion_devolucion}.`,
+            usuario: req.session?.user?.documento || req.session?.user?.nombre,
+          }
+        );
+        if (!recorded) equiposSinHojaVida.push(item.nombre || String(item.equipo_id));
+      }
+
       await client.query('COMMIT');
 
       await registerPrestamosAuditEntry({
@@ -15333,7 +15932,12 @@ router.post(
 
       return res.json({
         success: true,
-        message: 'Equipo recibido y devolucion registrada',
+        history_warning: equiposSinHojaVida.length > 0,
+        message:
+          'Equipo recibido y devolucion registrada' +
+          (equiposSinHojaVida.length
+            ? ` No se pudo registrar el evento de devolución en la hoja de vida de: ${equiposSinHojaVida.join(', ')}.`
+            : ''),
       });
     } catch (error) {
       await client.query('ROLLBACK');
@@ -21503,6 +22107,7 @@ router.__private = {
   buildSalaScheduleTemplateBuffer,
   buildLaboratoryManagementModules,
   buildLaboratoryCarouselHref,
+  fetchPrestamosAllowedMenuRoutes,
   buildByRequestLoanPath,
   encodePublicUalCode,
   decodePublicUalCode,

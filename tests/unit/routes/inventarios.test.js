@@ -2123,6 +2123,47 @@ test('approved inventory management keeps only the detailed inventory grid', () 
   assert.match(view, /<th>ID<\/th>[\s\S]*<th>Modo de control<\/th>/);
 });
 
+test('equipment life sheet counts official inventory loans added at delivery', async () => {
+  const calls = [];
+  const loaded = loadInventoryRoute({
+    pool: {
+      async query(sql) {
+        calls.push(sql);
+        if (sql.includes('FROM hoja_vida hv') && sql.includes('LEFT JOIN inventario inv')) {
+          return {
+            rows: [
+              {
+                id: 42,
+                equipo_id: 7,
+                estado: 'ACTIVA',
+                equipo_codigo: 'ARKA-77',
+                equipo_nombre: 'Proyector',
+                equipo_ual_id: 3,
+              },
+            ],
+          };
+        }
+        if (sql.includes('AS permitido')) return { rows: [{ permitido: true }] };
+        if (sql.includes('FROM solicitud_prestamo sp')) return { rows: [{ total: 4 }] };
+        return { rows: [] };
+      },
+    },
+    user: { tipo: 'admin', roles: ['admin'], documento: 'admin-1' },
+  });
+
+  try {
+    const response = await request(loaded.app).get('/hojas-vida/7');
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.locals.resumen.prestamos_total, 4);
+    const loanCountQuery = calls.find((sql) => sql.includes('FROM solicitud_prestamo sp'));
+    assert.match(loanCountQuery, /entrega_equipos_adicionales/);
+    assert.match(loanCountQuery, /tipo_inventario' = 'equipo_arka'/);
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('inventory migration drops the compatibility view before altering its source column', () => {
   const migration = fs.readFileSync(
     resolveRepoPath('sql-scripts/preprod/db_structure_inventarios.sql'),

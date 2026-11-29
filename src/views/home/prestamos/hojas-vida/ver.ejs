@@ -23,7 +23,13 @@
   var bajaData = typeof baja !== 'undefined' ? baja : null;
   var listaMantenimientos = typeof mantenimientos !== 'undefined' && mantenimientos ? mantenimientos : [];
   var resumenHV = typeof resumen !== 'undefined' && resumen ? resumen : {};
-  var prestabilidadActual = typeof equipo.disponible_prestamo === 'boolean' ? equipo.disponible_prestamo : null;
+  var equipoEstadoActual = String(equipo.estado || '').toLowerCase();
+  var equipoEnPrestamo = equipoEstadoActual === 'prestado';
+  var prestabilidadActual = equipoEstadoActual
+    ? equipoEstadoActual === 'disponible' && equipo.disponible_prestamo === true
+    : typeof equipo.disponible_prestamo === 'boolean'
+      ? equipo.disponible_prestamo
+      : null;
   var etiquetasDocumento = {
     EXCEL_ORIGEN: 'Documento original (Excel)',
     PDF_ORIGEN: 'Documento original (PDF)',
@@ -146,6 +152,8 @@
           <strong data-testid="hv-baja-prestamo">
             <% if (bajaData && bajaData.bloquea_prestamo) { %>
               Bloqueada por baja aplicada
+            <% } else if (equipoEnPrestamo) { %>
+              En préstamo; bloqueado hasta su devolución
             <% } else if (prestabilidadActual === true) { %>
               Disponible para préstamo
             <% } else if (prestabilidadActual === false) { %>
