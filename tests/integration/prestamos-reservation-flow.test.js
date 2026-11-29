@@ -550,6 +550,23 @@ test('QR loan request returns the student to the prestamos home with its configu
           ],
         };
       }
+      if (sql.includes('SELECT u.ual_id')) {
+        return { rows: [{ ual_id: 743 }] };
+      }
+      if (sql.includes('FROM prestamo_ual_configuracion')) {
+        return {
+          rows: [
+            {
+              prestamo_equipos_clase: true,
+              prestamo_equipos_interno: true,
+              prestamo_equipos_externo: true,
+            },
+          ],
+        };
+      }
+      if (sql.includes('FROM equipo_catalogo e')) {
+        return { rows: [] };
+      }
     },
   });
 
@@ -748,7 +765,7 @@ test('a class-only UAL still exposes the equipment loan path', async () => {
 test('selected internal equipment mode filters the list to equipment usable inside the university', async () => {
   const equipmentQueries = [];
   const loaded = loadReservationApp({
-    queryImpl: async (sql) => {
+    queryImpl: async (sql, params) => {
       if (sql.includes('SELECT u.ual_id')) {
         return { rows: [{ ual_id: 743 }] };
       }
@@ -764,7 +781,7 @@ test('selected internal equipment mode filters the list to equipment usable insi
         };
       }
       if (sql.includes('FROM equipo_catalogo e')) {
-        equipmentQueries.push(sql);
+        equipmentQueries.push({ sql, params });
         return {
           rows: [
             { id: 1, ubicacion_prestamo: { dentro: true, fuera: true } },
@@ -787,8 +804,10 @@ test('selected internal equipment mode filters the list to equipment usable insi
       [1]
     );
     assert.equal(response.body.locals.ambitoPrestamoInicial, 'interno');
-    assert.match(equipmentQueries[0], /TRANSLATE\(UPPER\(BTRIM\(e\.laboratorio\)\)/);
-    assert.match(equipmentQueries[0], /TRANSLATE\(UPPER\(BTRIM\(\$2\)\)/);
+    assert.match(equipmentQueries[0].sql, /u\.ual_id = \$1::integer/);
+    assert.match(equipmentQueries[0].sql, /i\.laboratorio_ual_id = u\.ual_id/);
+    assert.match(equipmentQueries[0].sql, /i\.laboratorio_ual_id IS NULL/);
+    assert.deepEqual(equipmentQueries[0].params, [743]);
   } finally {
     loaded.restore();
   }

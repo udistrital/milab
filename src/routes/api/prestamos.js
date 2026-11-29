@@ -10067,7 +10067,7 @@ async function fetchPrestamoLaboratorios(facultad) {
   return result.rows || [];
 }
 
-async function fetchPrestamoEquipos(facultad, laboratorio) {
+async function fetchPrestamoEquipos(ualId) {
   const result = await pool.query(
     `
       SELECT
@@ -10077,63 +10077,38 @@ async function fetchPrestamoEquipos(facultad, laboratorio) {
         e.descripcion,
         e.categoria,
         e.laboratorio,
-        COALESCE(
-          e.facultad,
-          (
-            SELECT f.nombre
-            FROM ual u
-            JOIN dependencia_facultad f
-              ON f.dependencia_facultad_id = u.facultad_id
-            WHERE TRANSLATE(UPPER(BTRIM(u.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
-                  TRANSLATE(UPPER(BTRIM(e.laboratorio)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
-            ORDER BY f.nombre ASC
-            LIMIT 1
-          )
-        ) AS facultad,
+        COALESCE(e.facultad, f.nombre) AS facultad,
         e.estado,
         e.ubicacion,
         e.ubicacion_prestamo,
         e.especificaciones
       FROM equipo_catalogo e
+      JOIN inventario i ON i.id = e.inventario_id
+      JOIN ual u ON u.ual_id = $1::integer
+      JOIN dependencia_facultad f
+        ON f.dependencia_facultad_id = u.facultad_id
+      JOIN prestamo_activacion_laboratorio activacion
+        ON activacion.ual_id = u.ual_id
+       AND activacion.estado_activacion = TRUE
       WHERE e.estado = 'disponible'
-        AND EXISTS (
-          SELECT 1
-          FROM ual u
-          JOIN dependencia_facultad f
-            ON f.dependencia_facultad_id = u.facultad_id
-          JOIN prestamo_activacion_laboratorio activacion
-            ON activacion.ual_id = u.ual_id
-           AND activacion.estado_activacion = TRUE
-          WHERE u.activo = TRUE
-            AND f.activo = TRUE
-            AND TRANSLATE(UPPER(BTRIM(f.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
-                TRANSLATE(UPPER(BTRIM($1)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
-            AND TRANSLATE(UPPER(BTRIM(u.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
-                TRANSLATE(UPPER(BTRIM($2)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+        AND u.activo = TRUE
+        AND f.activo = TRUE
+        AND (
+        i.laboratorio_ual_id = u.ual_id
+        OR (
+          i.laboratorio_ual_id IS NULL
+          AND TRANSLATE(UPPER(BTRIM(COALESCE(e.laboratorio, ''))), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+              TRANSLATE(UPPER(BTRIM(u.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+          AND (
+            e.facultad IS NULL
+            OR TRANSLATE(UPPER(BTRIM(e.facultad)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+               TRANSLATE(UPPER(BTRIM(f.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+          )
         )
-        AND TRANSLATE(
-          UPPER(BTRIM(COALESCE(
-            e.facultad,
-            (
-              SELECT f.nombre
-              FROM ual u
-              JOIN dependencia_facultad f
-                ON f.dependencia_facultad_id = u.facultad_id
-              WHERE TRANSLATE(UPPER(BTRIM(u.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
-                    TRANSLATE(UPPER(BTRIM(e.laboratorio)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
-              ORDER BY f.nombre ASC
-              LIMIT 1
-            ),
-            ''
-          ))),
-          'ÁÉÍÓÚÜÑ',
-          'AEIOUUN'
-        ) = TRANSLATE(UPPER(BTRIM($1)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
-        AND TRANSLATE(UPPER(BTRIM(COALESCE(e.laboratorio, ''))), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
-            LIKE TRANSLATE(UPPER(BTRIM($2)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+        )
       ORDER BY e.nombre ASC
     `,
-    [facultad, `%${laboratorio}%`]
+    [ualId]
   );
 
   return result.rows || [];
@@ -10197,7 +10172,12 @@ async function fetchUalLoanConfigurationByNames(facultad, laboratorio) {
     [facultad, laboratorio]
   );
   const ualId = result.rows[0]?.ual_id;
-  return ualId ? fetchUalLoanConfiguration(ualId) : null;
+  return ualId
+    ? {
+        ualId: Number(ualId),
+        configuration: await fetchUalLoanConfiguration(ualId),
+      }
+    : null;
 }
 
 async function fetchByRequestLoanOptions(facultad, laboratorio, roles = [], ualId = null) {
@@ -12121,7 +12101,9 @@ router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function 
       });
     }
 
-    const ualConfiguration = await fetchUalLoanConfigurationByNames(facultad, laboratorio);
+    const ualContext = await fetchUalLoanConfigurationByNames(facultad, laboratorio);
+    const ualId = ualContext?.ualId;
+    const ualConfiguration = ualContext?.configuration;
     const configuracionPrestamo = {
       prestamoEquiposClase: ualConfiguration?.prestamo_equipos_clase !== false,
       prestamoEquiposInterno: ualConfiguration?.prestamo_equipos_interno !== false,
@@ -12185,6 +12167,12 @@ router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function 
       });
     };
 
+    if (!ualId) {
+      return renderEquipmentLoanOptions(
+        'No fue posible identificar la UAL seleccionada. Vuelve a consultar el laboratorio.'
+      );
+    }
+
     if (!tipoPrestamoInicial || (tipoPrestamoInicial === 'libre' && !ambitoPrestamoInicial)) {
       return renderEquipmentLoanOptions();
     }
@@ -12200,7 +12188,7 @@ router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function 
       );
     }
 
-    const equiposRegistrados = await fetchPrestamoEquipos(facultad, laboratorio);
+    const equiposRegistrados = await fetchPrestamoEquipos(ualId);
     const equipos = equiposRegistrados.filter((equipo) => {
       const ubicacionesPermitidas = equipo.ubicacion_prestamo || {};
       if (ambitoPrestamoInicial === 'interno') {
