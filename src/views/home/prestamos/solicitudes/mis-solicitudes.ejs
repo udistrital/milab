@@ -166,8 +166,12 @@
                     <% } %>
                   </td>
                   <td class="text-nowrap">
-                    <div><strong>Inicio:</strong> <%= item.fecha_inicio ? new Date(item.fecha_inicio).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></div>
-                    <div><strong>Fin:</strong> <%= item.fecha_fin ? new Date(item.fecha_fin).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></div>
+                    <% if (item.solicitud_grupo?.horario?.pendienteAsignacion) { %>
+                      <div>Horario por definir al aprobar</div>
+                    <% } else { %>
+                      <div><strong>Inicio:</strong> <%= item.fecha_inicio ? new Date(item.fecha_inicio).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></div>
+                      <div><strong>Fin:</strong> <%= item.fecha_fin ? new Date(item.fecha_fin).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></div>
+                    <% } %>
                   </td>
                   <td><%= item.tipo_prestamo_label || 'Préstamo regular' %></td>
                   <td><span class="badge <%= estadoClase %>"><%= estadoEtiqueta %></span></td>
@@ -216,13 +220,22 @@
                 <dt class="col-sm-4">Laboratorio</dt><dd class="col-sm-8"><%= item.laboratorio || '-' %></dd>
               </dl>
               <% if (item.solicitud_grupo) { %>
-                <h6>Reserva agrupada para clase</h6>
+                <h6><%= item.solicitud_grupo.tipo === 'interno' ? 'Reserva interna agrupada' : item.solicitud_grupo.tipo === 'externo' ? 'Reserva externa agrupada' : 'Reserva agrupada para clase' %></h6>
                 <dl class="row">
                   <dt class="col-sm-4">Código de reserva</dt><dd class="col-sm-8"><%= item.solicitud_grupo.codigo || '-' %></dd>
-                  <dt class="col-sm-4">Asignatura</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.asignatura || 'Clase programada' %></dd>
-                  <dt class="col-sm-4">Docente</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.docente || '-' %></dd>
-                  <dt class="col-sm-4">Sala / fecha</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.sala || '-' %> · <%= item.solicitud_grupo.clase?.fecha || '-' %></dd>
-                  <dt class="col-sm-4">Horario de clase</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.horaInicio || '-' %> – <%= item.solicitud_grupo.clase?.horaFin || '-' %></dd>
+                  <% if (item.solicitud_grupo.tipo === 'interno' || item.solicitud_grupo.tipo === 'externo') { %>
+                    <% if (item.solicitud_grupo.horario?.pendienteAsignacion) { %>
+                      <dt class="col-sm-4">Horario</dt><dd class="col-sm-8">Por definir al aprobar</dd>
+                    <% } else { %>
+                      <dt class="col-sm-4">Fecha de uso</dt><dd class="col-sm-8"><%= item.solicitud_grupo.horario?.fecha || '-' %></dd>
+                      <dt class="col-sm-4">Horario</dt><dd class="col-sm-8"><%= item.solicitud_grupo.horario?.horaInicio || '-' %> – <%= item.solicitud_grupo.horario?.horaFin || '-' %></dd>
+                    <% } %>
+                  <% } else { %>
+                    <dt class="col-sm-4">Asignatura</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.asignatura || 'Clase programada' %></dd>
+                    <dt class="col-sm-4">Docente</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.docente || '-' %></dd>
+                    <dt class="col-sm-4">Sala / fecha</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.sala || '-' %> · <%= item.solicitud_grupo.clase?.fecha || '-' %></dd>
+                    <dt class="col-sm-4">Horario de clase</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.horaInicio || '-' %> – <%= item.solicitud_grupo.clase?.horaFin || '-' %></dd>
+                  <% } %>
                   <dt class="col-sm-4">Equipos</dt><dd class="col-sm-8"><%= (item.solicitud_grupo.equipos || []).map(function(equipo) { return equipo.nombre + (equipo.codigo ? ' · ' + equipo.codigo : ''); }).join(', ') || '-' %></dd>
                   <dt class="col-sm-4">Complementarios</dt><dd class="col-sm-8"><%= (item.solicitud_grupo.complementarios || []).map(function(elemento) { return elemento.nombre + (elemento.codigo ? ' · ' + elemento.codigo : ''); }).join(', ') || '-' %></dd>
                 </dl>
@@ -230,8 +243,12 @@
               <h6>Datos de la solicitud</h6>
               <dl class="row">
                 <dt class="col-sm-4">Fecha de solicitud</dt><dd class="col-sm-8"><%= item.fecha_creacion ? new Date(item.fecha_creacion).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
-                <dt class="col-sm-4">Inicio</dt><dd class="col-sm-8"><%= item.fecha_inicio ? new Date(item.fecha_inicio).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
-                <dt class="col-sm-4">Fin</dt><dd class="col-sm-8"><%= item.fecha_fin ? new Date(item.fecha_fin).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
+                <% if (item.solicitud_grupo?.horario?.pendienteAsignacion) { %>
+                  <dt class="col-sm-4">Horario</dt><dd class="col-sm-8">Por definir al aprobar</dd>
+                <% } else { %>
+                  <dt class="col-sm-4">Inicio</dt><dd class="col-sm-8"><%= item.fecha_inicio ? new Date(item.fecha_inicio).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
+                  <dt class="col-sm-4">Fin</dt><dd class="col-sm-8"><%= item.fecha_fin ? new Date(item.fecha_fin).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
+                <% } %>
                 <dt class="col-sm-4">Categoría</dt><dd class="col-sm-8"><%= item.categoria_practica || '-' %></dd>
                 <dt class="col-sm-4">Modalidad</dt><dd class="col-sm-8"><%= item.tipo_prestamo_label || 'Préstamo regular' %></dd>
                 <dt class="col-sm-4">Lugar de uso</dt><dd class="col-sm-8"><%= item.ambito_prestamo === 'externo' ? 'Fuera de la universidad' : 'Dentro de la universidad' %></dd>

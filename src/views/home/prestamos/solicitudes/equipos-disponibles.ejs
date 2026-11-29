@@ -1,4 +1,8 @@
 <%- include('../../../partials/header'); -%>
+<% const isGroupedInternalRequest = tipoPrestamoInicial === 'libre' && ambitoPrestamoInicial === 'interno'; %>
+<% const isGroupedExternalRequest = tipoPrestamoInicial === 'libre' && ambitoPrestamoInicial === 'externo'; %>
+<% const isDeferredScheduleGroupRequest = isGroupedInternalRequest || isGroupedExternalRequest; %>
+<% const isGroupedRequest = tipoPrestamoInicial === 'clase' || isDeferredScheduleGroupRequest; %>
 
 <style>
   #solicitudClassCalendar .class-calendar-day {
@@ -74,22 +78,22 @@
 
   <% if (tipoPrestamoInicial) { %>
     <div class="alert alert-info" role="status">
-      Modalidad seleccionada: <strong><%= tipoPrestamoInicial === 'clase' ? 'Préstamo de equipos en clase' : 'Préstamo regular de equipos' %><%= ambitoPrestamoInicial === 'externo' ? ' · Fuera de la universidad' : '' %></strong>
+      Modalidad seleccionada: <strong><%= tipoPrestamoInicial === 'clase' ? 'Préstamo de equipos en clase' : isGroupedInternalRequest ? 'Préstamo de equipos interno' : isGroupedExternalRequest ? 'Préstamo de equipos externo' : 'Préstamo regular de equipos' %><%= ambitoPrestamoInicial === 'externo' ? ' · Fuera de la universidad' : '' %></strong>
     </div>
   <% } %>
 
-  <% if (tipoPrestamoInicial === 'clase') { %>
+  <% if (isGroupedRequest) { %>
     <section class="card app-table-panel text-light">
       <div class="card-body d-flex justify-content-between align-items-center gap-3 flex-wrap">
         <div>
-          <h5 class="mb-1">Solicitud agrupada para una clase</h5>
-          <p class="mb-0 text-light-emphasis">Selecciona una clase programada durante la semana en curso o la siguiente y agrega los equipos que necesitas.</p>
+          <h5 class="mb-1"><%= isDeferredScheduleGroupRequest ? `Solicitud de préstamo ${isGroupedInternalRequest ? 'interno' : 'externo'}` : 'Solicitud agrupada para una clase' %></h5>
+          <p class="mb-0 text-light-emphasis"><%= isDeferredScheduleGroupRequest ? 'Agrega los equipos y elementos complementarios que necesitas. El laboratorista definirá el horario al aprobar la solicitud.' : 'Selecciona una clase programada durante la semana en curso o la siguiente y agrega los equipos que necesitas.' %></p>
         </div>
-        <button type="button" class="btn btn-primary" id="js-open-class-request" <%= !classSchedules?.length ? 'disabled' : '' %>>
+        <button type="button" class="btn btn-primary" id="<%= isDeferredScheduleGroupRequest ? 'js-open-deferred-group-request' : 'js-open-class-request' %>" <%= tipoPrestamoInicial === 'clase' && !classSchedules?.length ? 'disabled' : '' %>>
           <i class="bi bi-plus-circle me-1"></i>Iniciar solicitud
         </button>
       </div>
-      <% if (!classSchedules?.length) { %>
+      <% if (tipoPrestamoInicial === 'clase' && !classSchedules?.length) { %>
         <div class="card-footer">
           <div class="alert alert-warning mb-0">No hay clases docentes programadas para la semana en curso ni la siguiente en este laboratorio.</div>
         </div>
@@ -169,7 +173,7 @@
         <div id="solicitudModalStatus" class="alert alert-info">
           Cargando horarios del equipo...
         </div>
-        <div class="mb-3 <%= tipoPrestamoInicial === 'clase' ? 'd-none' : '' %>">
+        <div class="mb-3 <%= isGroupedRequest ? 'd-none' : '' %>">
           <div class="small text-muted">Equipo</div>
           <div class="fw-semibold" id="solicitudEquipoInfo">-</div>
         </div>
@@ -221,6 +225,8 @@
             <div class="invalid-feedback d-block" id="solicitudHorarioError" style="display: none;">Selecciona una clase programada.</div>
           </div>
           <input type="hidden" id="solicitudHorarioSalaId">
+        <% } %>
+        <% if (isGroupedRequest) { %>
           <div class="mb-3">
             <label for="solicitudItemSearch" class="form-label fw-semibold">Equipos e inventario complementario *</label>
             <input type="search" class="form-control" id="solicitudItemSearch" placeholder="Escribe 3 caracteres o más">
@@ -280,13 +286,13 @@
             </div>
           </div>
 
-          <div class="mb-3 <%= tipoPrestamoInicial === 'clase' ? 'd-none' : '' %>">
+          <div class="mb-3 <%= tipoPrestamoInicial === 'clase' || isDeferredScheduleGroupRequest ? 'd-none' : '' %>">
             <label class="form-label">Horario *</label>
             <div id="solicitudHorariosContainer" class="vstack gap-2"></div>
             <div class="invalid-feedback d-block" id="solicitudHorarioError" style="display: none;">Selecciona un horario.</div>
           </div>
 
-          <div class="mb-3 <%= tipoPrestamoInicial === 'clase' ? 'd-none' : '' %>">
+          <div class="mb-3 <%= isGroupedRequest ? 'd-none' : '' %>">
             <label for="solicitudTipoPrestamo" class="form-label <%= tipoPrestamoInicial ? 'visually-hidden' : '' %>">Modalidad del préstamo de equipos *</label>
             <select class="form-select <%= tipoPrestamoInicial ? 'd-none' : '' %>" id="solicitudTipoPrestamo" name="tipo_prestamo" required>
               <option value="libre" <%= tipoPrestamoInicial === 'libre' ? 'selected' : '' %>>Préstamo regular</option>
@@ -297,18 +303,18 @@
             </div>
           </div>
 
-          <fieldset class="mb-3 <%= tipoPrestamoInicial === 'clase' ? 'd-none' : '' %>" id="solicitudAmbitoBlock">
+          <fieldset class="mb-3 <%= isGroupedRequest ? 'd-none' : '' %>" id="solicitudAmbitoBlock">
             <legend class="form-label">¿Dónde utilizarás el equipo? *</legend>
             <div class="d-flex flex-column gap-2" id="solicitudAmbitoOpciones">
               <% if (configuracionPrestamo?.prestamoEquiposInterno !== false) { %>
                 <div class="form-check">
-                  <input class="form-check-input" type="radio" name="ambito_prestamo" id="solicitudAmbitoInterno" value="interno" required disabled>
+                  <input class="form-check-input" type="radio" name="ambito_prestamo" id="solicitudAmbitoInterno" value="interno" required disabled <%= isGroupedInternalRequest ? 'checked' : '' %>>
                   <label class="form-check-label" for="solicitudAmbitoInterno">Dentro de la universidad</label>
                 </div>
               <% } %>
               <% if (configuracionPrestamo?.prestamoEquiposExterno !== false) { %>
                 <div class="form-check">
-                  <input class="form-check-input" type="radio" name="ambito_prestamo" id="solicitudAmbitoExterno" value="externo" required disabled>
+                  <input class="form-check-input" type="radio" name="ambito_prestamo" id="solicitudAmbitoExterno" value="externo" required disabled <%= isGroupedExternalRequest ? 'checked' : '' %>>
                   <label class="form-check-label" for="solicitudAmbitoExterno">Fuera de la universidad</label>
                 </div>
               <% } %>
@@ -501,6 +507,10 @@
     var ambitoOptions = document.getElementById('solicitudAmbitoOpciones');
     var ambitoMessage = document.getElementById('solicitudAmbitoMensaje');
     var tipoPrestamoInicial = <%- JSON.stringify(tipoPrestamoInicial || 'libre') %>;
+    var isGroupedInternalRequest = <%- JSON.stringify(isGroupedInternalRequest) %>;
+    var isGroupedExternalRequest = <%- JSON.stringify(isGroupedExternalRequest) %>;
+    var isDeferredScheduleGroupRequest = isGroupedInternalRequest || isGroupedExternalRequest;
+    var isGroupedRequest = tipoPrestamoInicial === 'clase' || isDeferredScheduleGroupRequest;
     var shouldAutoOpenClassRequest = <%- JSON.stringify(tipoPrestamoInicial === 'clase' && Boolean(classSchedules?.length)) %>;
     var ambitoPrestamoInicial = <%- JSON.stringify(ambitoPrestamoInicial || '') %>;
     var categoriaInput = document.getElementById('solicitudCategoria');
@@ -829,10 +839,11 @@
     }
 
     function updateSubmitAvailability() {
-      var hasSchedule = Boolean(selectedScheduleKey);
+      var hasSchedule = isDeferredScheduleGroupRequest || Boolean(selectedScheduleKey);
       var selectedAmbito = form.querySelector('input[name="ambito_prestamo"]:checked');
       var isClassLoan = tipoPrestamoInput && tipoPrestamoInput.value === 'clase';
-      var hasEquipmentSelection = !isClassLoan || selectedEquipmentIds.length > 0;
+      var isGroupedMode = isClassLoan || isDeferredScheduleGroupRequest;
+      var hasEquipmentSelection = !isGroupedMode || selectedEquipmentIds.length > 0;
       var modeAllowsSelectedSchedule =
         !selectedScheduleData ||
         (isClassLoan
@@ -846,7 +857,7 @@
         capacitacionOk &&
         hasSchedule &&
         hasEquipmentSelection &&
-        Boolean(selectedAmbito) &&
+        (Boolean(selectedAmbito) || isDeferredScheduleGroupRequest) &&
         modeAllowsSelectedSchedule &&
         hasCategoria &&
         hasJustificacion &&
@@ -931,7 +942,9 @@
           ' (' +
           loanWindows.minutosAntesFinSegundoBloque +
           ' minutos antes del fin del segundo bloque).'
-        : 'Horario de préstamo regular seleccionado.';
+        : isDeferredScheduleGroupRequest
+          ? 'El laboratorista definirá el horario al aprobar la solicitud.'
+          : 'Horario de préstamo regular seleccionado.';
       if (!selectedScheduleData.disponible) {
         statusElement.textContent +=
           ' El horario está ocupado; la solicitud se registrará en cola de espera.';
@@ -956,15 +969,17 @@
         button.innerHTML =
           '<div><strong>' + escapeHtml(slot.fecha) + '</strong></div>' +
           '<div>' + escapeHtml(slot.horaInicio) + ' - ' + escapeHtml(slot.horaFin) + (slot.disponible ? '' : ' (ocupado: se enviará a cola)') + '</div>' +
-          '<div class="small text-muted">En clase: hasta ' +
-          loanWindows.maxMinutosSolicitudDespuesInicio +
-          ' min después del inicio; devolución ' +
-          loanWindows.minutosAntesFinSegundoBloque +
-          ' min antes del fin del segundo bloque' +
-          (slot.permitePrestamoClase
-            ? ' (máximo ' + escapeHtml(slot.horaFinClase || '') + ')'
-            : ' (bloque sin ventana válida)') +
-          '</div>';
+          (isDeferredScheduleGroupRequest
+            ? '<div class="small text-muted">Horario disponible para préstamo dentro de la universidad</div>'
+            : '<div class="small text-muted">En clase: hasta ' +
+              loanWindows.maxMinutosSolicitudDespuesInicio +
+              ' min después del inicio; devolución ' +
+              loanWindows.minutosAntesFinSegundoBloque +
+              ' min antes del fin del segundo bloque' +
+              (slot.permitePrestamoClase
+                ? ' (máximo ' + escapeHtml(slot.horaFinClase || '') + ')'
+                : ' (bloque sin ventana válida)') +
+              '</div>');
 
         button.addEventListener('click', function() {
           clearScheduleSelection();
@@ -1138,12 +1153,12 @@
     }
 
     var openClassRequestButton = document.getElementById('js-open-class-request');
-    if (openClassRequestButton) {
-      openClassRequestButton.addEventListener('click', function() {
+    var openDeferredGroupButton = document.getElementById('js-open-deferred-group-request');
+    function openGroupedRequest(isClassRequest) {
         clearScheduleSelection();
         resetCapacitacionBlock();
         form.classList.remove('was-validated');
-        if (tipoPrestamoInput) tipoPrestamoInput.value = 'clase';
+        if (tipoPrestamoInput) tipoPrestamoInput.value = isClassRequest ? 'clase' : 'libre';
         if (equipoIdInput) equipoIdInput.value = '';
         if (horarioSalaIdInput) horarioSalaIdInput.value = '';
         if (equipoInfoElement) equipoInfoElement.textContent = 'Selecciona los equipos que necesitas';
@@ -1157,8 +1172,9 @@
         if (aceptarReglamentoInput) aceptarReglamentoInput.checked = false;
         resetSignatureInputs();
         form.querySelectorAll('input[name="ambito_prestamo"]').forEach(function(input) {
-          input.checked = input.value === 'interno';
-          input.disabled = input.value !== 'interno';
+          var selectedAmbito = isGroupedExternalRequest ? 'externo' : 'interno';
+          input.checked = input.value === selectedAmbito;
+          input.disabled = input.value !== selectedAmbito;
         });
         if (ambitoMessage) {
           ambitoMessage.classList.add('d-none');
@@ -1166,11 +1182,22 @@
         }
         if (statusElement) {
           statusElement.className = 'alert alert-info';
-          statusElement.textContent = 'Selecciona una clase y agrega uno o más equipos prestables.';
+          statusElement.textContent = isClassRequest
+            ? 'Selecciona una clase y agrega uno o más equipos prestables.'
+            : 'Agrega equipos y elementos complementarios. El laboratorista definirá el horario al aprobar la solicitud.';
         }
         if (horariosContainer) horariosContainer.innerHTML = '';
         if (submitButton) submitButton.disabled = true;
         modal.show();
+    }
+    if (openClassRequestButton) {
+      openClassRequestButton.addEventListener('click', function() {
+        openGroupedRequest(true);
+      });
+    }
+    if (openDeferredGroupButton) {
+      openDeferredGroupButton.addEventListener('click', function() {
+        openGroupedRequest(false);
       });
     }
 
@@ -1323,9 +1350,10 @@
     }
 
     submitButton.addEventListener('click', async function() {
-      if (!form.checkValidity() || !selectedScheduleKey) {
+      var missingSchedule = !isDeferredScheduleGroupRequest && !selectedScheduleKey;
+      if (!form.checkValidity() || missingSchedule) {
         form.classList.add('was-validated');
-        if (!selectedScheduleKey && horarioError) {
+        if (missingSchedule && horarioError) {
           horarioError.style.display = 'block';
         }
         return;
@@ -1342,6 +1370,7 @@
       try {
         window.MiLabSubmitLock.lock(submitButton, 'Enviando solicitud de prestamo...');
         var isClassRequest = tipoPrestamoInput && tipoPrestamoInput.value === 'clase';
+        var isGroupedMode = isClassRequest || isDeferredScheduleGroupRequest;
         var response = await fetch('/milab/prestamos/solicitudes/crear', {
           method: 'POST',
           headers: {
@@ -1349,10 +1378,11 @@
             'X-CSRF-Token': <%- JSON.stringify(csrfToken || '') %>,
           },
           body: JSON.stringify({
-            equipoId: isClassRequest ? selectedEquipmentIds[0] : equipoIdInput.value,
-            equipoIds: isClassRequest ? selectedEquipmentIds : undefined,
-            inventarioComplementarioIds: isClassRequest ? selectedComplementaryIds : undefined,
+            equipoId: isGroupedMode ? selectedEquipmentIds[0] : equipoIdInput.value,
+            equipoIds: isGroupedMode ? selectedEquipmentIds : undefined,
+            inventarioComplementarioIds: isGroupedMode ? selectedComplementaryIds : undefined,
             horarioSalaId: isClassRequest && horarioSalaIdInput ? horarioSalaIdInput.value : undefined,
+            solicitudAgrupada: isDeferredScheduleGroupRequest,
             fechaInicio: fechaInicioInput.value,
             fechaFin: fechaFinInput.value,
             tipo_prestamo: tipoPrestamoInput ? tipoPrestamoInput.value : 'libre',
@@ -1370,7 +1400,7 @@
           throw new Error(data.message || 'No fue posible registrar la solicitud.');
         }
 
-        var successMessage = 'Solicitud creada correctamente';
+        var successMessage = data.message || 'Solicitud creada correctamente';
         if (data.codigo_reserva) {
           successMessage += '. Código de reserva: ' + data.codigo_reserva;
         }

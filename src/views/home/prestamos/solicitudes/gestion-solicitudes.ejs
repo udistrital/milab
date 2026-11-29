@@ -54,6 +54,8 @@
           <select class="form-select" id="filtroTipoSolicitud">
             <option value="">Todos los tipos</option>
             <option value="regular">Préstamo de equipos (regular)</option>
+            <option value="interno">Préstamo de equipos interno</option>
+            <option value="externo">Préstamo de equipos externo</option>
             <option value="clase">Préstamo de equipos en clase</option>
           </select>
         </div>
@@ -88,7 +90,7 @@
                 <tr
                   data-request-date="<%= item.fecha_creacion ? new Date(item.fecha_creacion).toLocaleDateString('en-CA', { timeZone: 'America/Bogota' }) : '' %>"
                   data-student-code="<%= item.usuario_documento || '' %>"
-                  data-request-type="<%= item.tipo_prestamo === 'clase' || item.solicitud_grupo ? 'clase' : 'regular' %>"
+                  data-request-type="<%= item.solicitud_grupo?.tipo === 'interno' || item.solicitud_grupo?.tipo === 'externo' ? item.solicitud_grupo.tipo : item.tipo_prestamo === 'clase' ? 'clase' : 'regular' %>"
                 >
                   <td class="text-nowrap">
                     <%= item.fecha_creacion ? new Date(item.fecha_creacion).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %>
@@ -110,10 +112,16 @@
                     <% if (item.solicitud_grupo) { %>
                       <div class="small mt-1">
                         Reserva <%= item.solicitud_grupo.codigo || '-' %> ·
-                        <%= item.solicitud_grupo.clase?.asignatura || 'Clase programada' %> ·
-                        <%= item.solicitud_grupo.clase?.sala || '-' %>
-                        · <%= item.solicitud_grupo.clase?.fecha || '-' %>
-                        (<%= item.solicitud_grupo.clase?.horaInicio || '-' %>–<%= item.solicitud_grupo.clase?.horaFin || '-' %>)
+                        <% if (item.solicitud_grupo.tipo === 'interno' || item.solicitud_grupo.tipo === 'externo') { %>
+                          <%= item.solicitud_grupo.horario?.pendienteAsignacion
+                            ? 'Horario por definir al aprobar'
+                            : `Préstamo ${item.solicitud_grupo.tipo} · ${item.solicitud_grupo.horario?.fecha || '-'} (${item.solicitud_grupo.horario?.horaInicio || '-'}–${item.solicitud_grupo.horario?.horaFin || '-'})` %>
+                        <% } else { %>
+                          <%= item.solicitud_grupo.clase?.asignatura || 'Clase programada' %> ·
+                          <%= item.solicitud_grupo.clase?.sala || '-' %>
+                          · <%= item.solicitud_grupo.clase?.fecha || '-' %>
+                          (<%= item.solicitud_grupo.clase?.horaInicio || '-' %>–<%= item.solicitud_grupo.clase?.horaFin || '-' %>)
+                        <% } %>
                       </div>
                       <div class="small">
                         Equipos: <%= (item.solicitud_grupo.equipos || []).map(function(equipo) { return equipo.nombre; }).join(', ') %>
@@ -134,14 +142,18 @@
                     </div>
                   </td>
                   <td class="text-nowrap">
-                    <div>
-                      <strong>Inicio:</strong>
-                      <%= item.fecha_inicio ? new Date(item.fecha_inicio).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %>
-                    </div>
-                    <div>
-                      <strong>Fin:</strong>
-                      <%= item.fecha_fin ? new Date(item.fecha_fin).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %>
-                    </div>
+                    <% if (item.solicitud_grupo?.horario?.pendienteAsignacion) { %>
+                      <div>Horario por definir al aprobar</div>
+                    <% } else { %>
+                      <div>
+                        <strong>Inicio:</strong>
+                        <%= item.fecha_inicio ? new Date(item.fecha_inicio).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %>
+                      </div>
+                      <div>
+                        <strong>Fin:</strong>
+                        <%= item.fecha_fin ? new Date(item.fecha_fin).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %>
+                      </div>
+                    <% } %>
                   </td>
                   <td class="text-nowrap">
                     <% if (item.estado === 'en_cola') { %>
@@ -166,6 +178,7 @@
                             type="button"
                             class="btn btn-sm btn-success js-approve-request"
                             data-request-id="<%= item.id %>"
+                            data-deferred-schedule="<%= ['interno', 'externo'].includes(item.solicitud_grupo?.tipo) && item.solicitud_grupo.horario?.pendienteAsignacion ? 'true' : 'false' %>"
                             data-submit-lock="true"
                           >
                             <i class="bi bi-check-circle"></i> Aprobar
@@ -180,6 +193,7 @@
                           type="button"
                           class="btn btn-sm btn-success js-approve-request"
                           data-request-id="<%= item.id %>"
+                          data-deferred-schedule="<%= ['interno', 'externo'].includes(item.solicitud_grupo?.tipo) && item.solicitud_grupo.horario?.pendienteAsignacion ? 'true' : 'false' %>"
                           data-submit-lock="true"
                         >
                           <i class="bi bi-check-circle"></i> Aprobar
@@ -244,13 +258,22 @@
                 <dt class="col-sm-4">Laboratorio</dt><dd class="col-sm-8"><%= item.laboratorio || '-' %></dd>
               </dl>
               <% if (item.solicitud_grupo) { %>
-                <h6>Solicitud agrupada para clase</h6>
+                <h6><%= item.solicitud_grupo.tipo === 'interno' ? 'Solicitud interna agrupada' : item.solicitud_grupo.tipo === 'externo' ? 'Solicitud externa agrupada' : 'Solicitud agrupada para clase' %></h6>
                 <dl class="row">
                   <dt class="col-sm-4">Código de reserva</dt><dd class="col-sm-8"><%= item.solicitud_grupo.codigo || '-' %></dd>
-                  <dt class="col-sm-4">Asignatura</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.asignatura || 'Clase programada' %></dd>
-                  <dt class="col-sm-4">Docente</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.docente || '-' %></dd>
-                  <dt class="col-sm-4">Sala / fecha</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.sala || '-' %> · <%= item.solicitud_grupo.clase?.fecha || '-' %></dd>
-                  <dt class="col-sm-4">Horario de clase</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.horaInicio || '-' %> – <%= item.solicitud_grupo.clase?.horaFin || '-' %></dd>
+                  <% if (item.solicitud_grupo.tipo === 'interno' || item.solicitud_grupo.tipo === 'externo') { %>
+                    <% if (item.solicitud_grupo.horario?.pendienteAsignacion) { %>
+                      <dt class="col-sm-4">Horario</dt><dd class="col-sm-8">Por definir al aprobar</dd>
+                    <% } else { %>
+                      <dt class="col-sm-4">Fecha de uso</dt><dd class="col-sm-8"><%= item.solicitud_grupo.horario?.fecha || '-' %></dd>
+                      <dt class="col-sm-4">Horario</dt><dd class="col-sm-8"><%= item.solicitud_grupo.horario?.horaInicio || '-' %> – <%= item.solicitud_grupo.horario?.horaFin || '-' %></dd>
+                    <% } %>
+                  <% } else { %>
+                    <dt class="col-sm-4">Asignatura</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.asignatura || 'Clase programada' %></dd>
+                    <dt class="col-sm-4">Docente</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.docente || '-' %></dd>
+                    <dt class="col-sm-4">Sala / fecha</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.sala || '-' %> · <%= item.solicitud_grupo.clase?.fecha || '-' %></dd>
+                    <dt class="col-sm-4">Horario de clase</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.horaInicio || '-' %> – <%= item.solicitud_grupo.clase?.horaFin || '-' %></dd>
+                  <% } %>
                   <dt class="col-sm-4">Equipos solicitados</dt><dd class="col-sm-8"><%= (item.solicitud_grupo.equipos || []).map(function(equipo) { return equipo.nombre; }).join(', ') || '-' %></dd>
                   <dt class="col-sm-4">Complementarios</dt><dd class="col-sm-8"><%= (item.solicitud_grupo.complementarios || []).map(function(elemento) { return elemento.nombre; }).join(', ') || '-' %></dd>
                 </dl>
@@ -258,8 +281,12 @@
               <h6>Datos de la solicitud</h6>
               <dl class="row">
                 <dt class="col-sm-4">Fecha de solicitud</dt><dd class="col-sm-8"><%= item.fecha_creacion ? new Date(item.fecha_creacion).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
-                <dt class="col-sm-4">Inicio</dt><dd class="col-sm-8"><%= item.fecha_inicio ? new Date(item.fecha_inicio).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
-                <dt class="col-sm-4">Fin</dt><dd class="col-sm-8"><%= item.fecha_fin ? new Date(item.fecha_fin).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
+                <% if (item.solicitud_grupo?.horario?.pendienteAsignacion) { %>
+                  <dt class="col-sm-4">Horario</dt><dd class="col-sm-8">Por definir al aprobar</dd>
+                <% } else { %>
+                  <dt class="col-sm-4">Inicio</dt><dd class="col-sm-8"><%= item.fecha_inicio ? new Date(item.fecha_inicio).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
+                  <dt class="col-sm-4">Fin</dt><dd class="col-sm-8"><%= item.fecha_fin ? new Date(item.fecha_fin).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
+                <% } %>
                 <dt class="col-sm-4">Tipo</dt><dd class="col-sm-8"><%= item.tipo_prestamo_label || 'Préstamo regular' %></dd>
                 <dt class="col-sm-4">Categoría</dt><dd class="col-sm-8"><%= item.categoria_practica || '-' %></dd>
                 <dt class="col-sm-4">Ámbito</dt><dd class="col-sm-8"><%= item.ambito_prestamo === 'externo' ? 'Fuera de la universidad' : 'Dentro de la universidad' %></dd>
@@ -275,6 +302,42 @@
     <% }) %>
   <% } %>
 </main>
+
+<div class="modal fade" id="aprobarPrestamoInternoModal" tabindex="-1" aria-labelledby="aprobarPrestamoInternoModalLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form id="aprobarPrestamoInternoForm" novalidate>
+        <div class="modal-header">
+          <h5 class="modal-title" id="aprobarPrestamoInternoModalLabel">Definir horario del préstamo</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+        </div>
+        <div class="modal-body">
+          <input type="hidden" id="aprobarPrestamoInternoId">
+          <p>Selecciona el horario común para los equipos. El sistema verificará disponibilidad antes de aprobar.</p>
+          <div class="mb-3">
+            <label for="aprobarPrestamoInternoFecha" class="form-label">Fecha *</label>
+            <input type="date" class="form-control" id="aprobarPrestamoInternoFecha" required>
+          </div>
+          <div class="row g-3">
+            <div class="col-sm-6">
+              <label for="aprobarPrestamoInternoInicio" class="form-label">Hora de inicio *</label>
+              <input type="time" class="form-control" id="aprobarPrestamoInternoInicio" required>
+            </div>
+            <div class="col-sm-6">
+              <label for="aprobarPrestamoInternoFin" class="form-label">Hora de fin *</label>
+              <input type="time" class="form-control" id="aprobarPrestamoInternoFin" required>
+            </div>
+          </div>
+          <div class="form-text mt-2">La fecha y las horas deben coincidir con la disponibilidad de todos los equipos.</div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+          <button type="submit" class="btn btn-success" id="aprobarPrestamoInternoSubmitBtn" data-submit-lock="true">Definir horario y aprobar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
 
 <div class="modal fade" id="rechazoSolicitudModal" tabindex="-1" aria-labelledby="rechazoSolicitudModalLabel" aria-hidden="true">
   <div class="modal-dialog">
@@ -315,6 +378,13 @@
     var rejectEquipoLabel = document.getElementById('rechazoSolicitudEquipo');
     var rejectReasonInput = document.getElementById('rechazoSolicitudMotivo');
     var rejectSubmitButton = document.getElementById('rechazoSolicitudSubmitBtn');
+    var internalApprovalModalElement = document.getElementById('aprobarPrestamoInternoModal');
+    var internalApprovalForm = document.getElementById('aprobarPrestamoInternoForm');
+    var internalApprovalId = document.getElementById('aprobarPrestamoInternoId');
+    var internalApprovalDate = document.getElementById('aprobarPrestamoInternoFecha');
+    var internalApprovalStart = document.getElementById('aprobarPrestamoInternoInicio');
+    var internalApprovalEnd = document.getElementById('aprobarPrestamoInternoFin');
+    var internalApprovalSubmit = document.getElementById('aprobarPrestamoInternoSubmitBtn');
     var filtersForm = document.getElementById('gestionSolicitudesFilters');
     var requestDateFilter = document.getElementById('filtroFechaSolicitud');
     var studentCodeFilter = document.getElementById('filtroCodigoEstudiante');
@@ -327,6 +397,9 @@
     if (!alertsContainer || !rejectModalElement || !rejectForm) return;
 
     var rejectModal = new bootstrap.Modal(rejectModalElement);
+    var internalApprovalModal = internalApprovalModalElement
+      ? new bootstrap.Modal(internalApprovalModalElement)
+      : null;
 
     function showAlert(type, message) {
       var alert = document.createElement('div');
@@ -395,6 +468,22 @@
     document.querySelectorAll('.js-approve-request').forEach(function(button) {
       button.addEventListener('click', async function() {
         var requestId = button.getAttribute('data-request-id');
+        if (button.getAttribute('data-deferred-schedule') === 'true') {
+          if (!requestId || !internalApprovalModal) return;
+          internalApprovalId.value = requestId;
+          internalApprovalDate.value = '';
+          internalApprovalDate.min = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'America/Bogota',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+          }).format(new Date());
+          internalApprovalStart.value = '';
+          internalApprovalEnd.value = '';
+          internalApprovalForm.classList.remove('was-validated');
+          internalApprovalModal.show();
+          return;
+        }
         if (!requestId || !(await window.MiLabDialogs.confirm('¿Deseas aprobar esta solicitud?'))) return;
 
         try {
@@ -412,6 +501,36 @@
         }
       });
     });
+
+    if (internalApprovalForm) {
+      internalApprovalForm.addEventListener('submit', async function(event) {
+        event.preventDefault();
+        if (!internalApprovalForm.checkValidity()) {
+          internalApprovalForm.classList.add('was-validated');
+          return;
+        }
+        if (!(await window.MiLabDialogs.confirm('¿Deseas definir este horario y aprobar la solicitud?'))) return;
+        try {
+          window.MiLabSubmitLock.lock(internalApprovalSubmit, 'Validando horario y aprobando...');
+          var result = await postJson(
+            '/milab/prestamos/gestion-solicitudes/' + encodeURIComponent(internalApprovalId.value) + '/aprobar',
+            {
+              fechaInicio: internalApprovalDate.value + 'T' + internalApprovalStart.value,
+              fechaFin: internalApprovalDate.value + 'T' + internalApprovalEnd.value,
+            }
+          );
+          var successMessage = (result.message || 'Solicitud aprobada correctamente.') +
+            ' Siguiente paso: registra la entrega al estudiante.';
+          window.location.assign(
+            '/milab/prestamos/entrega-equipos?success=' + encodeURIComponent(successMessage)
+          );
+        } catch (error) {
+          showAlert('danger', error.message || 'No fue posible aprobar la solicitud.');
+        } finally {
+          window.MiLabSubmitLock.release(internalApprovalSubmit);
+        }
+      });
+    }
 
     document.querySelectorAll('.js-open-reject-modal').forEach(function(button) {
       button.addEventListener('click', function() {

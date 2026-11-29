@@ -302,3 +302,76 @@ test('class loan view renders the weekly class calendar and complementary refere
   assert.match(html, /openClassRequestButton\.click\(\)/);
   assert.match(html, /sin reserva de existencias/);
 });
+
+test('internal equipment loan defers its schedule choice to laboratorista approval', () => {
+  const templatePath = path.join(viewsPath, 'home/prestamos/solicitudes/equipos-disponibles.ejs');
+  const template = fs
+    .readFileSync(templatePath, 'utf8')
+    .replace("<%- include('../../../partials/header'); -%>", '')
+    .replace("<%- include('../../../partials/footer'); -%>", '');
+  const html = ejs.render(template, {
+    successMessage: '',
+    errorMessage: '',
+    facultad: 'Facultad de prueba',
+    laboratorio: 'Laboratorio de prueba',
+    tipoPrestamoInicial: 'libre',
+    ambitoPrestamoInicial: 'interno',
+    configuracionPrestamo: { prestamoEquiposInterno: true },
+    opcionesEquiposHabilitadas: true,
+    equipos: [{ id: 12, nombre: 'Microscopio', codigo: 'EQ-12' }],
+    complementarios: [{ id: 32, nombre: 'Cable HDMI', codigo: 'INV-32' }],
+    classSchedules: [],
+    classWeekStart: '',
+    classWeekEnd: '',
+    classLoanWindows: {
+      maxMinutosSolicitudDespuesInicio: 15,
+      minutosAntesFinSegundoBloque: 15,
+    },
+    csrfToken: 'test-token',
+    cspNonce: 'test-nonce',
+  });
+
+  assert.match(html, /El laboratorista definirá el horario al aprobar la solicitud/);
+  assert.match(html, /id="js-open-deferred-group-request"/);
+  assert.match(html, /var isGroupedInternalRequest = true/);
+  assert.match(html, /class="mb-3 d-none">\s*<label class="form-label">Horario \*/);
+  assert.match(html, /data-item-kind="complementario"/);
+  assert.doesNotMatch(html, /id="solicitudClassCalendar"/);
+});
+
+test('external equipment loan renders an autocomplete request with a deferred schedule', () => {
+  const templatePath = path.join(viewsPath, 'home/prestamos/solicitudes/equipos-disponibles.ejs');
+  const template = fs
+    .readFileSync(templatePath, 'utf8')
+    .replace("<%- include('../../../partials/header'); -%>", '')
+    .replace("<%- include('../../../partials/footer'); -%>", '');
+  const html = ejs.render(template, {
+    successMessage: '',
+    errorMessage: '',
+    facultad: 'Facultad de prueba',
+    laboratorio: 'Laboratorio de prueba',
+    tipoPrestamoInicial: 'libre',
+    ambitoPrestamoInicial: 'externo',
+    configuracionPrestamo: { prestamoEquiposExterno: true },
+    opcionesEquiposHabilitadas: true,
+    equipos: [{ id: 12, nombre: 'Microscopio', codigo: 'EQ-12' }],
+    complementarios: [{ id: 32, nombre: 'Cable HDMI', codigo: 'INV-32' }],
+    classSchedules: [],
+    classWeekStart: '',
+    classWeekEnd: '',
+    classLoanWindows: {
+      maxMinutosSolicitudDespuesInicio: 15,
+      minutosAntesFinSegundoBloque: 15,
+    },
+    csrfToken: 'test-token',
+    cspNonce: 'test-nonce',
+  });
+
+  assert.match(html, /Préstamo de equipos externo/);
+  assert.match(html, /El laboratorista definirá el horario al aprobar la solicitud/);
+  assert.match(html, /var isGroupedExternalRequest = true/);
+  assert.match(html, /data-item-kind="equipo"/);
+  assert.match(html, /data-item-kind="complementario"/);
+  assert.match(html, /value="externo" required disabled checked/);
+  assert.doesNotMatch(html, /id="solicitudClassCalendar"/);
+});

@@ -1254,6 +1254,295 @@ test('class loan request groups equipment and complementary references under one
   }
 });
 
+async function assertGroupedDeferredLoanRequest(ambito) {
+  const date = '2999-12-31';
+  const equipment = (id) => ({
+    id,
+    codigo: `EQ-${id}`,
+    nombre: `Equipo ${id}`,
+    inventario_id: 100 + id,
+    laboratorio: 'Lab. Ciencias',
+    facultad: 'Facultad Demo',
+    estado: 'disponible',
+    ubicacion_prestamo: { dentro: ambito === 'interno', fuera: ambito === 'externo' },
+    ual_id: 77,
+  });
+  const transactionCalls = [];
+  let nextRequestId = 950;
+  const queryImpl = async (sql, params = []) => {
+    if (sql.includes('FROM usuario u')) {
+      return {
+        rows: [
+          {
+            id: 22,
+            documento: '20241001',
+            nombre: 'Estudiante Demo',
+            correo: 'estudiante@udistrital.edu.co',
+            roles: ['estudiante'],
+          },
+        ],
+      };
+    }
+    if (sql.includes('FROM multa')) return { rows: [{ total: 0 }] };
+    if (sql.includes('FROM equipo_catalogo') && sql.includes('WHERE id = $1')) {
+      return { rows: [equipment(Number(params[0]))] };
+    }
+    if (sql.includes('FROM prestamo_ual_configuracion')) {
+      return {
+        rows: [
+          {
+            ual_id: 77,
+            prestamo_equipos_clase: true,
+            prestamo_equipos_interno: true,
+            prestamo_equipos_externo: true,
+            max_minutos_solicitud_despues_inicio: 15,
+            minutos_antes_fin_segundo_bloque: 15,
+          },
+        ],
+      };
+    }
+    if (sql.includes('FROM horario_equipo')) {
+      return {
+        rows: [
+          {
+            fecha: date,
+            hora_inicio: '10:00',
+            hora_fin: '11:00',
+            activo: true,
+          },
+        ],
+      };
+    }
+    if (sql.includes('SELECT fecha_inicio, fecha_fin, estado')) return { rows: [] };
+    if (sql.includes('FROM mantenimiento')) return { rows: [] };
+    if (sql.includes('FROM festivo_colombia')) return { rows: [] };
+    if (sql.includes('SELECT id, inventario_id') && sql.includes('FROM equipo_catalogo')) {
+      return {
+        rows: [
+          { id: 5, inventario_id: 105 },
+          { id: 6, inventario_id: 106 },
+        ],
+      };
+    }
+    if (sql.includes('FROM inventario i')) {
+      return { rows: [{ id: 30, nombre: 'Cable HDMI', codigo: 'INV-30' }] };
+    }
+    if (sql.includes('FROM parametrizacion')) return { rows: [{ max_horas_mes_prestamos: 0 }] };
+    if (sql.includes('SUM(EXTRACT(EPOCH') && sql.includes('FROM solicitud_prestamo')) {
+      return { rows: [{ horas: 0 }] };
+    }
+    return undefined;
+  };
+  const transactionClient = {
+    async query(sql, params = []) {
+      transactionCalls.push({ sql, params });
+      if (sql.includes('FROM equipo_catalogo') && sql.includes('ANY($1::int[])')) {
+        return { rows: [equipment(5), equipment(6)] };
+      }
+      if (sql.includes('INSERT INTO solicitud_prestamo')) {
+        return { rows: [{ id: nextRequestId++, fecha_creacion: new Date().toISOString() }] };
+      }
+      return { rows: [] };
+    },
+    release() {},
+  };
+  const loaded = loadReservationApp({
+    queryImpl,
+    transactionClient,
+    user: { tipo: 'estudiante', roles: ['estudiante'] },
+  });
+
+  try {
+    const response = await request(loaded.app)
+      .post('/solicitudes/crear')
+      .send({
+        tipo_prestamo: 'libre',
+        solicitudAgrupada: true,
+        equipoId: '5',
+        equipoIds: ['5', '6'],
+        inventarioComplementarioIds: ['30'],
+        ambito_prestamo: ambito,
+        justificacion: `Práctica ${ambito} de laboratorio de ciencias`,
+        categoria_practica: 'academica',
+        firma_digital: 'firma de prueba',
+        acepta_reglamento: true,
+      });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.success, true);
+    assert.equal(response.body.elementos_solicitados.tipo, ambito);
+    assert.equal(response.body.elementos_solicitados.equipos.length, 2);
+    assert.equal(response.body.elementos_solicitados.complementarios[0].nombre, 'Cable HDMI');
+    assert.deepEqual(response.body.elementos_solicitados.horario, {
+      pendienteAsignacion: true,
+    });
+    assert.match(response.body.message, /pendiente de asignación de horario/i);
+    const inserts = transactionCalls.filter(({ sql }) =>
+      sql.includes('INSERT INTO solicitud_prestamo')
+    );
+    assert.equal(inserts.length, 2);
+    assert.ok(inserts.every(({ sql }) => sql.includes('formato_payload')));
+    assert.ok(inserts.every(({ params }) => params.includes('pendiente')));
+    assert.equal(JSON.parse(inserts[0].params[11]).solicitudGrupo.tipo, ambito);
+    assert.equal(inserts[0].params[2].getUTCFullYear(), 9999);
+    assert.equal(transactionCalls.at(-1).sql, 'COMMIT');
+  } finally {
+    loaded.restore();
+  }
+}
+
+test('internal equipment loan groups selected items under one pending reservation', async () => {
+  await assertGroupedDeferredLoanRequest('interno');
+});
+
+test('external equipment loan groups selected items under one pending reservation', async () => {
+  await assertGroupedDeferredLoanRequest('externo');
+});
+
+async function assertDeferredScheduleApproval(ambito) {
+  const group = {
+    id: 'group-internal-1',
+    codigo: 'MILAB-GROUP1',
+    tipo: ambito,
+    horario: { pendienteAsignacion: true },
+    equipos: [
+      { id: 5, nombre: 'Equipo 5' },
+      { id: 6, nombre: 'Equipo 6' },
+    ],
+    complementarios: [],
+    reglamentoAceptado: true,
+  };
+  const pendingRequest = (id, equipmentId) => ({
+    id,
+    usuario_id: 22,
+    equipo_id: equipmentId,
+    fecha_inicio: '9999-12-31T05:00:00.000Z',
+    fecha_fin: '9999-12-31T05:01:00.000Z',
+    justificacion_academica: '[modo:libre] Practica interna de laboratorio de ciencias',
+    categoria_practica: 'academica',
+    firma_digital: 'firma de prueba',
+    estado: 'pendiente',
+    formato_payload: { solicitudGrupo: group },
+    equipo_nombre: `Equipo ${equipmentId}`,
+    equipo_codigo: `EQ-${equipmentId}`,
+    facultad: 'Facultad Demo',
+    laboratorio: 'Lab. Ciencias',
+  });
+  const poolCalls = [];
+  const transactionCalls = [];
+  const queryImpl = async (sql, params = []) => {
+    poolCalls.push({ sql, params });
+    const normalizedSql = sql.replace(/\s+/g, ' ').trim().toLowerCase();
+    if (normalizedSql.includes('from ( select documento from laboratorista')) {
+      return { rows: [{ facultades: [1], laboratorios: ['LAB. CIENCIAS'], ual_ids: [77] }] };
+    }
+    if (normalizedSql.includes('from usuario where id = $1')) {
+      return {
+        rows: [
+          {
+            id: 22,
+            documento: '20241001',
+            nombre: 'Estudiante Demo',
+            correo: 'estudiante@udistrital.edu.co',
+          },
+        ],
+      };
+    }
+    if (normalizedSql.includes('from equipo_catalogo') && normalizedSql.includes('where id = $1')) {
+      return {
+        rows: [
+          {
+            id: Number(params[0]),
+            codigo: `EQ-${params[0]}`,
+            nombre: `Equipo ${params[0]}`,
+            laboratorio: 'Lab. Ciencias',
+            estado: 'disponible',
+            ubicacion_prestamo: { dentro: ambito === 'interno', fuera: ambito === 'externo' },
+            ual_id: 77,
+          },
+        ],
+      };
+    }
+    if (normalizedSql.includes('from prestamo_ual_configuracion')) {
+      return {
+        rows: [
+          {
+            ual_id: 77,
+            prestamo_equipos_interno: true,
+            prestamo_equipos_externo: true,
+            prestamo_equipos_clase: true,
+            max_minutos_solicitud_despues_inicio: 15,
+            minutos_antes_fin_segundo_bloque: 15,
+          },
+        ],
+      };
+    }
+    if (normalizedSql.includes('from horario_equipo')) {
+      return {
+        rows: [{ fecha: '2999-12-31', hora_inicio: '10:00', hora_fin: '11:00', activo: true }],
+      };
+    }
+    if (normalizedSql.includes('select fecha_inicio, fecha_fin, estado')) return { rows: [] };
+    if (normalizedSql.includes('from mantenimiento')) return { rows: [] };
+    if (normalizedSql.includes('from festivo_colombia')) return { rows: [] };
+    return undefined;
+  };
+  const transactionClient = {
+    async query(sql, params = []) {
+      transactionCalls.push({ sql, params });
+      if (sql.includes('WHERE sp.id = $1')) return { rows: [pendingRequest(901, 5)] };
+      if (sql.includes('FOR UPDATE OF sp')) {
+        return { rows: [pendingRequest(901, 5), pendingRequest(902, 6)] };
+      }
+      if (sql.includes('SELECT 1') && sql.includes('FROM solicitud_prestamo')) {
+        return { rows: [] };
+      }
+      if (sql.includes('UPDATE solicitud_prestamo')) {
+        return { rows: [{ id: 901 }, { id: 902 }] };
+      }
+      return { rows: [] };
+    },
+    release() {},
+  };
+  const loaded = loadReservationApp({
+    queryImpl,
+    transactionClient,
+    user: { tipo: 'laboratorista', roles: ['laboratorista'], documento: 'lab-1' },
+  });
+
+  try {
+    const response = await request(loaded.app)
+      .post('/gestion-solicitudes/901/aprobar')
+      .send({ fechaInicio: '2999-12-31T10:00', fechaFin: '2999-12-31T11:00' });
+
+    assert.equal(response.status, 200);
+    assert.match(response.body.message, /horario asignado/i);
+    const groupUpdate = transactionCalls.find(({ sql }) =>
+      sql.includes('UPDATE solicitud_prestamo')
+    );
+    assert.ok(groupUpdate);
+    assert.equal(groupUpdate.params[2].getUTCFullYear(), 2999);
+    assert.deepEqual(JSON.parse(groupUpdate.params[4]), {
+      fecha: '2999-12-31',
+      horaInicio: '10:00',
+      horaFin: '11:00',
+    });
+    const overlapCheck = transactionCalls.find(({ sql }) => sql.includes('SELECT 1'));
+    assert.equal(overlapCheck.params[2].getUTCFullYear(), 2999);
+    assert.ok(poolCalls.some(({ sql }) => sql.includes('FROM horario_equipo')));
+  } finally {
+    loaded.restore();
+  }
+}
+
+test('laboratorista assigns a common available schedule when approving an internal group', async () => {
+  await assertDeferredScheduleApproval('interno');
+});
+
+test('laboratorista assigns a common available schedule when approving an external group', async () => {
+  await assertDeferredScheduleApproval('externo');
+});
+
 test('prestamos rolls back a reservation when its database insert fails', async () => {
   const database = createLoanReservationDatabase({ failOnInsert: true });
   const loaded = loadReservationApp(database);

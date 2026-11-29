@@ -198,13 +198,18 @@
                 <dt class="col-sm-4">Reglamento</dt><dd class="col-sm-8"><%= item.reglamento_firmado ? 'Aceptado y firmado' : 'Sin firma registrada' %><% if (item.fecha_firma) { %> · <%= new Date(item.fecha_firma).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) %><% } %></dd>
               </dl>
               <% if (Object.keys(solicitudGrupo).length) { %>
-                <h6>Reserva de clase agrupada</h6>
+                <h6><%= solicitudGrupo.tipo === 'interno' ? 'Reserva interna agrupada' : solicitudGrupo.tipo === 'externo' ? 'Reserva externa agrupada' : 'Reserva de clase agrupada' %></h6>
                 <dl class="row">
                   <dt class="col-sm-4">Código de reserva</dt><dd class="col-sm-8"><%= solicitudGrupo.codigo || '-' %></dd>
-                  <dt class="col-sm-4">Asignatura</dt><dd class="col-sm-8"><%= solicitudGrupo.clase?.asignatura || '-' %></dd>
-                  <dt class="col-sm-4">Docente</dt><dd class="col-sm-8"><%= solicitudGrupo.clase?.docente || '-' %></dd>
-                  <dt class="col-sm-4">Sala / fecha</dt><dd class="col-sm-8"><%= solicitudGrupo.clase?.sala || '-' %> · <%= solicitudGrupo.clase?.fecha || '-' %></dd>
-                  <dt class="col-sm-4">Horario</dt><dd class="col-sm-8"><%= solicitudGrupo.clase?.horaInicio || '-' %> – <%= solicitudGrupo.clase?.horaFin || '-' %></dd>
+                  <% if (solicitudGrupo.tipo === 'interno' || solicitudGrupo.tipo === 'externo') { %>
+                    <dt class="col-sm-4">Fecha de uso</dt><dd class="col-sm-8"><%= solicitudGrupo.horario?.fecha || '-' %></dd>
+                    <dt class="col-sm-4">Horario</dt><dd class="col-sm-8"><%= solicitudGrupo.horario?.horaInicio || '-' %> – <%= solicitudGrupo.horario?.horaFin || '-' %></dd>
+                  <% } else { %>
+                    <dt class="col-sm-4">Asignatura</dt><dd class="col-sm-8"><%= solicitudGrupo.clase?.asignatura || '-' %></dd>
+                    <dt class="col-sm-4">Docente</dt><dd class="col-sm-8"><%= solicitudGrupo.clase?.docente || '-' %></dd>
+                    <dt class="col-sm-4">Sala / fecha</dt><dd class="col-sm-8"><%= solicitudGrupo.clase?.sala || '-' %> · <%= solicitudGrupo.clase?.fecha || '-' %></dd>
+                    <dt class="col-sm-4">Horario</dt><dd class="col-sm-8"><%= solicitudGrupo.clase?.horaInicio || '-' %> – <%= solicitudGrupo.clase?.horaFin || '-' %></dd>
+                  <% } %>
                   <dt class="col-sm-4">Equipos solicitados</dt><dd class="col-sm-8"><%= (solicitudGrupo.equipos || []).map(function(equipo) { return equipo.nombre; }).join(', ') || '-' %></dd>
                   <dt class="col-sm-4">Complementarios</dt><dd class="col-sm-8"><%= (solicitudGrupo.complementarios || []).map(function(elemento) { return elemento.nombre; }).join(', ') || '-' %></dd>
                   <dt class="col-sm-4">Reglamento aceptado</dt><dd class="col-sm-8"><%= solicitudGrupo.reglamentoAceptado ? 'Sí' : 'No' %></dd>
