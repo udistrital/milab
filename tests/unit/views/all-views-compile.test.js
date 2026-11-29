@@ -45,6 +45,32 @@ test('loan option view renders without equipment-selection locals', () => {
   assert.match(html, /href="\/milab\/inicio"/);
 });
 
+test('loan laboratory search renders a three-character autocomplete', () => {
+  const templatePath = path.join(viewsPath, 'home/prestamos/solicitudes/solicitar.ejs');
+  const template = fs
+    .readFileSync(templatePath, 'utf8')
+    .replace("<%- include('../../../partials/header'); -%>", '')
+    .replace("<%- include('../../../partials/footer'); -%>", '');
+  const html = ejs.render(template, {
+    successMessage: '',
+    errorMessage: '',
+    bloqueoBusquedaPorError: false,
+    bloqueoReciboPago: false,
+    esSolicitudQr: false,
+    sancionesActivas: 0,
+    autoConsultar: false,
+    selectedFacultad: '',
+    selectedLaboratorio: '',
+    cspNonce: 'test-nonce',
+  });
+
+  assert.match(html, /id="laboratorioSearch"[^>]+role="combobox"/);
+  assert.match(html, /placeholder="Escribe 3 caracteres o más"/);
+  assert.match(html, /id="laboratorioResults" role="listbox"/);
+  assert.match(html, /Escribe al menos 3 caracteres para buscar laboratorios/);
+  assert.match(html, /laboratoriosDisponibles\.filter/);
+});
+
 test('student home renders the three requested dashboard shortcuts', () => {
   const templatePath = path.join(viewsPath, 'home/inicio.ejs');
   const template = fs

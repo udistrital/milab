@@ -47,11 +47,26 @@
           </div>
 
           <div class="col-12 d-none" id="laboratorioGroup">
-            <label for="laboratorio" class="form-label">Laboratorio *</label>
-            <select class="form-select" id="laboratorio" name="laboratorio" required disabled>
-              <option value="">Selecciona primero una facultad...</option>
-            </select>
-            <div class="invalid-feedback">Selecciona un laboratorio valido.</div>
+            <label for="laboratorioSearch" class="form-label">Laboratorio *</label>
+            <input
+              type="search"
+              class="form-control"
+              id="laboratorioSearch"
+              autocomplete="off"
+              placeholder="Escribe 3 caracteres o más"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-controls="laboratorioResults"
+              aria-expanded="false"
+              required
+              disabled
+            >
+            <input type="hidden" id="laboratorio" name="laboratorio" disabled>
+            <div class="form-text" id="laboratorioSearchHint" role="status" aria-live="polite">
+              Selecciona primero una facultad.
+            </div>
+            <div class="list-group d-none" id="laboratorioResults" role="listbox"></div>
+            <div class="invalid-feedback">Selecciona un laboratorio valido de las coincidencias.</div>
           </div>
 
           <div class="col-12 d-flex justify-content-end gap-2">
@@ -71,18 +86,94 @@
     var autoConsultar = <%- JSON.stringify(Boolean(autoConsultar)) %>;
     var form = document.getElementById('solicitudBusquedaForm');
     var facultadSelect = document.getElementById('facultad');
-    var laboratorioSelect = document.getElementById('laboratorio');
+    var laboratorioSearch = document.getElementById('laboratorioSearch');
+    var laboratorioValue = document.getElementById('laboratorio');
     var laboratorioGroup = document.getElementById('laboratorioGroup');
+    var laboratorioResults = document.getElementById('laboratorioResults');
+    var laboratorioSearchHint = document.getElementById('laboratorioSearchHint');
     var consultarBtn = document.getElementById('consultarBtn');
+    var laboratoriosDisponibles = [];
 
-    if (!form || !facultadSelect || !laboratorioSelect || !laboratorioGroup || !consultarBtn) return;
+    if (
+      !form ||
+      !facultadSelect ||
+      !laboratorioSearch ||
+      !laboratorioValue ||
+      !laboratorioGroup ||
+      !laboratorioResults ||
+      !laboratorioSearchHint ||
+      !consultarBtn
+    ) return;
 
     function syncState() {
       var hasFacultad = Boolean(facultadSelect.value);
-      var hasLaboratorio = Boolean(laboratorioSelect.value);
+      var hasLaboratorio =
+        Boolean(laboratorioValue.value) && laboratorioSearch.value === laboratorioValue.value;
       laboratorioGroup.classList.toggle('d-none', !hasFacultad);
-      laboratorioSelect.disabled = !hasFacultad;
+      laboratorioSearch.disabled = !hasFacultad || !laboratoriosDisponibles.length;
+      laboratorioValue.disabled = !hasFacultad;
+      laboratorioSearch.setCustomValidity(
+        hasFacultad && laboratorioSearch.value && !hasLaboratorio
+          ? 'Selecciona un laboratorio de las coincidencias.'
+          : ''
+      );
       consultarBtn.disabled = !(hasFacultad && hasLaboratorio);
+    }
+
+    function normalizeSearchText(value) {
+      return String(value || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLocaleLowerCase()
+        .trim();
+    }
+
+    function renderLaboratorioMatches() {
+      var query = normalizeSearchText(laboratorioSearch.value);
+      laboratorioResults.innerHTML = '';
+      laboratorioResults.classList.add('d-none');
+      laboratorioSearch.setAttribute('aria-expanded', 'false');
+
+      if (query.length < 3) {
+        laboratorioSearchHint.textContent = laboratoriosDisponibles.length
+          ? 'Escribe al menos 3 caracteres para buscar laboratorios.'
+          : laboratorioSearchHint.textContent;
+        return [];
+      }
+
+      var matches = laboratoriosDisponibles.filter(function(item) {
+        return normalizeSearchText(item.laboratorio).includes(query);
+      });
+
+      if (!matches.length) {
+        laboratorioSearchHint.textContent = 'No se encontraron laboratorios con ese nombre.';
+        return matches;
+      }
+
+      matches.forEach(function(item) {
+        var option = document.createElement('button');
+        option.type = 'button';
+        option.className = 'list-group-item list-group-item-action';
+        option.setAttribute('role', 'option');
+        option.textContent = item.laboratorio;
+        option.addEventListener('click', function() {
+          laboratorioSearch.value = item.laboratorio;
+          laboratorioValue.value = item.laboratorio;
+          laboratorioResults.innerHTML = '';
+          laboratorioResults.classList.add('d-none');
+          laboratorioSearch.setAttribute('aria-expanded', 'false');
+          laboratorioSearchHint.textContent = 'Laboratorio seleccionado.';
+          syncState();
+          laboratorioSearch.focus();
+        });
+        laboratorioResults.appendChild(option);
+      });
+
+      laboratorioResults.classList.remove('d-none');
+      laboratorioSearch.setAttribute('aria-expanded', 'true');
+      laboratorioSearchHint.textContent =
+        matches.length + ' coincidencia' + (matches.length === 1 ? '' : 's') + '. Selecciona una.';
+      return matches;
     }
 
     async function loadFacultades() {
@@ -109,8 +200,15 @@
           if (facultadSelect.value === selectedFacultad) {
             await loadLaboratorios(selectedFacultad);
             if (selectedLaboratorio) {
-              laboratorioSelect.value = selectedLaboratorio;
-              if (autoConsultar && laboratorioSelect.value === selectedLaboratorio) {
+              var selectedMatch = laboratoriosDisponibles.find(function(item) {
+                return item.laboratorio === selectedLaboratorio;
+              });
+              if (selectedMatch) {
+                laboratorioSearch.value = selectedMatch.laboratorio;
+                laboratorioValue.value = selectedMatch.laboratorio;
+                laboratorioSearchHint.textContent = 'Laboratorio seleccionado.';
+              }
+              if (autoConsultar && selectedMatch) {
                 window.requestAnimationFrame(function() {
                   form.requestSubmit();
                 });
@@ -126,37 +224,80 @@
     }
 
     async function loadLaboratorios(facultad) {
-      laboratorioSelect.innerHTML = '<option value="">Cargando laboratorios...</option>';
-      laboratorioSelect.disabled = true;
+      laboratoriosDisponibles = [];
+      laboratorioSearch.value = '';
+      laboratorioValue.value = '';
+      laboratorioSearch.disabled = true;
+      laboratorioResults.innerHTML = '';
+      laboratorioResults.classList.add('d-none');
+      laboratorioSearchHint.textContent = 'Cargando laboratorios...';
+      syncState();
 
       try {
         var response = await fetch('/milab/prestamos/api/laboratorios/' + encodeURIComponent(facultad));
         var data = await response.json();
 
-        laboratorioSelect.innerHTML = '<option value="">Selecciona un laboratorio...</option>';
-
         if (!data.success || !Array.isArray(data.laboratorios) || !data.laboratorios.length) {
-          laboratorioSelect.innerHTML = '<option value="">No hay laboratorios disponibles</option>';
+          laboratorioSearchHint.textContent = 'No hay laboratorios disponibles para esta facultad.';
           syncState();
           return;
         }
 
-        data.laboratorios.forEach(function(item) {
-          var option = document.createElement('option');
-          option.value = item.laboratorio;
-          option.textContent = item.laboratorio;
-          laboratorioSelect.appendChild(option);
-        });
+        laboratoriosDisponibles = data.laboratorios;
+        laboratorioSearchHint.textContent = 'Escribe al menos 3 caracteres para buscar laboratorios.';
       } catch (error) {
-        laboratorioSelect.innerHTML = '<option value="">No fue posible cargar laboratorios</option>';
+        laboratorioSearchHint.textContent = 'No fue posible cargar laboratorios. Intenta nuevamente.';
       }
 
       syncState();
     }
 
+    laboratorioSearch.addEventListener('input', function() {
+      laboratorioValue.value = '';
+      renderLaboratorioMatches();
+      syncState();
+    });
+
+    laboratorioSearch.addEventListener('keydown', function(event) {
+      if (event.key === 'Escape') {
+        laboratorioResults.classList.add('d-none');
+        laboratorioSearch.setAttribute('aria-expanded', 'false');
+        return;
+      }
+      var firstOption = laboratorioResults.querySelector('[role="option"]');
+      if (event.key === 'Enter' && firstOption) {
+        event.preventDefault();
+        firstOption.click();
+      } else if (event.key === 'ArrowDown' && firstOption) {
+        event.preventDefault();
+        firstOption.focus();
+      }
+    });
+
+    laboratorioResults.addEventListener('keydown', function(event) {
+      var option = event.target.closest('[role="option"]');
+      if (!option) return;
+      if (event.key === 'ArrowDown' && option.nextElementSibling) {
+        event.preventDefault();
+        option.nextElementSibling.focus();
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (option.previousElementSibling) option.previousElementSibling.focus();
+        else laboratorioSearch.focus();
+      } else if (event.key === 'Escape') {
+        laboratorioResults.classList.add('d-none');
+        laboratorioSearch.setAttribute('aria-expanded', 'false');
+        laboratorioSearch.focus();
+      }
+    });
+
     facultadSelect.addEventListener('change', function() {
-      laboratorioSelect.innerHTML = '<option value="">Selecciona primero una facultad...</option>';
-      laboratorioSelect.value = '';
+      laboratorioSearch.value = '';
+      laboratorioValue.value = '';
+      laboratoriosDisponibles = [];
+      laboratorioSearchHint.textContent = 'Selecciona primero una facultad.';
+      laboratorioResults.innerHTML = '';
+      laboratorioResults.classList.add('d-none');
 
       if (facultadSelect.value) {
         loadLaboratorios(facultadSelect.value);
@@ -164,8 +305,6 @@
         syncState();
       }
     });
-
-    laboratorioSelect.addEventListener('change', syncState);
 
     form.addEventListener('submit', function(event) {
       if (!form.checkValidity()) {
