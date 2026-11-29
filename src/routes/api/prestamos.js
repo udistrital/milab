@@ -11471,9 +11471,39 @@ async function buildEquipmentLoanAvailability(equipmentId) {
   return {
     equipo: normalizeEquipmentForView(equipment),
     horariosDisponibles,
+    busyIntervalsByDate,
     reglasPrestamo,
     usaHorariosConfigurados: configuredSchedules.length > 0,
   };
+}
+
+function findEquipmentSlotCoveringWindow(availability, date, startTime, endTime) {
+  const matchingSlots = (availability.horariosDisponibles || [])
+    .filter((slot) => slot.fecha === date && slot.horaInicio < endTime && slot.horaFin > startTime)
+    .sort((left, right) => left.horaInicio.localeCompare(right.horaInicio));
+  let coveredUntil = startTime;
+
+  for (const slot of matchingSlots) {
+    if (slot.horaInicio > coveredUntil || !slot.disponible) {
+      return null;
+    }
+
+    if (slot.horaFin > coveredUntil) {
+      coveredUntil = slot.horaFin;
+    }
+    if (coveredUntil >= endTime) {
+      return slot;
+    }
+  }
+
+  return null;
+}
+
+function hasEquipmentRequestConflict(availability, date, startTime, endTime) {
+  const intervals = availability.busyIntervalsByDate?.get(date) || [];
+  return intervals.some(
+    (interval) => startTime < interval.hora_fin && endTime > interval.hora_inicio
+  );
 }
 
 async function fetchInventoryItem(id) {
@@ -12996,31 +13026,28 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
           });
         }
 
-        let equipmentSlot = equipmentLoan.horariosDisponibles.find(
-          (slot) =>
-            slot.fecha === classSchedule.fecha_clase &&
-            slot.horaInicio <= classSchedule.hora_inicio &&
-            slot.horaFin >= classSchedule.hora_fin
+        let equipmentSlot = findEquipmentSlotCoveringWindow(
+          equipmentLoan,
+          classSchedule.fecha_clase,
+          classSchedule.hora_inicio,
+          classSchedule.hora_fin
         );
         if (
           !equipmentSlot &&
           !equipmentLoan.usaHorariosConfigurados &&
-          classSchedule.fecha_clase === classWeek.today
+          !hasEquipmentRequestConflict(
+            equipmentLoan,
+            classSchedule.fecha_clase,
+            classSchedule.hora_inicio,
+            classSchedule.hora_fin
+          )
         ) {
-          const weekDay = new Date(`${classSchedule.fecha_clase}T12:00:00Z`).getUTCDay();
-          const defaultEnd = weekDay === 6 ? '12:00' : weekDay === 0 ? '00:00' : '17:00';
-          if (
-            weekDay !== 0 &&
-            classSchedule.hora_inicio >= '08:00' &&
-            classSchedule.hora_fin <= defaultEnd
-          ) {
-            equipmentSlot = {
-              fecha: classSchedule.fecha_clase,
-              horaInicio: classSchedule.hora_inicio,
-              horaFin: classSchedule.hora_fin,
-              disponible: true,
-            };
-          }
+          equipmentSlot = {
+            fecha: classSchedule.fecha_clase,
+            horaInicio: classSchedule.hora_inicio,
+            horaFin: classSchedule.hora_fin,
+            disponible: true,
+          };
         }
         if (!equipmentSlot || !equipmentSlot.disponible) {
           return res.status(409).json({

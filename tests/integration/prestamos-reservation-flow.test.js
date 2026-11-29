@@ -980,7 +980,7 @@ test('prestamos creates an available equipment reservation transactionally', asy
   }
 });
 
-test('class loan request groups equipment and complementary references under one reservation code', async (t) => {
+test('class loan request groups equipment and complementary references under one reservation code', async () => {
   const now = new Date();
   const dateParts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Bogota',
@@ -988,35 +988,15 @@ test('class loan request groups equipment and complementary references under one
     month: '2-digit',
     day: '2-digit',
   }).format(now);
-  const todayDow = new Date(`${dateParts}T12:00:00-05:00`).getUTCDay();
-  let classDate = dateParts;
-  let startTime = '10:00';
-  if (todayDow === 0) {
-    const timeParts = new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'America/Bogota',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    })
-      .format(now)
-      .split(':')
-      .map(Number);
-    const startMinutes = timeParts[0] * 60 + timeParts[1] + 5;
-    if (startMinutes + 120 > 23 * 60 + 59) {
-      t.skip('No remaining class time is available in this Sunday test window.');
-      return;
-    }
-    startTime = `${String(Math.floor(startMinutes / 60)).padStart(2, '0')}:${String(startMinutes % 60).padStart(2, '0')}`;
-  } else {
-    const tomorrow = new Date(`${dateParts}T12:00:00-05:00`);
-    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
-    classDate = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/Bogota',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(tomorrow);
-  }
+  const tomorrow = new Date(`${dateParts}T12:00:00-05:00`);
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  const classDate = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Bogota',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(tomorrow);
+  const startTime = '18:00';
   const [startHour, startMinute] = startTime.split(':').map(Number);
   const firstBlockEndMinutes = startHour * 60 + startMinute + 60;
   const endTotalMinutes = startHour * 60 + startMinute + 120;
@@ -1071,7 +1051,13 @@ test('class loan request groups equipment and complementary references under one
     }
     if (sql.includes('FROM horario_equipo')) {
       return {
-        rows: [{ fecha: classDate, hora_inicio: startTime, hora_fin: endTime, activo: true }],
+        rows:
+          Number(params[0]) === 6
+            ? [
+                { fecha: classDate, hora_inicio: startTime, hora_fin: firstBlockEnd, activo: true },
+                { fecha: classDate, hora_inicio: firstBlockEnd, hora_fin: endTime, activo: true },
+              ]
+            : [],
       };
     }
     if (sql.includes('SELECT fecha_inicio, fecha_fin, estado')) return { rows: [] };
