@@ -10235,7 +10235,7 @@ function getCurrentLoanWeekRange(now = new Date()) {
   const monday = new Date(Date.UTC(year, month - 1, day));
   monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
   const sunday = new Date(monday);
-  sunday.setUTCDate(sunday.getUTCDate() + 6);
+  sunday.setUTCDate(sunday.getUTCDate() + 13);
   return {
     today,
     start: monday.toISOString().slice(0, 10),
@@ -10250,8 +10250,12 @@ async function fetchClassSchedulesForWeek(ualId) {
   const docenteSelect = columns.has('docente') ? 'hs.docente' : 'NULL::text AS docente';
   const result = await pool.query(
     `
-      WITH week AS (
-        SELECT $2::date AS week_start, $3::date AS week_end
+      WITH date_range AS (
+        SELECT $2::date AS range_start, $3::date AS range_end
+      ),
+      schedule_dates AS (
+        SELECT generate_series(range_start, range_end, INTERVAL '1 day')::date AS schedule_date
+        FROM date_range
       )
       SELECT
         hs.id,
@@ -10261,8 +10265,7 @@ async function fetchClassSchedulesForWeek(ualId) {
         hs.fecha,
         COALESCE(
           hs.fecha,
-          week.week_start +
-            ((hs.dia_semana - EXTRACT(DOW FROM week.week_start)::int + 7) % 7)
+          schedule_dates.schedule_date
         )::date AS fecha_clase,
         hs.hora_inicio::text AS hora_inicio,
         hs.hora_fin::text AS hora_fin,
@@ -10270,27 +10273,29 @@ async function fetchClassSchedulesForWeek(ualId) {
         ${docenteSelect}
       FROM horario_sala hs
       JOIN sala s ON s.id = hs.sala_id
-      CROSS JOIN week
+      LEFT JOIN schedule_dates ON (
+        hs.fecha IS NOT NULL AND hs.fecha = schedule_dates.schedule_date
+      ) OR (
+        hs.fecha IS NULL
+        AND hs.dia_semana = EXTRACT(DOW FROM schedule_dates.schedule_date)::int
+      )
       WHERE s.ual_id = $1
         AND s.activo = TRUE
         AND hs.activo = TRUE
         AND hs.tipo_practica = 'docente'
         AND (
-          hs.fecha BETWEEN week.week_start AND week.week_end
+          hs.fecha BETWEEN $2::date AND $3::date
           OR hs.fecha IS NULL
         )
+        AND (hs.fecha IS NOT NULL OR schedule_dates.schedule_date IS NOT NULL)
         AND (
           hs.fecha IS NOT NULL
-          OR (
-            hs.dia_semana IS NOT NULL
-            AND NOT EXISTS (
-              SELECT 1
-              FROM horario_sala override
-              WHERE override.sala_id = hs.sala_id
-                AND override.fecha = week.week_start +
-                  ((hs.dia_semana - EXTRACT(DOW FROM week.week_start)::int + 7) % 7)
-                AND override.activo = FALSE
-            )
+          OR NOT EXISTS (
+            SELECT 1
+            FROM horario_sala override
+            WHERE override.sala_id = hs.sala_id
+              AND override.fecha = schedule_dates.schedule_date
+              AND override.activo = FALSE
           )
         )
       ORDER BY fecha_clase ASC, hs.hora_inicio ASC, s.nombre ASC

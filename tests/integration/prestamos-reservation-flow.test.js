@@ -1153,6 +1153,13 @@ test('class loan request groups equipment and complementary references under one
     assert.match(response.body.codigo_reserva, /^MILAB-[A-F0-9]{8}-[A-F0-9]{3}$/);
     assert.equal(response.body.elementos_solicitados.equipos.length, 2);
     assert.equal(response.body.elementos_solicitados.complementarios[0].nombre, 'Cable HDMI');
+    const classScheduleQuery = poolCalls.find(({ sql }) => sql.includes('FROM horario_sala hs'));
+    assert.ok(classScheduleQuery.sql.includes('generate_series'));
+    const rangeDays =
+      (new Date(`${classScheduleQuery.params[2]}T00:00:00Z`) -
+        new Date(`${classScheduleQuery.params[1]}T00:00:00Z`)) /
+      (24 * 60 * 60 * 1000);
+    assert.equal(rangeDays, 13);
     const inserts = transactionCalls.filter(({ sql }) =>
       sql.includes('INSERT INTO solicitud_prestamo')
     );

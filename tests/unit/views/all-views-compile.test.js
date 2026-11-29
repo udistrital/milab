@@ -109,6 +109,15 @@ test('class loan view renders the weekly class calendar and complementary refere
         asignatura: 'Física',
         docente: 'Docente Demo',
       },
+      {
+        id: 43,
+        fecha_clase: '3000-01-07',
+        hora_inicio: '11:00',
+        hora_fin: '13:00',
+        sala_nombre: 'Sala 1',
+        asignatura: 'Química',
+        docente: 'Docente Demo',
+      },
     ],
     classWeekStart: '2999-12-28',
     classWeekEnd: '2999-12-31',
@@ -121,7 +130,13 @@ test('class loan view renders the weekly class calendar and complementary refere
   });
 
   assert.match(html, /Solicitud agrupada para una clase/);
+  assert.match(html, /esta semana y la siguiente/);
+  assert.doesNotMatch(
+    html,
+    /Modalidad seleccionada: <strong>Préstamo de equipos en clase · Dentro de la universidad<\/strong>/
+  );
   assert.match(html, /data-class-id="42"/);
+  assert.match(html, /data-class-id="43"/);
   assert.match(html, /data-item-kind="equipo"/);
   assert.match(html, /data-item-kind="complementario"/);
   assert.match(html, /sin reserva de existencias/);
