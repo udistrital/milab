@@ -223,9 +223,12 @@
           <input type="hidden" id="solicitudHorarioSalaId">
           <div class="mb-3">
             <label for="solicitudItemSearch" class="form-label fw-semibold">Equipos e inventario complementario *</label>
-            <input type="search" class="form-control" id="solicitudItemSearch" placeholder="Busca por nombre o código">
+            <input type="search" class="form-control" id="solicitudItemSearch" placeholder="Escribe 3 caracteres o más">
             <div class="form-text">Selecciona al menos un equipo prestable. Los complementarios se agregarán como referencia, sin reservar existencias.</div>
-            <div class="list-group mt-2" id="solicitudItemResults">
+            <div class="small text-light-emphasis mt-2" id="solicitudItemSearchHint" role="status" aria-live="polite">
+              Escribe al menos 3 caracteres para buscar.
+            </div>
+            <div class="list-group mt-2 d-none" id="solicitudItemResults">
               <% (equipos || []).forEach(function(equipo) { %>
                 <button
                   type="button"
@@ -488,6 +491,7 @@
     var classCalendar = document.getElementById('solicitudClassCalendar');
     var classItemSearch = document.getElementById('solicitudItemSearch');
     var classItemResults = document.getElementById('solicitudItemResults');
+    var classItemSearchHint = document.getElementById('solicitudItemSearchHint');
     var selectedItemsElement = document.getElementById('solicitudSelectedItems');
     var selectedEquipmentIds = [];
     var selectedComplementaryIds = [];
@@ -497,6 +501,7 @@
     var ambitoOptions = document.getElementById('solicitudAmbitoOpciones');
     var ambitoMessage = document.getElementById('solicitudAmbitoMensaje');
     var tipoPrestamoInicial = <%- JSON.stringify(tipoPrestamoInicial || 'libre') %>;
+    var shouldAutoOpenClassRequest = <%- JSON.stringify(tipoPrestamoInicial === 'clase' && Boolean(classSchedules?.length)) %>;
     var ambitoPrestamoInicial = <%- JSON.stringify(ambitoPrestamoInicial || '') %>;
     var categoriaInput = document.getElementById('solicitudCategoria');
     var justificacionInput = document.getElementById('solicitudJustificacion');
@@ -1017,6 +1022,49 @@
       });
     }
 
+    function normalizeClassItemSearch(value) {
+      return String(value || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLocaleLowerCase()
+        .trim();
+    }
+
+    function filterClassItems() {
+      if (!classItemSearch || !classItemResults || !classItemSearchHint) return;
+
+      var query = normalizeClassItemSearch(classItemSearch.value);
+      var options = classItemResults.querySelectorAll('.js-class-item-option');
+      if (query.length < 3) {
+        options.forEach(function(option) {
+          option.classList.add('d-none');
+        });
+        classItemResults.classList.add('d-none');
+        classItemSearchHint.textContent = 'Escribe al menos 3 caracteres para buscar.';
+        return;
+      }
+
+      var matchCount = 0;
+      options.forEach(function(option) {
+        var id = option.getAttribute('data-item-id');
+        var selectedIds =
+          option.getAttribute('data-item-kind') === 'equipo'
+            ? selectedEquipmentIds
+            : selectedComplementaryIds;
+        var isSelected = selectedIds.indexOf(id) >= 0;
+        var matches = normalizeClassItemSearch(option.getAttribute('data-item-search')).includes(
+          query
+        );
+        option.classList.toggle('d-none', isSelected || !matches);
+        if (!isSelected && matches) matchCount += 1;
+      });
+
+      classItemResults.classList.toggle('d-none', matchCount === 0);
+      classItemSearchHint.textContent = matchCount
+        ? `${matchCount} coincidencia${matchCount === 1 ? '' : 's'} disponible${matchCount === 1 ? '' : 's'}.`
+        : 'No hay coincidencias disponibles con esos caracteres.';
+    }
+
     if (classCalendar) {
       classCalendar.addEventListener('click', function(event) {
         var button = event.target.closest('.js-class-schedule');
@@ -1057,17 +1105,7 @@
     }
 
     if (classItemSearch && classItemResults) {
-      classItemSearch.addEventListener('input', function() {
-        var query = String(classItemSearch.value || '').trim().toLocaleLowerCase();
-        classItemResults.querySelectorAll('.js-class-item-option').forEach(function(option) {
-          var alreadySelected = option.classList.contains('d-none') &&
-            (selectedEquipmentIds.indexOf(option.getAttribute('data-item-id')) >= 0 ||
-              selectedComplementaryIds.indexOf(option.getAttribute('data-item-id')) >= 0);
-          var matches = String(option.getAttribute('data-item-search') || '').includes(query);
-          option.classList.toggle('d-none', alreadySelected || !matches);
-        });
-      });
-
+      classItemSearch.addEventListener('input', filterClassItems);
       classItemResults.addEventListener('click', function(event) {
         var option = event.target.closest('.js-class-item-option');
         if (!option) return;
@@ -1077,7 +1115,7 @@
           : selectedComplementaryIds;
         if (collection.indexOf(id) >= 0) return;
         collection.push(id);
-        option.classList.add('d-none');
+        filterClassItems();
         renderSelectedClassItems();
         updateSubmitAvailability();
       });
@@ -1093,11 +1131,7 @@
           : selectedComplementaryIds;
         var index = collection.indexOf(id);
         if (index >= 0) collection.splice(index, 1);
-        var option = classItemResults.querySelector(
-          '.js-class-item-option[data-item-kind="' + remove.getAttribute('data-item-kind') +
-            '"][data-item-id="' + id + '"]'
-        );
-        if (option) option.classList.remove('d-none');
+        filterClassItems();
         renderSelectedClassItems();
         updateSubmitAvailability();
       });
@@ -1116,11 +1150,7 @@
         selectedEquipmentIds = [];
         selectedComplementaryIds = [];
         if (classItemSearch) classItemSearch.value = '';
-        if (classItemResults) {
-          classItemResults.querySelectorAll('.js-class-item-option').forEach(function(option) {
-            option.classList.remove('d-none');
-          });
-        }
+        filterClassItems();
         renderSelectedClassItems();
         if (categoriaInput) categoriaInput.value = '';
         if (justificacionInput) justificacionInput.value = '';
@@ -1370,6 +1400,10 @@
 
     updateTypedSignaturePreview();
     updateSubmitAvailability();
+    filterClassItems();
+    if (shouldAutoOpenClassRequest && openClassRequestButton) {
+      openClassRequestButton.click();
+    }
   })();
 </script>
 

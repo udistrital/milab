@@ -141,5 +141,9 @@ test('class loan view renders the weekly class calendar and complementary refere
   assert.match(html, /data-class-id="43"/);
   assert.match(html, /data-item-kind="equipo"/);
   assert.match(html, /data-item-kind="complementario"/);
+  assert.match(html, /placeholder="Escribe 3 caracteres o más"/);
+  assert.match(html, /class="list-group mt-2 d-none" id="solicitudItemResults"/);
+  assert.match(html, /var shouldAutoOpenClassRequest = true/);
+  assert.match(html, /openClassRequestButton\.click\(\)/);
   assert.match(html, /sin reserva de existencias/);
 });
