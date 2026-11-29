@@ -1362,6 +1362,15 @@ test('prestamos completes the approval, delivery, and return lifecycle transacti
     assert.equal(returned.body.success, true);
     assert.equal(database.getLoanState(), 'finalizado');
     assert.equal(database.getEquipmentState(), 'disponible');
+    const returnDeliveryInsert = database.events.find(
+      ({ source, sql }) =>
+        source === 'transaction' &&
+        sql.includes('insert into entrega_equipo') &&
+        sql.includes('fecha_devolucion_real')
+    );
+    assert.ok(returnDeliveryInsert);
+    assert.match(returnDeliveryInsert.sql, /firma_digital/);
+    assert.equal(returnDeliveryInsert.params[6], 'Acepto el reglamento');
 
     const transactions = database.events
       .filter(

@@ -15758,6 +15758,16 @@ router.post(
         });
       }
 
+      const signature = sanitizeText(solicitud.firma_digital);
+      if (!signature) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message:
+            'La solicitud no tiene una firma digital registrada; no es posible completar la devolución.',
+        });
+      }
+
       const deliveryFormat = sanitizeJsonObject(solicitud.formato_payload) || {};
       const additionalEquipmentIds = Array.isArray(deliveryFormat.entrega_equipos_adicionales)
         ? deliveryFormat.entrega_equipos_adicionales
@@ -15810,6 +15820,7 @@ router.post(
             fecha_devolucion_real,
             condicion_devolucion,
             lista_componentes,
+            firma_digital,
             fecha_modificacion
           )
           VALUES (
@@ -15820,6 +15831,7 @@ router.post(
             CURRENT_TIMESTAMP,
             $5,
             $6,
+            $7,
             CURRENT_TIMESTAMP
           )
           ON CONFLICT (solicitud_prestamo_id) DO UPDATE
@@ -15838,6 +15850,7 @@ router.post(
           solicitud.condicion_entrega || 'Sin registro previo de entrega',
           payload.condicion_devolucion,
           JSON.stringify(payload.lista_componentes),
+          signature,
         ]
       );
 
