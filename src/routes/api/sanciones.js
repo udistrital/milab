@@ -89,7 +89,6 @@ router.get('/mis-sanciones', requireStudent, async (req, res) => {
     return res.render('home/mis_sanciones', {
       sanctions: result.rows,
       feedback: takeFeedback(req),
-      openClaimForm: req.query.accion === 'reclamar',
     });
   } catch (error) {
     return renderError(req, res, error);

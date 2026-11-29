@@ -106,14 +106,6 @@
         reassignForm.action = `/milab/api/sanciones/reclamaciones/${encodeURIComponent(claim.id)}/reasignar`;
       }
     });
-
-    if (document.querySelector('[data-open-claim="true"]')) {
-      const claimTrigger = document.querySelector('[data-claim-action="claim"]');
-      const BootstrapModal = document.defaultView?.bootstrap?.Modal;
-      if (claimTrigger && BootstrapModal) {
-        BootstrapModal.getOrCreateInstance(modal).show(claimTrigger);
-      }
-    }
   }
 
   const detailModal = document.getElementById('detalleSancionModal');

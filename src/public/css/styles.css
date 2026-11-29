@@ -2304,7 +2304,7 @@ body.app-shell .app-home-student-dashboard {
 }
 
 body.app-shell .app-home-student-dashboard-heading h2 {
-  margin: 0.18rem 0 0.3rem;
+  margin: 0 0 0.3rem;
   font-family: var(--app-font-display);
   font-size: clamp(1.25rem, 2vw, 1.6rem);
   font-weight: 800;
@@ -2348,10 +2348,6 @@ body.app-shell .app-home-student-card {
 
 body.app-shell .app-home-student-card--requests {
   --student-card-accent: #16835d;
-}
-
-body.app-shell .app-home-student-card--claims {
-  --student-card-accent: #9a6a0a;
 }
 
 body.app-shell .app-home-student-card--sanctions {

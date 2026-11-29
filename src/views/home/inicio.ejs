@@ -45,15 +45,8 @@
       tone: 'requests',
     },
     {
-      label: 'Reclamaciones',
-      description: 'Presenta una reclamación sobre una sanción.',
-      href: '/milab/api/sanciones/mis-sanciones?accion=reclamar',
-      image: '/milab/public/img/student-dashboard-claims.svg',
-      tone: 'claims',
-    },
-    {
-      label: 'Multas',
-      description: 'Revisa las sanciones registradas a tu nombre.',
+      label: 'Multas y reclamaciones',
+      description: 'Consulta tus sanciones y gestiona las reclamaciones.',
       href: '/milab/api/sanciones/mis-sanciones',
       image: '/milab/public/img/student-dashboard-sanctions.svg',
       tone: 'sanctions',
@@ -88,7 +81,6 @@
   <% if (isStudent) { %>
     <section class="app-home-student-dashboard" aria-labelledby="studentDashboardTitle">
       <div class="app-home-student-dashboard-heading">
-        <p class="app-home-welcome-kicker">Mi MILab</p>
         <h2 id="studentDashboardTitle">¿Qué necesitas hacer?</h2>
         <p>Accede rápidamente a tus préstamos, solicitudes y sanciones.</p>
       </div>

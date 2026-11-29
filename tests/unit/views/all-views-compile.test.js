@@ -45,7 +45,7 @@ test('loan option view renders without equipment-selection locals', () => {
   assert.match(html, /href="\/milab\/inicio"/);
 });
 
-test('student home renders the four requested dashboard shortcuts', () => {
+test('student home renders the three requested dashboard shortcuts', () => {
   const templatePath = path.join(viewsPath, 'home/inicio.ejs');
   const template = fs
     .readFileSync(templatePath, 'utf8')
@@ -66,12 +66,11 @@ test('student home renders the four requested dashboard shortcuts', () => {
   assert.match(html, /Solicitar un préstamo/);
   assert.match(html, /href="\/milab\/prestamos\/solicitar"/);
   assert.match(html, /href="\/milab\/prestamos\/mis-solicitudes"/);
-  assert.match(html, /href="\/milab\/api\/sanciones\/mis-sanciones\?accion=reclamar"/);
+  assert.match(html, /Multas y reclamaciones/);
   assert.match(html, /href="\/milab\/api\/sanciones\/mis-sanciones"/);
   for (const image of [
     'student-dashboard-loan.svg',
     'student-dashboard-requests.svg',
-    'student-dashboard-claims.svg',
     'student-dashboard-sanctions.svg',
   ]) {
     assert.match(html, new RegExp(`/milab/public/img/${image}`));
@@ -79,6 +78,6 @@ test('student home renders the four requested dashboard shortcuts', () => {
   }
   assert.equal(
     (html.match(/class="app-home-student-card app-home-student-card--/g) || []).length,
-    4
+    3
   );
 });
