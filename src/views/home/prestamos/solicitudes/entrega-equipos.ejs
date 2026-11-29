@@ -34,7 +34,7 @@
         <div class="alert alert-info">Tu perfil solo tiene acceso de consulta en esta vista.</div>
       <% } %>
       <form id="entregaSolicitudesFilters" class="row g-3 align-items-end mb-4">
-        <div class="col-md-6">
+        <div class="col-md-5">
           <label for="filtroCodigoEstudianteEntrega" class="form-label">Código del estudiante</label>
           <input
             type="search"
@@ -45,9 +45,17 @@
           >
         </div>
         <div class="col-md-3">
+          <label for="filtroEstadoEntrega" class="form-label">Estado</label>
+          <select class="form-select" id="filtroEstadoEntrega">
+            <option value="">Todos los estados</option>
+            <option value="aprobado">Aprobado</option>
+            <option value="activo">Activo</option>
+          </select>
+        </div>
+        <div class="col-md-2">
           <button type="submit" class="btn btn-primary w-100"><i class="bi bi-search"></i> Buscar</button>
         </div>
-        <div class="col-md-3">
+        <div class="col-md-2">
           <button type="button" class="btn btn-outline-secondary w-100" id="limpiarFiltroCodigoEntrega">Limpiar</button>
         </div>
       </form>
@@ -68,7 +76,10 @@
             <% if (solicitudes && solicitudes.length > 0) { %>
               <% solicitudes.forEach(function(item) { %>
                 <% const requiresInventoryIdentifier = !['complementario', 'reactivo'].includes(String(item.tipo_inventario || '').toLowerCase()); %>
-                <tr data-student-code="<%= [item.usuario_codigo, item.usuario_documento].filter(Boolean).join(' ') %>">
+                <tr
+                  data-student-code="<%= [item.usuario_codigo, item.usuario_documento].filter(Boolean).join(' ') %>"
+                  data-request-status="<%= item.estado || '' %>"
+                >
                   <td class="text-nowrap">
                     <div class="fw-semibold">#<%= item.id %></div>
                     <div class="small text-light-emphasis"><%= item.fecha_creacion ? new Date(item.fecha_creacion).toLocaleDateString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></div>
@@ -484,6 +495,7 @@
     var incidenciaSubmitBtn = document.getElementById('incidenciaSubmitBtn');
     var filtersForm = document.getElementById('entregaSolicitudesFilters');
     var studentCodeFilter = document.getElementById('filtroCodigoEstudianteEntrega');
+    var statusFilter = document.getElementById('filtroEstadoEntrega');
     var clearFiltersButton = document.getElementById('limpiarFiltroCodigoEntrega');
     var requestRows = Array.from(
       document.querySelectorAll('#entregaSolicitudesTableBody tr[data-student-code]')
@@ -491,13 +503,17 @@
     var visibleCount = document.getElementById('entregaSolicitudesVisibleCount');
     var noResultsRow = document.getElementById('entregaSolicitudesNoResults');
 
-    function applyStudentCodeFilter(event) {
+    function applyRequestFilters(event) {
       if (event) event.preventDefault();
       var studentCode = studentCodeFilter ? studentCodeFilter.value.trim().toLocaleLowerCase() : '';
+      var selectedStatus = statusFilter ? statusFilter.value : '';
       var matchingCount = 0;
 
       requestRows.forEach(function(row) {
-        var matches = !studentCode || (row.dataset.studentCode || '').toLocaleLowerCase().includes(studentCode);
+        var matchesStudent =
+          !studentCode || (row.dataset.studentCode || '').toLocaleLowerCase().includes(studentCode);
+        var matchesStatus = !selectedStatus || row.dataset.requestStatus === selectedStatus;
+        var matches = matchesStudent && matchesStatus;
         row.hidden = !matches;
         if (matches) matchingCount += 1;
       });
@@ -506,14 +522,15 @@
       if (noResultsRow && requestRows.length > 0) noResultsRow.hidden = matchingCount > 0;
     }
 
-    if (filtersForm && studentCodeFilter) {
-      filtersForm.addEventListener('submit', applyStudentCodeFilter);
-      studentCodeFilter.addEventListener('input', applyStudentCodeFilter);
+    if (filtersForm && studentCodeFilter && statusFilter) {
+      filtersForm.addEventListener('submit', applyRequestFilters);
+      studentCodeFilter.addEventListener('input', applyRequestFilters);
+      statusFilter.addEventListener('change', applyRequestFilters);
     }
     if (clearFiltersButton && filtersForm) {
       clearFiltersButton.addEventListener('click', function() {
         filtersForm.reset();
-        applyStudentCodeFilter();
+        applyRequestFilters();
       });
     }
 

@@ -978,6 +978,44 @@ test('hojas-vida ver view shows a loaned asset as blocked until return', async (
   assert.match(html, /En préstamo; bloqueado hasta su devolución/);
 });
 
+test('student loan requests render a status filter and per-request detail action', async () => {
+  const html = await renderView(
+    'src/views/home/prestamos/solicitudes/mis-solicitudes.ejs',
+    buildBaseViewLocals({
+      solicitudes: [
+        {
+          id: 303,
+          estado: 'finalizado',
+          fecha_creacion: '2026-11-29T10:00:00Z',
+          fecha_inicio: '2026-12-01T10:00:00Z',
+          fecha_fin: '2026-12-01T12:00:00Z',
+          equipo_nombre: 'Microscopio',
+          equipo_codigo: 'EQ-303',
+          equipo_descripcion: 'Microscopio óptico',
+          laboratorio: 'Laboratorio de Física',
+          facultad: 'Facultad de Ciencias',
+          tipo_prestamo_label: 'Préstamo regular',
+          ambito_prestamo: 'interno',
+          justificacion_academica: 'Práctica de laboratorio',
+          solicitud_grupo: null,
+        },
+      ],
+      ultimaHoraSolicitudes: [],
+      successMessage: '',
+      errorMessage: '',
+    })
+  );
+
+  assert.match(html, /id="filtroEstadoSolicitud"/);
+  assert.match(html, /option value="completado"/);
+  assert.match(html, /data-request-status="completado"/);
+  assert.match(html, /data-bs-target="#detalleMiSolicitud-303"/);
+  assert.match(html, /Detalle de solicitud #303/);
+  assert.match(html, /Microscopio óptico/);
+  assert.match(html, /Práctica de laboratorio/);
+  assert.match(html, /row\.dataset\.requestStatus === selectedStatus/);
+});
+
 test('loan delivery page renders a filterable list and complete request details', async () => {
   const html = await renderView(
     'src/views/home/prestamos/solicitudes/entrega-equipos.ejs',
@@ -1020,7 +1058,12 @@ test('loan delivery page renders a filterable list and complete request details'
   );
 
   assert.match(html, /filtroCodigoEstudianteEntrega/);
+  assert.match(html, /filtroEstadoEntrega/);
+  assert.match(html, /option value="aprobado">Aprobado/);
+  assert.match(html, /option value="activo">Activo/);
   assert.match(html, /data-student-code="2026001 10001"/);
+  assert.match(html, /data-request-status="aprobado"/);
+  assert.match(html, /matchesStudent && matchesStatus/);
   assert.match(html, /Ver detalle/);
   assert.match(html, /Detalle de solicitud #901/);
   assert.match(html, /Código institucional/);

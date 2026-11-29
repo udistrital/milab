@@ -84,12 +84,19 @@ test('loan management renders pending requests as a list with date and student-c
         tipo_prestamo_label: 'Préstamo de equipos en clase',
         solicitud_grupo: {
           codigo: 'RS-102',
-          clase: { asignatura: 'Física', sala: 'Sala 1', fecha: '2026-12-01' },
+          clase: {
+            asignatura: 'Física',
+            sala: 'Sala 1',
+            fecha: '2026-12-01',
+            docente: 'Docente Demo',
+            horaInicio: '14:00',
+            horaFin: '16:00',
+          },
           equipos: [{ nombre: 'Microscopio' }],
         },
       },
     ],
-    capabilities: { canApproveLoanRequests: true },
+    capabilities: { canApproveLoanRequests: true, canRejectLoanRequests: true },
     successMessage: '',
     errorMessage: '',
     csrfToken: 'test-token',
@@ -113,6 +120,11 @@ test('loan management renders pending requests as a list with date and student-c
   assert.match(html, /row\.dataset\.studentCode \|\| ''/);
   assert.match(html, /row\.dataset\.requestType === selectedType/);
   assert.match(html, /js-approve-request/);
+  assert.match(html, /js-open-reject-modal/);
+  assert.match(html, /Ver detalle/);
+  assert.match(html, /Detalle de solicitud #102/);
+  assert.match(html, /Docente Demo/);
+  assert.doesNotMatch(html, /\/reglamento-pdf|\/formato-pdf|js-assign-queue-last-minute/);
   assert.match(html, /No hay solicitudes pendientes que coincidan con los filtros/);
 });
 

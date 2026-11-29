@@ -2,7 +2,6 @@
 <% const capabilitiesData = capabilities || {}; %>
 <% const canApproveLoanRequests = !!capabilitiesData.canApproveLoanRequests; %>
 <% const canRejectLoanRequests = !!capabilitiesData.canRejectLoanRequests; %>
-<% const canAssignLastMinute = !!capabilitiesData.canAssignLastMinute; %>
 
 <main class="container app-page-shell">
   <section class="app-page-header">
@@ -30,7 +29,7 @@
     </div>
 
     <div class="card-body">
-      <% if (!canApproveLoanRequests && !canRejectLoanRequests && !canAssignLastMinute) { %>
+      <% if (!canApproveLoanRequests && !canRejectLoanRequests) { %>
         <div class="alert alert-info">
           Tu perfil tiene acceso de consulta sobre las solicitudes, pero no permisos para aprobar, rechazar o reasignar por ultima hora.
         </div>
@@ -153,26 +152,14 @@
                   </td>
                   <td>
                     <div class="d-flex flex-wrap gap-1">
-                      <a
-                        href="/milab/prestamos/solicitudes/<%= item.id %>/reglamento-pdf"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        class="btn btn-sm btn-outline-info"
-                        title="Ver reglamento firmado"
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-outline-primary"
+                        data-bs-toggle="modal"
+                        data-bs-target="#detalleGestionSolicitud-<%= item.id %>"
                       >
-                        <i class="bi bi-file-earmark-pdf"></i> Reglamento
-                      </a>
-                      <% if (item.solicitud_grupo) { %>
-                        <a
-                          href="/milab/prestamos/solicitudes/<%= item.id %>/formato-pdf"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          class="btn btn-sm btn-outline-secondary"
-                          title="Ver formato SIGUD"
-                        >
-                          <i class="bi bi-file-earmark-pdf"></i> SIGUD
-                        </a>
-                      <% } %>
+                        <i class="bi bi-eye"></i> Ver detalle
+                      </button>
                       <% if (item.estado === 'en_cola') { %>
                         <% if (item.cupo_libre && canApproveLoanRequests) { %>
                           <button
@@ -183,19 +170,9 @@
                           >
                             <i class="bi bi-check-circle"></i> Aprobar
                           </button>
-                        <% } else if (canAssignLastMinute && item.puede_ultima_hora && item.cola_id && item.solicitud_fuente_id) { %>
-                          <button
-                            type="button"
-                            class="btn btn-sm btn-warning js-assign-queue-last-minute"
-                            data-queue-id="<%= item.cola_id %>"
-                            data-source-request-id="<%= item.solicitud_fuente_id %>"
-                            data-submit-lock="true"
-                          >
-                            <i class="bi bi-lightning-charge"></i> Asignar
-                          </button>
-                        <% } else if (canApproveLoanRequests || canAssignLastMinute) { %>
-                          <button type="button" class="btn btn-sm btn-secondary" disabled title="Esperando cupo o ventana de última hora">
-                            <i class="bi bi-hourglass-split"></i> En espera
+                        <% } else if (canApproveLoanRequests) { %>
+                          <button type="button" class="btn btn-sm btn-success" disabled title="Esperando un cupo disponible">
+                            <i class="bi bi-hourglass-split"></i> Aprobar
                           </button>
                         <% } %>
                       <% } else if (canApproveLoanRequests) { %>
@@ -216,18 +193,10 @@
                           data-equipo="<%= item.equipo_nombre || '' %>"
                         >
                           <i class="bi bi-x-circle"></i>
-                          <%= item.estado === 'en_cola' ? 'Cancelar cola' : 'Rechazar' %>
+                          Rechazar
                         </button>
                       <% } %>
-                      <% if (!canApproveLoanRequests && !canRejectLoanRequests && !canAssignLastMinute) { %>
-                        <span class="small text-light-emphasis">Solo consulta</span>
-                      <% } %>
                     </div>
-                    <% if (item.justificacion_academica) { %>
-                      <div class="small text-light-emphasis mt-2" title="<%= item.justificacion_academica %>">
-                        <%= item.justificacion_academica %>
-                      </div>
-                    <% } %>
                   </td>
                 </tr>
               <% }) %>
@@ -246,6 +215,65 @@
       </div>
     </div>
   </section>
+
+  <% if (solicitudes && solicitudes.length > 0) { %>
+    <% solicitudes.forEach(function(item) { %>
+      <div class="modal fade" id="detalleGestionSolicitud-<%= item.id %>" tabindex="-1" aria-labelledby="detalleGestionSolicitudLabel-<%= item.id %>" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+          <div class="modal-content">
+            <div class="modal-header">
+              <div>
+                <h5 class="modal-title" id="detalleGestionSolicitudLabel-<%= item.id %>">Detalle de solicitud #<%= item.id %></h5>
+                <span class="badge <%= item.estado === 'en_cola' ? 'bg-warning text-dark' : 'bg-info text-dark' %>"><%= item.estado === 'en_cola' ? 'En cola' : 'Pendiente' %></span>
+              </div>
+              <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+              <h6>Estudiante</h6>
+              <dl class="row">
+                <dt class="col-sm-4">Nombre</dt><dd class="col-sm-8"><%= item.usuario_nombre || 'Estudiante' %></dd>
+                <dt class="col-sm-4">Código / documento</dt><dd class="col-sm-8"><%= item.usuario_documento || '-' %></dd>
+                <dt class="col-sm-4">Correo</dt><dd class="col-sm-8"><%= item.usuario_correo || '-' %></dd>
+              </dl>
+              <h6>Equipo y ubicación</h6>
+              <dl class="row">
+                <dt class="col-sm-4">Equipo</dt><dd class="col-sm-8"><%= item.equipo_nombre || 'Equipo' %></dd>
+                <dt class="col-sm-4">Código de inventario</dt><dd class="col-sm-8"><%= item.equipo_codigo || '-' %></dd>
+                <dt class="col-sm-4">Descripción</dt><dd class="col-sm-8"><%= item.equipo_descripcion || '-' %></dd>
+                <dt class="col-sm-4">Facultad</dt><dd class="col-sm-8"><%= item.facultad || '-' %></dd>
+                <dt class="col-sm-4">Laboratorio</dt><dd class="col-sm-8"><%= item.laboratorio || '-' %></dd>
+              </dl>
+              <% if (item.solicitud_grupo) { %>
+                <h6>Solicitud agrupada para clase</h6>
+                <dl class="row">
+                  <dt class="col-sm-4">Código de reserva</dt><dd class="col-sm-8"><%= item.solicitud_grupo.codigo || '-' %></dd>
+                  <dt class="col-sm-4">Asignatura</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.asignatura || 'Clase programada' %></dd>
+                  <dt class="col-sm-4">Docente</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.docente || '-' %></dd>
+                  <dt class="col-sm-4">Sala / fecha</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.sala || '-' %> · <%= item.solicitud_grupo.clase?.fecha || '-' %></dd>
+                  <dt class="col-sm-4">Horario de clase</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.horaInicio || '-' %> – <%= item.solicitud_grupo.clase?.horaFin || '-' %></dd>
+                  <dt class="col-sm-4">Equipos solicitados</dt><dd class="col-sm-8"><%= (item.solicitud_grupo.equipos || []).map(function(equipo) { return equipo.nombre; }).join(', ') || '-' %></dd>
+                  <dt class="col-sm-4">Complementarios</dt><dd class="col-sm-8"><%= (item.solicitud_grupo.complementarios || []).map(function(elemento) { return elemento.nombre; }).join(', ') || '-' %></dd>
+                </dl>
+              <% } %>
+              <h6>Datos de la solicitud</h6>
+              <dl class="row">
+                <dt class="col-sm-4">Fecha de solicitud</dt><dd class="col-sm-8"><%= item.fecha_creacion ? new Date(item.fecha_creacion).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
+                <dt class="col-sm-4">Inicio</dt><dd class="col-sm-8"><%= item.fecha_inicio ? new Date(item.fecha_inicio).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
+                <dt class="col-sm-4">Fin</dt><dd class="col-sm-8"><%= item.fecha_fin ? new Date(item.fecha_fin).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
+                <dt class="col-sm-4">Tipo</dt><dd class="col-sm-8"><%= item.tipo_prestamo_label || 'Préstamo regular' %></dd>
+                <dt class="col-sm-4">Categoría</dt><dd class="col-sm-8"><%= item.categoria_practica || '-' %></dd>
+                <dt class="col-sm-4">Ámbito</dt><dd class="col-sm-8"><%= item.ambito_prestamo === 'externo' ? 'Fuera de la universidad' : 'Dentro de la universidad' %></dd>
+                <dt class="col-sm-4">Justificación</dt><dd class="col-sm-8 text-break"><%= item.justificacion_academica || '-' %></dd>
+              </dl>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    <% }) %>
+  <% } %>
 </main>
 
 <div class="modal fade" id="rechazoSolicitudModal" tabindex="-1" aria-labelledby="rechazoSolicitudModalLabel" aria-hidden="true">
@@ -379,31 +407,6 @@
           );
         } catch (error) {
           showAlert('danger', error.message || 'No fue posible aprobar la solicitud.');
-        } finally {
-          window.MiLabSubmitLock.release(button);
-        }
-      });
-    });
-
-    document.querySelectorAll('.js-assign-queue-last-minute').forEach(function(button) {
-      button.addEventListener('click', async function() {
-        var queueId = button.getAttribute('data-queue-id');
-        var sourceRequestId = button.getAttribute('data-source-request-id');
-        if (!queueId || !sourceRequestId) return;
-        if (!(await window.MiLabDialogs.confirm('¿Deseas asignar esta solicitud en cola por ultima hora?'))) return;
-
-        try {
-          window.MiLabSubmitLock.lock(button, 'Asignando solicitud por ultima hora...');
-          await postJson(
-            '/milab/prestamos/cola/prestamos/' + encodeURIComponent(queueId) + '/asignar-ultima-hora',
-            { solicitud_id: sourceRequestId }
-          );
-          showAlert('success', 'Solicitud en cola asignada por ultima hora.');
-          window.setTimeout(function() {
-            window.location.reload();
-          }, 900);
-        } catch (error) {
-          showAlert('danger', error.message || 'No fue posible asignar desde cola.');
         } finally {
           window.MiLabSubmitLock.release(button);
         }
