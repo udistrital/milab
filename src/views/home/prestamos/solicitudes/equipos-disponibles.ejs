@@ -16,7 +16,7 @@
 
   <% if (tipoPrestamoInicial) { %>
     <div class="alert alert-info" role="status">
-      Modalidad seleccionada: <strong><%= tipoPrestamoInicial === 'clase' ? 'Préstamo de equipos en clase' : 'Préstamo regular de equipos' %></strong>
+      Modalidad seleccionada: <strong><%= tipoPrestamoInicial === 'clase' ? 'Préstamo de equipos en clase' : 'Préstamo regular de equipos' %><%= ambitoPrestamoInicial === 'interno' ? ' · Dentro de la universidad' : ambitoPrestamoInicial === 'externo' ? ' · Fuera de la universidad' : '' %></strong>
     </div>
   <% } %>
 
@@ -49,7 +49,7 @@
                   <td class="text-light"><%= equipo.laboratorio || '-' %></td>
                   <td class="text-light"><%= equipo.ubicacion || '-' %></td>
                   <td class="text-light">
-                    <%= equipo.ubicacion_prestamo?.dentro && configuracionPrestamo?.prestamoEquiposInterno !== false ? 'Dentro de la universidad' : '' %><%= equipo.ubicacion_prestamo?.dentro && configuracionPrestamo?.prestamoEquiposInterno !== false && equipo.ubicacion_prestamo?.fuera && configuracionPrestamo?.prestamoEquiposExterno !== false ? ' / ' : '' %><%= equipo.ubicacion_prestamo?.fuera && configuracionPrestamo?.prestamoEquiposExterno !== false ? 'Fuera de la universidad' : '' %>
+                    <%= ambitoPrestamoInicial === 'interno' ? 'Dentro de la universidad' : ambitoPrestamoInicial === 'externo' ? 'Fuera de la universidad' : `${equipo.ubicacion_prestamo?.dentro && configuracionPrestamo?.prestamoEquiposInterno !== false ? 'Dentro de la universidad' : ''}${equipo.ubicacion_prestamo?.dentro && configuracionPrestamo?.prestamoEquiposInterno !== false && equipo.ubicacion_prestamo?.fuera && configuracionPrestamo?.prestamoEquiposExterno !== false ? ' / ' : ''}${equipo.ubicacion_prestamo?.fuera && configuracionPrestamo?.prestamoEquiposExterno !== false ? 'Fuera de la universidad' : ''}` %>
                   </td>
                   <td class="text-light">
                     <button
@@ -330,6 +330,7 @@
     var ambitoOptions = document.getElementById('solicitudAmbitoOpciones');
     var ambitoMessage = document.getElementById('solicitudAmbitoMensaje');
     var tipoPrestamoInicial = <%- JSON.stringify(tipoPrestamoInicial || 'libre') %>;
+    var ambitoPrestamoInicial = <%- JSON.stringify(ambitoPrestamoInicial || '') %>;
     var categoriaInput = document.getElementById('solicitudCategoria');
     var justificacionInput = document.getElementById('solicitudJustificacion');
     var aceptarReglamentoInput = document.getElementById('solicitudAceptarReglamento');
@@ -843,15 +844,24 @@
           }
         }
         var itemLocation = data.disponibilidad?.equipo?.ubicacion_prestamo || {};
+        var isClassLoan = tipoPrestamoInput && tipoPrestamoInput.value === 'clase';
         var enabledLocations = {
           interno:
-            loanWindows.prestamoEquiposInterno !== false && itemLocation.dentro !== false,
-          externo: loanWindows.prestamoEquiposExterno !== false && Boolean(itemLocation.fuera),
+            (isClassLoan
+              ? loanWindows.prestamoEquiposClase !== false
+              : loanWindows.prestamoEquiposInterno !== false) && itemLocation.dentro !== false,
+          externo:
+            !isClassLoan &&
+            loanWindows.prestamoEquiposExterno !== false &&
+            Boolean(itemLocation.fuera),
         };
         var availableLocationInputs = [];
         form.querySelectorAll('input[name="ambito_prestamo"]').forEach(function(input) {
-          var enabled = Boolean(enabledLocations[input.value]);
+          var enabled =
+            Boolean(enabledLocations[input.value]) &&
+            (!ambitoPrestamoInicial || input.value === ambitoPrestamoInicial);
           input.disabled = !enabled;
+          input.checked = enabled && input.value === ambitoPrestamoInicial;
           input.closest('.form-check').classList.toggle('d-none', !enabled);
           if (enabled) availableLocationInputs.push(input);
         });

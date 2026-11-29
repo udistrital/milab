@@ -724,6 +724,18 @@ test('prestamos valida el alcance de uso contra la UAL y el equipo', () => {
     };
 
     assert.equal(loaded.route.__private.evaluateLoanLocationConstraints(base), '');
+    assert.equal(
+      loaded.route.__private.evaluateLoanLocationConstraints({
+        payload: { tipo_prestamo: 'clase', ambito_prestamo: 'interno' },
+        equipo: { ubicacion_prestamo: { dentro: true, fuera: false } },
+        reglasPrestamo: {
+          prestamoEquiposClase: true,
+          prestamoEquiposInterno: false,
+          prestamoEquiposExterno: false,
+        },
+      }),
+      ''
+    );
     assert.match(
       loaded.route.__private.evaluateLoanLocationConstraints({
         ...base,
@@ -1492,6 +1504,15 @@ test('prestamos exige capacidad de los bancos en la informacion de la UAL', () =
     assert.equal(missingCapacity.prestamo_equipos_interno, true);
     assert.equal(missingCapacity.prestamo_equipos_externo, true);
     assert.equal(loaded.route.__private.validateSalaPayload(configured), '');
+    for (const tipoEspacio of ['Auditorio', 'Sala Multiple']) {
+      assert.equal(
+        loaded.route.__private.validateSalaPayload({
+          ...configured,
+          tipo_espacio: tipoEspacio,
+        }),
+        ''
+      );
+    }
     assert.equal(
       loaded.route.__private.validateSalaPayload({
         ...configured,

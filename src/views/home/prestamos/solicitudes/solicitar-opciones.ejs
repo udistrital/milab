@@ -59,22 +59,12 @@
       radial-gradient(circle at 100% 0, rgba(74, 222, 128, 0.13) 0 120px, transparent 121px),
       #fff;
   }
-  .loan-choice-icon {
-    min-height: 156px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: clamp(6rem, 12vw, 8rem);
-    line-height: 1;
+  .loan-choice-image {
+    display: block;
+    width: min(100%, 290px);
+    height: 156px;
+    object-fit: contain;
     margin-bottom: 16px;
-  }
-  .loan-choice-card--equipos .loan-choice-icon {
-    color: #1762ad;
-    text-shadow: 3px 4px 0 rgba(59, 130, 246, 0.18);
-  }
-  .loan-choice-card--practica .loan-choice-icon {
-    color: #1aa85a;
-    text-shadow: 3px 4px 0 rgba(34, 197, 94, 0.16);
   }
   .loan-choice-card h2 {
     color: #10233f;
@@ -121,15 +111,41 @@
   .loan-choice-card--practica .loan-choice-action {
     background: linear-gradient(100deg, #20ae66, #11884e);
   }
+  .loan-choice-card--equipos-clase {
+    border-color: #83baff;
+    background:
+      radial-gradient(circle at 100% 0, rgba(96, 165, 250, 0.14) 0 120px, transparent 121px),
+      #fff;
+  }
+  .loan-choice-card--equipos-interno {
+    border-color: #98ddb2;
+    background:
+      radial-gradient(circle at 100% 0, rgba(74, 222, 128, 0.13) 0 120px, transparent 121px),
+      #fff;
+  }
+  .loan-choice-card--equipos-externo {
+    border-color: #c4b5fd;
+    background:
+      radial-gradient(circle at 100% 0, rgba(167, 139, 250, 0.14) 0 120px, transparent 121px),
+      #fff;
+  }
+  .loan-choice-card--equipos-clase .loan-choice-action {
+    background: linear-gradient(100deg, #2588e8, #1762bd);
+  }
+  .loan-choice-card--equipos-interno .loan-choice-action {
+    background: linear-gradient(100deg, #20ae66, #11884e);
+  }
+  .loan-choice-card--equipos-externo .loan-choice-action {
+    background: linear-gradient(100deg, #8b5cf6, #6d28d9);
+  }
   @media (max-width: 575.98px) {
     .loan-choice-card {
       min-height: 380px;
       padding-top: 26px;
       padding-bottom: 26px;
     }
-    .loan-choice-icon {
-      min-height: 120px;
-      font-size: 6rem;
+    .loan-choice-image {
+      height: 120px;
     }
     .loan-choice-card p {
       min-height: 0;
@@ -143,8 +159,8 @@
 
 <main class="container app-page-shell">
   <section class="loan-choice-header">
-    <h1>Gestiona tus actividades de laboratorio</h1>
-    <p>Selecciona el tipo de solicitud que necesitas</p>
+    <h1><%= equiposModeSelection ? 'Selecciona el tipo de préstamo de equipos' : 'Gestiona tus actividades de laboratorio' %></h1>
+    <p><%= equiposModeSelection ? 'Elige una modalidad habilitada para este laboratorio' : 'Selecciona el tipo de solicitud que necesitas' %></p>
     <% if (facultad || laboratorio) { %>
       <div class="loan-choice-lab">
         <i class="bi bi-geo-alt" aria-hidden="true"></i>
@@ -166,11 +182,9 @@
   <% if (solicitudOpciones.length) { %>
     <div class="row g-4 justify-content-center">
       <% solicitudOpciones.forEach(function(opcion) { %>
-        <div class="col-md-6">
+        <div class="col-md-6 <%= equiposModeSelection ? 'col-xl-4' : '' %>">
           <article class="loan-choice-card loan-choice-card--<%= opcion.tono %>">
-            <div class="loan-choice-icon" aria-hidden="true">
-              <i class="bi <%= opcion.icono %>"></i>
-            </div>
+            <img class="loan-choice-image" src="<%= opcion.imagen %>" alt="Ilustración: <%= opcion.titulo %>" loading="lazy">
             <h2><%= opcion.titulo %></h2>
             <p><%= opcion.descripcion %></p>
             <a class="loan-choice-action" href="<%= opcion.href %>">
@@ -183,12 +197,12 @@
     </div>
   <% } else if (!errorMessage) { %>
     <div class="alert alert-info" role="status">
-      Este laboratorio no tiene modalidades de solicitud habilitadas en este momento.
+      <%= equiposModeSelection ? 'Este laboratorio no tiene modalidades de préstamo de equipos habilitadas.' : 'Este laboratorio no tiene modalidades de solicitud habilitadas en este momento.' %>
     </div>
   <% } %>
 
-  <div class="mt-4">
-    <a class="btn btn-outline-secondary" href="/milab/inicio">Volver</a>
+  <div class="d-flex justify-content-center mt-4">
+    <a class="btn btn-outline-secondary" href="<%= volverHref || '/milab/inicio' %>">Volver</a>
   </div>
 </main>
 

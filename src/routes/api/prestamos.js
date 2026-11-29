@@ -3980,13 +3980,18 @@ function evaluateLoanLocationConstraints({ payload, equipo, reglasPrestamo = nul
     return 'Debes seleccionar si usaras el equipo dentro o fuera de la universidad.';
   }
 
-  const ualAllowsLocation =
-    location === 'interno'
+  const isClassLoan = String(payload?.tipo_prestamo || '').toLowerCase() === 'clase';
+  const ualAllowsLocation = isClassLoan
+    ? location === 'interno' && reglasPrestamo?.prestamoEquiposClase !== false
+    : location === 'interno'
       ? reglasPrestamo?.prestamoEquiposInterno !== false
       : reglasPrestamo?.prestamoEquiposExterno !== false;
   const equipmentLocation = equipo?.ubicacion_prestamo || {};
-  const equipmentAllowsLocation =
-    location === 'interno' ? equipmentLocation.dentro !== false : Boolean(equipmentLocation.fuera);
+  const equipmentAllowsLocation = isClassLoan
+    ? location === 'interno' && equipmentLocation.dentro !== false
+    : location === 'interno'
+      ? equipmentLocation.dentro !== false
+      : Boolean(equipmentLocation.fuera);
 
   if (!ualAllowsLocation || !equipmentAllowsLocation) {
     return `El prestamo ${location} no esta habilitado para este laboratorio y equipo.`;
@@ -4803,7 +4808,11 @@ function validateSalaPayload(payload) {
     return 'El nombre de la sala es obligatorio.';
   }
 
-  if (!['Aula', 'Laboratorio', 'Sala', 'Otro'].includes(payload.tipo_espacio || 'Sala')) {
+  if (
+    !['Aula', 'Laboratorio', 'Sala', 'Auditorio', 'Sala Multiple', 'Otro'].includes(
+      payload.tipo_espacio || 'Sala'
+    )
+  ) {
     return 'El tipo de espacio no es valido.';
   }
 
@@ -5564,7 +5573,7 @@ async function insertSalaSchedule(client, salaId, payload, options = {}) {
     payload.fecha || null,
     payload.activo !== false,
     payload.tipo_practica || 'libre',
-    payload.tipo_practica === 'libre' ? payload.modalidad_libre || 'uno_a_uno' : null,
+    payload.tipo_practica === 'libre' ? payload.modalidad_libre || null : null,
     new Date(),
   ];
 
@@ -10250,25 +10259,16 @@ async function fetchByRequestLoanOptions(facultad, laboratorio, roles = [], ualI
   }).toString();
   const solicitudOpciones = [];
   const isDocente = normalizeRoles(roles).includes('docente');
-  const modosEquipoDisponibles = [];
-  if (activeUal?.prestamo_equipos_clase !== false) {
-    modosEquipoDisponibles.push('en clase');
-  }
-  if (activeUal?.prestamo_equipos_interno !== false) {
-    modosEquipoDisponibles.push('dentro de la universidad');
-  }
-  if (activeUal?.prestamo_equipos_externo !== false) {
-    modosEquipoDisponibles.push('fuera de la universidad');
-  }
-
   if (
     activeUal &&
-    (activeUal.prestamo_equipos_interno !== false || activeUal.prestamo_equipos_externo !== false)
+    (activeUal.prestamo_equipos_clase !== false ||
+      activeUal.prestamo_equipos_interno !== false ||
+      activeUal.prestamo_equipos_externo !== false)
   ) {
     solicitudOpciones.push({
       titulo: 'Préstamos de equipos',
-      descripcion: `Selecciona primero la modalidad${activeUal.prestamo_equipos_clase !== false ? ' regular o en clase' : ' regular'} y luego dónde utilizarás el equipo: ${modosEquipoDisponibles.filter((modo) => modo !== 'en clase').join(' o ')}.`,
-      icono: 'bi-microscope',
+      descripcion: 'Elige una modalidad de préstamo habilitada para este laboratorio.',
+      imagen: '/public/img/prestamo-equipos.svg',
       tono: 'equipos',
       accion: 'Solicitar préstamo',
       href: `/milab/prestamos/solicitar/consultar?${params}&origen=by_request`,
@@ -10279,7 +10279,7 @@ async function fetchByRequestLoanOptions(facultad, laboratorio, roles = [], ualI
       titulo: 'Práctica libre',
       descripcion:
         'Reserva un espacio para práctica libre dentro de las instalaciones del laboratorio.',
-      icono: 'bi-flask',
+      imagen: '/public/img/practica-libre.svg',
       tono: 'practica',
       accion: 'Reservar práctica',
       href: `/milab/prestamos/practicas/solicitar?${params}`,
@@ -10289,7 +10289,7 @@ async function fetchByRequestLoanOptions(facultad, laboratorio, roles = [], ualI
     solicitudOpciones.push({
       titulo: 'Práctica docente',
       descripcion: 'Solicita una reserva de práctica docente como usuario con rol docente.',
-      icono: 'bi-mortarboard',
+      imagen: '/public/img/practica-docente.svg',
       tono: 'practica',
       accion: 'Reservar práctica docente',
       href: `/milab/prestamos/practicas/solicitar?${params}&tipo_practica=docente`,
@@ -12066,6 +12066,12 @@ router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function 
   const tipoPrestamoInicial = ['libre', 'clase'].includes(requestedTipoPrestamo)
     ? requestedTipoPrestamo
     : '';
+  const requestedAmbitoPrestamo = sanitizeText(req.query.ambito_prestamo);
+  const ambitoPrestamoInicial = ['interno', 'externo'].includes(requestedAmbitoPrestamo)
+    ? requestedAmbitoPrestamo
+    : tipoPrestamoInicial === 'clase'
+      ? 'interno'
+      : '';
 
   if (!facultad || !laboratorio) {
     return res.redirect(
@@ -12114,31 +12120,111 @@ router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function 
       prestamoEquiposInterno: ualConfiguration?.prestamo_equipos_interno !== false,
       prestamoEquiposExterno: ualConfiguration?.prestamo_equipos_externo !== false,
     };
+
+    const equipmentLoanOptions = [];
+    const buildEquipmentLoanUrl = function (tipoPrestamo, ambitoPrestamo = '') {
+      const params = new URLSearchParams({
+        facultad,
+        laboratorio,
+        tipo_prestamo: tipoPrestamo,
+        origen: 'by_request',
+      });
+      if (ambitoPrestamo) params.set('ambito_prestamo', ambitoPrestamo);
+      return `/milab/prestamos/solicitar/consultar?${params.toString()}`;
+    };
+
+    if (configuracionPrestamo.prestamoEquiposClase) {
+      equipmentLoanOptions.push({
+        titulo: 'Préstamo de equipos en clase',
+        descripcion: 'Solicita equipos para desarrollar actividades asociadas a una clase.',
+        tono: 'equipos-clase',
+        imagen: '/public/img/prestamo-clase.svg',
+        accion: 'Ver equipos',
+        href: buildEquipmentLoanUrl('clase', 'interno'),
+      });
+    }
+    if (configuracionPrestamo.prestamoEquiposInterno) {
+      equipmentLoanOptions.push({
+        titulo: 'Préstamo de equipos interno',
+        descripcion: 'Utiliza los equipos dentro de las instalaciones de la Universidad.',
+        tono: 'equipos-interno',
+        imagen: '/public/img/prestamo-interno.svg',
+        accion: 'Ver equipos',
+        href: buildEquipmentLoanUrl('libre', 'interno'),
+      });
+    }
+    if (configuracionPrestamo.prestamoEquiposExterno) {
+      equipmentLoanOptions.push({
+        titulo: 'Préstamo de equipos externo',
+        descripcion: 'Solicita equipos para utilizarlos fuera de la Universidad.',
+        tono: 'equipos-externo',
+        imagen: '/public/img/prestamo-externo.svg',
+        accion: 'Ver equipos',
+        href: buildEquipmentLoanUrl('libre', 'externo'),
+      });
+    }
+
+    const renderEquipmentLoanOptions = function (errorMessage = '') {
+      const backParams = new URLSearchParams({ facultad, laboratorio });
+      return res.render('home/prestamos/solicitudes/solicitar-opciones', {
+        facultad,
+        laboratorio,
+        solicitudOpciones: equipmentLoanOptions,
+        equiposModeSelection: true,
+        volverHref: `/milab/prestamos/solicitar/consultar?${backParams.toString()}`,
+        sancionesActivas: estadoSanciones.total,
+        bloqueoReciboPago: estadoSanciones.bloqueaReciboPago,
+        errorMessage,
+      });
+    };
+
+    if (!tipoPrestamoInicial || (tipoPrestamoInicial === 'libre' && !ambitoPrestamoInicial)) {
+      return renderEquipmentLoanOptions();
+    }
+    const selectedModeEnabled =
+      tipoPrestamoInicial === 'clase'
+        ? configuracionPrestamo.prestamoEquiposClase && ambitoPrestamoInicial === 'interno'
+        : ambitoPrestamoInicial === 'interno'
+          ? configuracionPrestamo.prestamoEquiposInterno
+          : configuracionPrestamo.prestamoEquiposExterno;
+    if (!selectedModeEnabled) {
+      return renderEquipmentLoanOptions(
+        'La modalidad seleccionada ya no está habilitada para este laboratorio.'
+      );
+    }
+
     const equiposRegistrados = await fetchPrestamoEquipos(facultad, laboratorio);
     const equipos = equiposRegistrados.filter((equipo) => {
       const ubicacionesPermitidas = equipo.ubicacion_prestamo || {};
+      if (ambitoPrestamoInicial === 'interno') {
+        return (
+          (tipoPrestamoInicial === 'clase'
+            ? configuracionPrestamo.prestamoEquiposClase
+            : configuracionPrestamo.prestamoEquiposInterno) &&
+          ubicacionesPermitidas.dentro !== false
+        );
+      }
+      if (ambitoPrestamoInicial === 'externo') {
+        return configuracionPrestamo.prestamoEquiposExterno && Boolean(ubicacionesPermitidas.fuera);
+      }
       return (
         (configuracionPrestamo.prestamoEquiposInterno && ubicacionesPermitidas.dentro !== false) ||
         (configuracionPrestamo.prestamoEquiposExterno && Boolean(ubicacionesPermitidas.fuera))
       );
     });
-    if (tipoPrestamoInicial === 'clase' && !configuracionPrestamo.prestamoEquiposClase) {
-      return res.redirect(
-        `/milab/prestamos/solicitar?error=${encodeURIComponent(
-          'Este laboratorio no tiene habilitado el prestamo de equipos en clase.'
-        )}`
-      );
-    }
-
     return res.render('home/prestamos/solicitudes/equipos-disponibles', {
       equipos,
       facultad,
       laboratorio,
       tipoPrestamoInicial,
+      ambitoPrestamoInicial,
       configuracionPrestamo,
       opcionesEquiposHabilitadas:
-        configuracionPrestamo.prestamoEquiposInterno ||
-        configuracionPrestamo.prestamoEquiposExterno,
+        tipoPrestamoInicial === 'clase'
+          ? configuracionPrestamo.prestamoEquiposClase
+          : ambitoPrestamoInicial === 'interno'
+            ? configuracionPrestamo.prestamoEquiposInterno
+            : configuracionPrestamo.prestamoEquiposExterno,
       successMessage: sanitizeText(req.query.success),
       errorMessage: sanitizeText(req.query.error),
     });
@@ -19667,13 +19753,6 @@ router.post('/salas/:id/horarios/libres', requireSalasAuthorized, async function
   }
 
   const rawSlots = Array.isArray(req.body?.slots) ? req.body.slots : [];
-  const modalidadLibre = sanitizeText(req.body?.modalidad_libre) || 'uno_a_uno';
-  if (!['uno_a_uno', 'uno_a_varios', 'varios_a_uno'].includes(modalidadLibre)) {
-    return res.status(400).json({
-      success: false,
-      message: 'Selecciona una modalidad valida para la practica libre.',
-    });
-  }
   const slots = [];
   const seen = new Set();
   for (const rawSlot of rawSlots) {
@@ -19692,7 +19771,7 @@ router.post('/salas/:id/horarios/libres', requireSalasAuthorized, async function
       hora_inicio: match[2],
       hora_fin: match[3],
       tipo_practica: 'libre',
-      modalidad_libre: modalidadLibre,
+      modalidad_libre: '',
       activo: true,
     });
     const validationError = validateSalaSchedulePayload(payload);
@@ -19809,10 +19888,9 @@ router.put('/salas/:id/horarios/:horarioId', requireSalasAuthorized, async funct
   }
 
   const body = req.body || {};
-  const tipoPractica = (sanitizeText(body.tipo_practica) || '').toLowerCase();
   const payload = buildSalaSchedulePayload({
     ...body,
-    modalidad_libre: tipoPractica === 'docente' ? '' : body.modalidad_libre || 'uno_a_uno',
+    modalidad_libre: '',
   });
   const validationError = validateSalaSchedulePayload(payload);
   if (validationError) {
@@ -19925,7 +20003,7 @@ router.put('/salas/:id/horarios/:horarioId', requireSalasAuthorized, async funct
         payload.fecha || null,
         payload.activo,
         payload.tipo_practica || 'libre',
-        payload.tipo_practica === 'libre' ? payload.modalidad_libre || 'uno_a_uno' : null,
+        null,
       ]
     );
     if (!updatedResult.rows.length) {

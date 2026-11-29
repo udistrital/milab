@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const request = require('supertest');
 
 const { buildApp, resolveRepoPath } = require('./helpers/build-test-app');
@@ -511,6 +512,15 @@ test('laboratory search shows the configured docent options after selection', as
       response.body.locals.solicitudOpciones.map((opcion) => opcion.titulo),
       ['Préstamos de equipos', 'Práctica libre', 'Práctica docente']
     );
+    const images = response.body.locals.solicitudOpciones.map((opcion) => opcion.imagen);
+    assert.deepEqual(images, [
+      '/public/img/prestamo-equipos.svg',
+      '/public/img/practica-libre.svg',
+      '/public/img/practica-docente.svg',
+    ]);
+    for (const image of images) {
+      assert.match(fs.readFileSync(resolveRepoPath(`src${image}`), 'utf8'), /<svg\b/);
+    }
     assert.match(response.body.locals.solicitudOpciones[2].href, /tipo_practica=docente/);
   } finally {
     loaded.restore();
@@ -564,6 +574,34 @@ test('QR loan request returns the student to the prestamos home with its configu
     assert.match(response.body.locals.solicitudOpciones[0].href, /origen=by_request/);
     assert.match(response.body.locals.solicitudOpciones[1].href, /practicas\/solicitar\?/);
 
+    const equipmentModes = await request(loaded.app).get(
+      '/solicitar/consultar?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica&origen=by_request'
+    );
+    assert.equal(equipmentModes.status, 200);
+    assert.equal(equipmentModes.body.view, 'home/prestamos/solicitudes/solicitar-opciones');
+    assert.equal(equipmentModes.body.locals.equiposModeSelection, true);
+    assert.deepEqual(
+      equipmentModes.body.locals.solicitudOpciones.map((opcion) => opcion.titulo),
+      ['Préstamo de equipos en clase', 'Préstamo de equipos interno', 'Préstamo de equipos externo']
+    );
+    assert.deepEqual(
+      equipmentModes.body.locals.solicitudOpciones.map((opcion) => opcion.imagen),
+      [
+        '/public/img/prestamo-clase.svg',
+        '/public/img/prestamo-interno.svg',
+        '/public/img/prestamo-externo.svg',
+      ]
+    );
+    for (const image of equipmentModes.body.locals.solicitudOpciones.map(
+      (opcion) => opcion.imagen
+    )) {
+      assert.match(fs.readFileSync(resolveRepoPath(`src${image}`), 'utf8'), /<svg\b/);
+    }
+    assert.match(equipmentModes.body.locals.solicitudOpciones[0].href, /tipo_prestamo=clase/);
+    assert.match(equipmentModes.body.locals.solicitudOpciones[0].href, /ambito_prestamo=interno/);
+    assert.match(equipmentModes.body.locals.solicitudOpciones[1].href, /ambito_prestamo=interno/);
+    assert.match(equipmentModes.body.locals.solicitudOpciones[2].href, /ambito_prestamo=externo/);
+
     const classLoan = await request(loaded.app).get(
       '/solicitar/consultar?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica&tipo_prestamo=clase&origen=by_request'
     );
@@ -601,6 +639,142 @@ test('QR loan request hides practice cards when their schedules are not enabled'
       response.body.locals.solicitudOpciones.map((opcion) => opcion.titulo),
       ['Préstamos de equipos']
     );
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('equipment loan choices follow the UAL configuration', async () => {
+  const loaded = loadReservationApp({
+    queryImpl: async (sql) => {
+      if (sql.includes('SELECT u.ual_id')) {
+        return { rows: [{ ual_id: 743 }] };
+      }
+      if (sql.includes('FROM prestamo_ual_configuracion')) {
+        return {
+          rows: [
+            {
+              prestamo_equipos_clase: false,
+              prestamo_equipos_interno: true,
+              prestamo_equipos_externo: false,
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    },
+  });
+
+  try {
+    const response = await request(loaded.app).get(
+      '/solicitar/consultar?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica&origen=by_request'
+    );
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(
+      response.body.locals.solicitudOpciones.map((opcion) => opcion.titulo),
+      ['Préstamo de equipos interno']
+    );
+    assert.match(response.body.locals.solicitudOpciones[0].href, /ambito_prestamo=interno/);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('a class-only UAL still exposes the equipment loan path', async () => {
+  const ualConfiguration = {
+    prestamo_equipos_clase: true,
+    prestamo_equipos_interno: false,
+    prestamo_equipos_externo: false,
+  };
+  const loaded = loadReservationApp({
+    queryImpl: async (sql) => {
+      if (sql.includes('FROM usuario u')) {
+        return { rows: [{ id: 22, roles: ['estudiante'] }] };
+      }
+      if (sql.includes('practica_libre_activa')) {
+        return {
+          rows: [
+            {
+              ual_id: 743,
+              facultad: 'Facultad de Tecnologia',
+              laboratorio: 'Laboratorio de Fisica',
+              ...ualConfiguration,
+              practica_libre_activa: false,
+              practica_docente_activa: false,
+            },
+          ],
+        };
+      }
+      if (sql.includes('SELECT u.ual_id')) {
+        return { rows: [{ ual_id: 743 }] };
+      }
+      if (sql.includes('FROM prestamo_ual_configuracion')) {
+        return { rows: [ualConfiguration] };
+      }
+      return { rows: [] };
+    },
+  });
+
+  try {
+    const activities = await request(loaded.app).get('/?ual=UAL-3F&origen=by_request');
+    assert.deepEqual(
+      activities.body.locals.solicitudOpciones.map((opcion) => opcion.titulo),
+      ['Préstamos de equipos']
+    );
+
+    const modes = await request(loaded.app).get(
+      '/solicitar/consultar?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica&origen=by_request'
+    );
+    assert.deepEqual(
+      modes.body.locals.solicitudOpciones.map((opcion) => opcion.titulo),
+      ['Préstamo de equipos en clase']
+    );
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('selected internal equipment mode filters the list to equipment usable inside the university', async () => {
+  const loaded = loadReservationApp({
+    queryImpl: async (sql) => {
+      if (sql.includes('SELECT u.ual_id')) {
+        return { rows: [{ ual_id: 743 }] };
+      }
+      if (sql.includes('FROM prestamo_ual_configuracion')) {
+        return {
+          rows: [
+            {
+              prestamo_equipos_clase: true,
+              prestamo_equipos_interno: true,
+              prestamo_equipos_externo: true,
+            },
+          ],
+        };
+      }
+      if (sql.includes('FROM equipo_catalogo e')) {
+        return {
+          rows: [
+            { id: 1, ubicacion_prestamo: { dentro: true, fuera: true } },
+            { id: 2, ubicacion_prestamo: { dentro: false, fuera: true } },
+          ],
+        };
+      }
+      return { rows: [] };
+    },
+  });
+
+  try {
+    const response = await request(loaded.app).get(
+      '/solicitar/consultar?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica&tipo_prestamo=libre&ambito_prestamo=interno&origen=by_request'
+    );
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(
+      response.body.locals.equipos.map((equipo) => equipo.id),
+      [1]
+    );
+    assert.equal(response.body.locals.ambitoPrestamoInicial, 'interno');
   } finally {
     loaded.restore();
   }
@@ -677,6 +851,10 @@ test('by-request options expose docente practice only to docente accounts', asyn
       response.body.locals.solicitudOpciones.map((opcion) => opcion.titulo),
       ['Préstamos de equipos', 'Práctica docente']
     );
+    assert.deepEqual(
+      response.body.locals.solicitudOpciones.map((opcion) => opcion.imagen),
+      ['/public/img/prestamo-equipos.svg', '/public/img/practica-docente.svg']
+    );
     assert.match(response.body.locals.solicitudOpciones[1].href, /tipo_practica=docente/);
   } finally {
     loaded.restore();
@@ -686,8 +864,8 @@ test('by-request options expose docente practice only to docente accounts', asyn
 test('adding free-practice slots ignores inactive schedule rows', async () => {
   const statements = [];
   const transactionClient = {
-    query: async (sql) => {
-      statements.push(sql);
+    query: async (sql, params) => {
+      statements.push({ sql, params });
       if (sql.includes('SELECT fecha, dia_semana, hora_inicio, hora_fin')) {
         return { rows: [] };
       }
@@ -718,14 +896,16 @@ test('adding free-practice slots ignores inactive schedule rows', async () => {
   try {
     const response = await request(loaded.app)
       .post('/salas/10/horarios/libres')
-      .send({ slots: ['2030-10-01|08:00|09:00'], modalidad_libre: 'uno_a_uno' });
+      .send({ slots: ['2030-10-01|08:00|09:00'], modalidad_libre: 'invalid' });
 
     assert.equal(response.status, 200);
     assert.equal(response.body.success, true);
-    const existingSchedulesQuery = statements.find((sql) =>
+    const existingSchedulesQuery = statements.find(({ sql }) =>
       sql.includes('SELECT fecha, dia_semana, hora_inicio, hora_fin')
     );
-    assert.match(existingSchedulesQuery, /AND activo = TRUE/);
+    assert.match(existingSchedulesQuery.sql, /AND activo = TRUE/);
+    const insertedSchedule = statements.find(({ sql }) => sql.includes('INSERT INTO horario_sala'));
+    assert.equal(insertedSchedule.params[7], null);
   } finally {
     loaded.restore();
   }

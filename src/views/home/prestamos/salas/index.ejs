@@ -105,6 +105,8 @@
             <option value="Sala" <%= (selectedSalaInfo?.tipo_espacio || 'Sala') === 'Sala' ? 'selected' : '' %>>Sala</option>
             <option value="Aula" <%= selectedSalaInfo?.tipo_espacio === 'Aula' ? 'selected' : '' %>>Aula</option>
             <option value="Laboratorio" <%= selectedSalaInfo?.tipo_espacio === 'Laboratorio' ? 'selected' : '' %>>Laboratorio</option>
+            <option value="Auditorio" <%= selectedSalaInfo?.tipo_espacio === 'Auditorio' ? 'selected' : '' %>>Auditorio</option>
+            <option value="Sala Multiple" <%= selectedSalaInfo?.tipo_espacio === 'Sala Multiple' ? 'selected' : '' %>>Sala Múltiple</option>
             <option value="Otro" <%= selectedSalaInfo?.tipo_espacio === 'Otro' ? 'selected' : '' %>>Otro</option>
           </select>
         </div>
@@ -418,6 +420,8 @@
                 <option value="Sala">Sala</option>
                 <option value="Aula">Aula</option>
                 <option value="Laboratorio">Laboratorio</option>
+                <option value="Auditorio">Auditorio</option>
+                <option value="Sala Multiple">Sala Múltiple</option>
                 <option value="Otro">Otro</option>
               </select>
             </div>

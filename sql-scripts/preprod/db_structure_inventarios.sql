@@ -2,6 +2,13 @@ SET search_path TO milab;
 
 BEGIN;
 
+ALTER TABLE sala
+    DROP CONSTRAINT IF EXISTS ck_tipo_espacio_sala;
+
+ALTER TABLE sala
+    ADD CONSTRAINT ck_tipo_espacio_sala
+    CHECK (tipo_espacio IN ('Aula', 'Laboratorio', 'Sala', 'Auditorio', 'Sala Multiple', 'Otro'));
+
 ALTER TABLE horario_sala
     ADD COLUMN IF NOT EXISTS asignatura VARCHAR(255);
 
