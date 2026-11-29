@@ -25,3 +25,22 @@ test('all EJS pages and partials compile', () => {
     );
   });
 });
+
+test('loan option view renders without equipment-selection locals', () => {
+  const templatePath = path.join(viewsPath, 'home/prestamos/solicitudes/solicitar-opciones.ejs');
+  const template = fs
+    .readFileSync(templatePath, 'utf8')
+    .replace("<%- include('../../../partials/header'); -%>", '')
+    .replace("<%- include('../../../partials/footer'); -%>", '');
+
+  const html = ejs.render(template, {
+    facultad: 'Facultad de prueba',
+    laboratorio: 'Laboratorio de prueba',
+    errorMessage: '',
+    sancionesActivas: 0,
+    solicitudOpciones: [],
+  });
+
+  assert.match(html, /Gestiona tus actividades de laboratorio/);
+  assert.match(html, /href="\/milab\/inicio"/);
+});

@@ -157,10 +157,17 @@
   }
 </style>
 
+<%
+  const isEquipmentModeSelection =
+    typeof equiposModeSelection !== 'undefined' && Boolean(equiposModeSelection);
+  const backHref =
+    typeof volverHref !== 'undefined' && volverHref ? volverHref : '/milab/inicio';
+%>
+
 <main class="container app-page-shell">
   <section class="loan-choice-header">
-    <h1><%= equiposModeSelection ? 'Selecciona el tipo de préstamo de equipos' : 'Gestiona tus actividades de laboratorio' %></h1>
-    <p><%= equiposModeSelection ? 'Elige una modalidad habilitada para este laboratorio' : 'Selecciona el tipo de solicitud que necesitas' %></p>
+    <h1><%= isEquipmentModeSelection ? 'Selecciona el tipo de préstamo de equipos' : 'Gestiona tus actividades de laboratorio' %></h1>
+    <p><%= isEquipmentModeSelection ? 'Elige una modalidad habilitada para este laboratorio' : 'Selecciona el tipo de solicitud que necesitas' %></p>
     <% if (facultad || laboratorio) { %>
       <div class="loan-choice-lab">
         <i class="bi bi-geo-alt" aria-hidden="true"></i>
@@ -182,7 +189,7 @@
   <% if (solicitudOpciones.length) { %>
     <div class="row g-4 justify-content-center">
       <% solicitudOpciones.forEach(function(opcion) { %>
-        <div class="col-md-6 <%= equiposModeSelection ? 'col-xl-4' : '' %>">
+        <div class="col-md-6 <%= isEquipmentModeSelection ? 'col-xl-4' : '' %>">
           <article class="loan-choice-card loan-choice-card--<%= opcion.tono %>">
             <img class="loan-choice-image" src="<%= opcion.imagen %>" alt="Ilustración: <%= opcion.titulo %>" loading="lazy">
             <h2><%= opcion.titulo %></h2>
@@ -197,12 +204,12 @@
     </div>
   <% } else if (!errorMessage) { %>
     <div class="alert alert-info" role="status">
-      <%= equiposModeSelection ? 'Este laboratorio no tiene modalidades de préstamo de equipos habilitadas.' : 'Este laboratorio no tiene modalidades de solicitud habilitadas en este momento.' %>
+      <%= isEquipmentModeSelection ? 'Este laboratorio no tiene modalidades de préstamo de equipos habilitadas.' : 'Este laboratorio no tiene modalidades de solicitud habilitadas en este momento.' %>
     </div>
   <% } %>
 
   <div class="d-flex justify-content-center mt-4">
-    <a class="btn btn-outline-secondary" href="<%= volverHref || '/milab/inicio' %>">Volver</a>
+    <a class="btn btn-outline-secondary" href="<%= backHref %>">Volver</a>
   </div>
 </main>
 
