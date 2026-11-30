@@ -808,6 +808,9 @@ DO $$
 BEGIN
     IF to_regclass('solicitud_prestamo') IS NOT NULL THEN
         ALTER TABLE solicitud_prestamo
+            ALTER COLUMN equipo_id DROP NOT NULL;
+
+        ALTER TABLE solicitud_prestamo
             ADD COLUMN IF NOT EXISTS ambito_prestamo VARCHAR(10) NOT NULL DEFAULT 'interno';
 
         IF NOT EXISTS (

@@ -3771,6 +3771,7 @@ function buildLoanRequestPayload(body = {}) {
       ? body.equipo_ids
       : [];
   return {
+    ual_id: sanitizeText(body.ualId || body.ual_id),
     equipo_id: sanitizeText(body.equipoId || body.equipo_id || requestedEquipmentIds[0]),
     equipo_ids: requestedEquipmentIds.map((id) => sanitizeText(id)).filter(Boolean),
     inventario_complementario_ids: (Array.isArray(body.inventarioComplementarioIds)
@@ -3811,7 +3812,10 @@ function buildLoanRequestPayload(body = {}) {
 }
 
 function validateLoanRequestPayload(payload, now = new Date()) {
-  if (!/^\d+$/.test(String(payload.equipo_id || ''))) {
+  if (
+    !/^\d+$/.test(String(payload.equipo_id || '')) &&
+    !(payload.inventario_complementario_ids || []).length
+  ) {
     return 'El equipo seleccionado no es valido.';
   }
 
@@ -8426,7 +8430,7 @@ async function fetchLoanDocumentRecord(req, loanId) {
           sp.fecha_creacion,
           e.codigo AS equipo_codigo,
           e.nombre AS equipo_nombre,
-          e.laboratorio,
+          COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio') AS laboratorio,
           COALESCE(e.facultad, f.nombre) AS facultad,
           u.nombre AS usuario_nombre,
           u.codigo AS usuario_codigo,
@@ -8440,14 +8444,15 @@ async function fetchLoanDocumentRecord(req, loanId) {
           ee.condicion_devolucion,
           ee.firma_digital AS entrega_firma_digital
         FROM solicitud_prestamo sp
-        JOIN equipo_catalogo e
+        LEFT JOIN equipo_catalogo e
           ON e.id = sp.equipo_id
         JOIN usuario u
           ON u.id = sp.usuario_id
         LEFT JOIN entrega_equipo ee
           ON ee.solicitud_prestamo_id = sp.id
         LEFT JOIN ual ul
-          ON UPPER(ul.nombre) = UPPER(e.laboratorio)
+          ON ul.ual_id = NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int
+          OR UPPER(ul.nombre) = UPPER(e.laboratorio)
         LEFT JOIN dependencia_facultad f
           ON f.dependencia_facultad_id = ul.facultad_id
         LEFT JOIN LATERAL (
@@ -8486,7 +8491,11 @@ async function fetchLoanDocumentRecord(req, loanId) {
 
   const params = [loanId];
   const scopeClause = buildFacultyIdScopeClause('f.dependencia_facultad_id', scope, params);
-  const laboratoryClause = buildLaboratoryNameScopeClause('e.laboratorio', scope, params);
+  const laboratoryClause = buildLaboratoryNameScopeClause(
+    "COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio')",
+    scope,
+    params
+  );
   const result = await pool.query(
     `
       SELECT
@@ -8506,7 +8515,7 @@ async function fetchLoanDocumentRecord(req, loanId) {
         sp.fecha_creacion,
         e.codigo AS equipo_codigo,
         e.nombre AS equipo_nombre,
-        e.laboratorio,
+        COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio') AS laboratorio,
         COALESCE(e.facultad, f.nombre) AS facultad,
         u.nombre AS usuario_nombre,
         u.codigo AS usuario_codigo,
@@ -8520,14 +8529,15 @@ async function fetchLoanDocumentRecord(req, loanId) {
         ee.condicion_devolucion,
         ee.firma_digital AS entrega_firma_digital
       FROM solicitud_prestamo sp
-      JOIN equipo_catalogo e
+      LEFT JOIN equipo_catalogo e
         ON e.id = sp.equipo_id
       JOIN usuario u
         ON u.id = sp.usuario_id
       LEFT JOIN entrega_equipo ee
         ON ee.solicitud_prestamo_id = sp.id
       LEFT JOIN ual ul
-        ON UPPER(ul.nombre) = UPPER(e.laboratorio)
+        ON ul.ual_id = NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int
+        OR UPPER(ul.nombre) = UPPER(e.laboratorio)
       LEFT JOIN dependencia_facultad f
         ON f.dependencia_facultad_id = ul.facultad_id
       LEFT JOIN LATERAL (
@@ -8776,7 +8786,7 @@ function sendLoanComprobantePdf(res, loan) {
     });
     if (solicitudGrupo.complementarios?.length) {
       doc.moveDown(0.5);
-      doc.text('Inventario complementario (referencia, sin reserva de existencias):');
+      doc.text('Inventario complementario solicitado (una unidad por elemento):');
       solicitudGrupo.complementarios.forEach((elemento) => {
         doc.text(
           `- ${elemento.nombre || 'Elemento'}${elemento.codigo ? ` (${elemento.codigo})` : ''}`
@@ -9462,7 +9472,11 @@ async function fetchManagedLoanRequest(id, scope, executor = pool) {
     params.push(scope.facultyIds);
   }
 
-  const laboratoryCondition = buildLaboratoryNameScopeClause('e.laboratorio', scope, params);
+  const laboratoryCondition = buildLaboratoryNameScopeClause(
+    "COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio')",
+    scope,
+    params
+  );
 
   const result = await executor.query(
     `
@@ -9482,14 +9496,16 @@ async function fetchManagedLoanRequest(id, scope, executor = pool) {
         sp.formato_payload,
         e.codigo AS equipo_codigo,
         e.nombre AS equipo_nombre,
-        e.laboratorio,
+        COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio') AS laboratorio,
+        COALESCE(u.ual_id, NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int) AS laboratorio_ual_id,
         COALESCE(e.facultad, f.nombre) AS facultad,
         f.dependencia_facultad_id AS facultad_id
       FROM solicitud_prestamo sp
-      JOIN equipo_catalogo e
+      LEFT JOIN equipo_catalogo e
         ON e.id = sp.equipo_id
       LEFT JOIN ual u
-        ON UPPER(u.nombre) = UPPER(e.laboratorio)
+        ON u.ual_id = NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int
+        OR UPPER(u.nombre) = UPPER(e.laboratorio)
       LEFT JOIN dependencia_facultad f
         ON f.dependencia_facultad_id = u.facultad_id
       WHERE sp.id = $1
@@ -9517,7 +9533,11 @@ async function fetchManagedGroupedLoanRequests(group, request, scope, executor) 
   const facultyCondition = scope?.unrestricted
     ? ''
     : buildFacultyIdScopeClause('f.dependencia_facultad_id', scope, params);
-  const laboratoryCondition = buildLaboratoryNameScopeClause('e.laboratorio', scope, params);
+  const laboratoryCondition = buildLaboratoryNameScopeClause(
+    "COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio')",
+    scope,
+    params
+  );
   const result = await executor.query(
     `
       SELECT
@@ -9530,8 +9550,10 @@ async function fetchManagedGroupedLoanRequests(group, request, scope, executor) 
         sp.estado,
         e.nombre AS equipo_nombre
       FROM solicitud_prestamo sp
-      JOIN equipo_catalogo e ON e.id = sp.equipo_id
-      LEFT JOIN ual u ON UPPER(u.nombre) = UPPER(e.laboratorio)
+      LEFT JOIN equipo_catalogo e ON e.id = sp.equipo_id
+      LEFT JOIN ual u
+        ON u.ual_id = NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int
+        OR UPPER(u.nombre) = UPPER(e.laboratorio)
       LEFT JOIN dependencia_facultad f ON f.dependencia_facultad_id = u.facultad_id
       WHERE sp.usuario_id = $2
         AND sp.formato_payload->'solicitudGrupo'->>'id' = $1
@@ -9558,7 +9580,11 @@ async function fetchManagedDeliveryLoanRequest(id, scope, executor = pool) {
     params.push(scope.facultyIds);
   }
 
-  const laboratoryCondition = buildLaboratoryNameScopeClause('e.laboratorio', scope, params);
+  const laboratoryCondition = buildLaboratoryNameScopeClause(
+    "COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio')",
+    scope,
+    params
+  );
 
   const result = await executor.query(
     `
@@ -9576,8 +9602,8 @@ async function fetchManagedDeliveryLoanRequest(id, scope, executor = pool) {
         sp.firma_digital,
         e.codigo AS equipo_codigo,
         e.nombre AS equipo_nombre,
-        e.laboratorio,
-        u.ual_id AS laboratorio_ual_id,
+        COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio') AS laboratorio,
+        COALESCE(u.ual_id, NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int) AS laboratorio_ual_id,
         e.estado AS equipo_estado,
         e.inventario_id,
         inv.tipo_inventario,
@@ -9597,14 +9623,15 @@ async function fetchManagedDeliveryLoanRequest(id, scope, executor = pool) {
         ee.condicion_devolucion,
         ee.lista_componentes
       FROM solicitud_prestamo sp
-      JOIN equipo_catalogo e
+      LEFT JOIN equipo_catalogo e
         ON e.id = sp.equipo_id
       LEFT JOIN inventario inv
-        ON inv.id = e.inventario_id
+        ON inv.id = COALESCE(e.inventario_id, NULLIF(sp.formato_payload->'solicitudGrupo'->'complementarios'->0->>'id', '')::int)
       LEFT JOIN entrega_equipo ee
         ON ee.solicitud_prestamo_id = sp.id
       LEFT JOIN ual u
-        ON UPPER(u.nombre) = UPPER(e.laboratorio)
+        ON u.ual_id = NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int
+        OR UPPER(u.nombre) = UPPER(e.laboratorio)
       LEFT JOIN dependencia_facultad f
         ON f.dependencia_facultad_id = u.facultad_id
       WHERE sp.id = $1
@@ -10529,12 +10556,27 @@ async function fetchComplementaryLoanReferences(ualId, equipmentInventoryIds = [
       SELECT
         i.id,
         i.nombre_bien AS nombre,
+        i.modo_control,
         COALESCE(
           NULLIF(i.atributos->>'codigoInterno', ''),
           NULLIF(i.atributos->>'referencia', ''),
           NULLIF(i.placa, ''),
           NULLIF(i.serie, '')
-        ) AS codigo
+        ) AS codigo,
+        COALESCE((
+          SELECT SUM(ie.cantidad)
+          FROM inventario_existencia ie
+          WHERE ie.inventario_id = i.id
+            AND ie.ubicacion = 'EXISTENCIA'
+        ), 0) AS cantidad_disponible,
+        (
+          SELECT ie.unidad
+          FROM inventario_existencia ie
+          WHERE ie.inventario_id = i.id
+            AND ie.ubicacion = 'EXISTENCIA'
+          ORDER BY ie.id
+          LIMIT 1
+        ) AS unidad
       FROM inventario i
       JOIN ual u ON u.ual_id = $1
       JOIN dependencia_facultad f
@@ -10560,6 +10602,7 @@ async function fetchComplementaryLoanReferences(ualId, equipmentInventoryIds = [
       )
         AND i.tipo_inventario = 'complementario'
         AND i.estado_aprobacion = 'aprobado'
+        AND i.disponible_prestamo = TRUE
         AND i.activo = TRUE
         AND NOT (i.id = ANY($2::int[]))
       ORDER BY i.nombre_bien ASC, i.id ASC
@@ -12713,6 +12756,7 @@ router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function 
           )
         : [];
     return res.render('home/prestamos/solicitudes/equipos-disponibles', {
+      ualId,
       equipos,
       complementarios,
       classSchedules: classWeek?.schedules || [],
@@ -12967,6 +13011,61 @@ async function equipoBloqueadoPorMantenimiento(cliente, equipoId) {
   return result.rows.length > 0;
 }
 
+async function transferComplementaryInventoryUnit(
+  client,
+  inventoryId,
+  fromLocation,
+  toLocation,
+  balance
+) {
+  const sourceResult = await client.query(
+    `
+      SELECT grado, unidad
+      FROM inventario_existencia
+      WHERE inventario_id = $1
+        AND ubicacion = $2
+        AND cantidad >= 1
+        AND ($3::text IS NULL OR grado = $3)
+        AND ($4::text IS NULL OR unidad = $4)
+      ORDER BY grado, id
+      LIMIT 1
+      FOR UPDATE
+    `,
+    [inventoryId, fromLocation, balance?.grado || null, balance?.unidad || null]
+  );
+  const source = sourceResult.rows[0];
+  if (!source) return null;
+
+  const updateResult = await client.query(
+    `
+      UPDATE inventario_existencia
+      SET cantidad = cantidad - 1
+      WHERE inventario_id = $1
+        AND grado = $2
+        AND ubicacion = $3
+        AND unidad = $4
+        AND cantidad >= 1
+      RETURNING cantidad
+    `,
+    [inventoryId, source.grado, fromLocation, source.unidad]
+  );
+  if (!updateResult.rows.length) return null;
+
+  await client.query(
+    `
+      INSERT INTO inventario_existencia (
+        inventario_id, grado, ubicacion, cantidad, unidad
+      )
+      VALUES ($1, $2, $3, 1, $4)
+      ON CONFLICT (inventario_id, grado, ubicacion)
+      DO UPDATE SET cantidad = inventario_existencia.cantidad + 1
+    `,
+    [inventoryId, source.grado, toLocation, source.unidad]
+  );
+
+  return { grado: source.grado, unidad: source.unidad };
+}
+
 const MENSAJE_EQUIPO_EN_MANTENIMIENTO =
   'Equipo no disponible para préstamo. El activo tiene un mantenimiento en ejecución.';
 const PENDING_GROUPED_LOAN_START = '9999-12-31T00:00';
@@ -12998,7 +13097,7 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
     const complementaryIds = payload.inventario_complementario_ids;
     if (
       (isGroupedClassRequest && !/^\d+$/.test(payload.horario_sala_id)) ||
-      equipmentIds.length < 1 ||
+      (equipmentIds.length < 1 && complementaryIds.length < 1) ||
       equipmentIds.length > 20 ||
       equipmentIds.some((id) => !/^\d+$/.test(id)) ||
       new Set(equipmentIds).size !== equipmentIds.length ||
@@ -13038,7 +13137,7 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
         });
       }
     }
-    payload.equipo_id = equipmentIds[0];
+    payload.equipo_id = equipmentIds[0] || '';
     payload.ambito_prestamo = isGroupedExternalRequest ? 'externo' : 'interno';
     if (isDeferredScheduleGroupRequest) {
       payload.fecha_inicio = PENDING_GROUPED_LOAN_START;
@@ -13132,15 +13231,20 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
       }
     }
 
-    const disponibilidad = await buildEquipmentLoanAvailability(payload.equipo_id);
+    const disponibilidad = payload.equipo_id
+      ? await buildEquipmentLoanAvailability(payload.equipo_id)
+      : null;
 
-    if (!disponibilidad) {
+    if (payload.equipo_id && !disponibilidad) {
       return res.status(404).json({
         success: false,
         message: 'El equipo no existe.',
       });
     }
-    if (String(disponibilidad.equipo.estado || '').toLowerCase() !== 'disponible') {
+    if (
+      disponibilidad &&
+      String(disponibilidad.equipo.estado || '').toLowerCase() !== 'disponible'
+    ) {
       return res.status(409).json({
         success: false,
         message: 'El equipo no está disponible para nuevas solicitudes de préstamo.',
@@ -13152,12 +13256,40 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
     let groupedEquipment = [];
     let complementaryReferences = [];
     let selectedGroupedSlot = null;
+    let groupedLaboratory = null;
     if (isGroupedLoanRequest) {
-      const ualId = Number(disponibilidad.equipo.ual_id);
+      const ualId = Number(disponibilidad?.equipo.ual_id || payload.ual_id);
       if (!Number.isInteger(ualId) || ualId < 1) {
         return res.status(409).json({
           success: false,
-          message: 'No fue posible identificar el laboratorio de los equipos seleccionados.',
+          message: 'No fue posible identificar el laboratorio de los elementos seleccionados.',
+        });
+      }
+      const laboratoryResult = await pool.query(
+        `
+          SELECT u.ual_id, u.nombre AS laboratorio, f.nombre AS facultad
+          FROM ual u
+          LEFT JOIN dependencia_facultad f
+            ON f.dependencia_facultad_id = u.facultad_id
+          WHERE u.ual_id = $1
+          LIMIT 1
+        `,
+        [ualId]
+      );
+      groupedLaboratory = laboratoryResult.rows[0];
+      if (!groupedLaboratory) {
+        return res.status(409).json({
+          success: false,
+          message: 'No fue posible identificar el laboratorio de los elementos seleccionados.',
+        });
+      }
+      if (
+        disponibilidad &&
+        Number(disponibilidad.equipo.ual_id) !== Number(groupedLaboratory.ual_id)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'Los elementos deben pertenecer al mismo laboratorio.',
         });
       }
 
@@ -13175,7 +13307,8 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
 
         const returnTime = subtractMinutesFromTimeKey(
           classSchedule.hora_fin,
-          disponibilidad.reglasPrestamo.minutosAntesFinSegundoBloque
+          disponibilidad?.reglasPrestamo?.minutosAntesFinSegundoBloque ??
+            DEFAULT_PRACTICE_RETURN_BUFFER_MINUTES
         );
         payload.fecha_inicio = `${classSchedule.fecha_clase}T${classSchedule.hora_inicio}`;
         payload.fecha_fin = `${classSchedule.fecha_clase}T${returnTime}`;
@@ -13298,14 +13431,16 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
         equipmentAvailability.push({ equipmentLoan, equipmentSlot });
       }
 
-      const equipmentInventoryResult = await pool.query(
-        `
-          SELECT id, inventario_id
-          FROM equipo_catalogo
-          WHERE id = ANY($1::int[])
-        `,
-        [payload.equipo_ids.map(Number)]
-      );
+      const equipmentInventoryResult = payload.equipo_ids.length
+        ? await pool.query(
+            `
+              SELECT id, inventario_id
+              FROM equipo_catalogo
+              WHERE id = ANY($1::int[])
+            `,
+            [payload.equipo_ids.map(Number)]
+          )
+        : { rows: [] };
       if (equipmentInventoryResult.rows.length !== payload.equipo_ids.length) {
         return res.status(400).json({
           success: false,
@@ -13330,6 +13465,16 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
           success: false,
           message:
             'Uno o más elementos complementarios ya no pertenecen al inventario aprobado del laboratorio.',
+        });
+      }
+      if (
+        complementaryReferences.some(
+          (item) => item.modo_control === 'cantidad' && Number(item.cantidad_disponible || 0) < 1
+        )
+      ) {
+        return res.status(409).json({
+          success: false,
+          message: 'Uno o más elementos complementarios no tienen unidades disponibles.',
         });
       }
 
@@ -13475,10 +13620,16 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
                 }
               : { horario: { pendienteAsignacion: true } }),
             equipos: groupedEquipment,
+            ualId: Number(groupedLaboratory.ual_id),
+            laboratorio: groupedLaboratory.laboratorio || '',
+            facultad: groupedLaboratory.facultad || '',
             complementarios: complementaryReferences.map((item) => ({
               id: Number(item.id),
               codigo: item.codigo || '',
               nombre: item.nombre || 'Inventario complementario',
+              cantidad: 1,
+              modoControl: item.modo_control || 'individual',
+              unidad: item.unidad || '',
             })),
             ...(isGroupedExternalRequest
               ? {
@@ -13508,7 +13659,7 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
       ];
       if (isGroupedLoanRequest) insertColumns.push('formato_payload');
       const insertedRequests = [];
-      for (const equipmentId of equipmentIdsToInsert) {
+      for (const equipmentId of equipmentIdsToInsert.length ? equipmentIdsToInsert : [null]) {
         const insertValues = [
           usuario.id,
           equipmentId,
@@ -13586,7 +13737,10 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
           usuarioNombre: usuario.nombre || 'Usuario',
           solicitudId: insertedRequests[0]?.id || '',
           equipoNombre: isGroupedLoanRequest
-            ? groupedEquipment.map((item) => item.nombre).join(', ')
+            ? groupedEquipment
+                .map((item) => item.nombre)
+                .concat(complementaryReferences.map((item) => item.nombre))
+                .join(', ')
             : equipo?.nombre || 'Equipo',
           fechaInicio: isDeferredScheduleGroupRequest
             ? 'Pendiente de asignación por el laboratorista'
@@ -13698,17 +13852,18 @@ router.get('/mis-solicitudes', requireMisSolicitudesAuthorized, async function (
           e.codigo AS equipo_codigo,
           e.nombre AS equipo_nombre,
           e.descripcion AS equipo_descripcion,
-          e.laboratorio,
+          COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio') AS laboratorio,
           COALESCE(e.facultad, f.nombre) AS facultad
         FROM solicitud_prestamo sp
-        JOIN equipo_catalogo e
+        LEFT JOIN equipo_catalogo e
           ON e.id = sp.equipo_id
         LEFT JOIN LATERAL (
           SELECT f.nombre
           FROM ual u
           JOIN dependencia_facultad f
             ON f.dependencia_facultad_id = u.facultad_id
-          WHERE UPPER(u.nombre) = UPPER(e.laboratorio)
+          WHERE u.ual_id = NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int
+             OR UPPER(u.nombre) = UPPER(e.laboratorio)
           ORDER BY u.ual_id ASC
           LIMIT 1
         ) f
@@ -13839,7 +13994,11 @@ router.get('/gestion-solicitudes', requireGestionSolicitudesAuthorized, async fu
         whereParts.push(`f.dependencia_facultad_id = ANY($${params.length}::int[])`);
       }
 
-      const laboratoryClause = buildLaboratoryNameScopeClause('e.laboratorio', scope, params);
+      const laboratoryClause = buildLaboratoryNameScopeClause(
+        "COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio')",
+        scope,
+        params
+      );
       if (laboratoryClause) {
         whereParts.push(laboratoryClause.replace(/^\s*AND\s+/i, ''));
       }
@@ -13862,18 +14021,19 @@ router.get('/gestion-solicitudes', requireGestionSolicitudesAuthorized, async fu
             e.codigo AS equipo_codigo,
             e.nombre AS equipo_nombre,
             e.descripcion AS equipo_descripcion,
-            e.laboratorio,
+            COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio') AS laboratorio,
             COALESCE(e.facultad, f.nombre) AS facultad,
             u.nombre AS usuario_nombre,
             u.documento AS usuario_documento,
             u.correo AS usuario_correo
           FROM solicitud_prestamo sp
-          JOIN equipo_catalogo e
+          LEFT JOIN equipo_catalogo e
             ON e.id = sp.equipo_id
           JOIN usuario u
             ON u.id = sp.usuario_id
           LEFT JOIN ual ul
-            ON UPPER(ul.nombre) = UPPER(e.laboratorio)
+            ON ul.ual_id = NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int
+            OR UPPER(ul.nombre) = UPPER(e.laboratorio)
           LEFT JOIN dependencia_facultad f
             ON f.dependencia_facultad_id = ul.facultad_id
           WHERE ${whereParts.join(' AND ')}
@@ -14018,6 +14178,7 @@ router.post(
         let approvalFechaInicio = null;
         let approvalFechaFin = null;
         let approvedHorario = null;
+        let groupedUalId = Number(solicitud.laboratorio_ual_id) || null;
         if (isPendingDeferredSchedule) {
           const fechaInicioInput = sanitizeLocalDateTime(
             req.body.fechaInicio || req.body.fecha_inicio
@@ -14034,6 +14195,9 @@ router.post(
             ).justificacion_academica,
             categoria_practica: solicitud.categoria_practica,
             firma_digital: solicitud.firma_digital,
+            inventario_complementario_ids: (solicitud.solicitud_grupo.complementarios || []).map(
+              (item) => String(item.id)
+            ),
           });
           if (approvalValidationError) {
             return res.status(400).json({
@@ -14050,7 +14214,6 @@ router.post(
             });
           }
 
-          let groupedUalId = null;
           for (const equipment of solicitud.solicitud_grupo.equipos || []) {
             const equipmentAvailability = await buildEquipmentLoanAvailability(equipment.id);
             if (
@@ -14150,7 +14313,8 @@ router.post(
             client
           );
           if (
-            groupedRequests.length !== (solicitud.solicitud_grupo.equipos || []).length ||
+            groupedRequests.length !==
+              Math.max((solicitud.solicitud_grupo.equipos || []).length, 1) ||
             groupedRequests.some((item) => !['pendiente', 'en_cola'].includes(item.estado))
           ) {
             await client.query('ROLLBACK');
@@ -14162,6 +14326,64 @@ router.post(
 
           const equipmentIds = groupedRequests.map((item) => item.equipo_id);
           requestIds = groupedRequests.map((item) => item.id);
+          const complementaryIds = (solicitud.solicitud_grupo.complementarios || [])
+            .map((item) => Number(item.id))
+            .filter(Number.isInteger);
+          if (complementaryIds.length) {
+            const complementaryAvailability = await client.query(
+              `
+                SELECT
+                  i.id,
+                  i.modo_control,
+                  COALESCE((
+                    SELECT SUM(ie.cantidad)
+                    FROM inventario_existencia ie
+                    WHERE ie.inventario_id = i.id
+                      AND ie.ubicacion = 'EXISTENCIA'
+                  ), 0) AS cantidad_disponible,
+                  (
+                    SELECT COUNT(DISTINCT reservada.formato_payload->'solicitudGrupo'->>'id')
+                    FROM solicitud_prestamo reservada
+                    WHERE reservada.id <> ALL($2::int[])
+                      AND reservada.estado IN ('aprobado', 'activo')
+                      AND reservada.fecha_inicio < $4
+                      AND reservada.fecha_fin > $3
+                      AND reservada.formato_payload->'solicitudGrupo'->'complementarios'
+                        @> jsonb_build_array(jsonb_build_object('id', i.id))
+                  ) AS unidades_reservadas
+                FROM inventario i
+                WHERE i.id = ANY($1::int[])
+                  AND i.laboratorio_ual_id = $5
+                  AND i.tipo_inventario = 'complementario'
+                  AND i.estado_aprobacion = 'aprobado'
+                  AND i.disponible_prestamo = TRUE
+                  AND i.activo = TRUE
+              `,
+              [
+                complementaryIds,
+                requestIds,
+                approvalFechaInicio || solicitud.fecha_inicio,
+                approvalFechaFin || solicitud.fecha_fin,
+                groupedUalId,
+              ]
+            );
+            const hasUnavailableComplementary =
+              complementaryAvailability.rows.length !== complementaryIds.length ||
+              complementaryAvailability.rows.some((item) => {
+                const reserved = Number(item.unidades_reservadas || 0);
+                return item.modo_control === 'individual'
+                  ? reserved > 0
+                  : Number(item.cantidad_disponible || 0) - reserved < 1;
+              });
+            if (hasUnavailableComplementary) {
+              await client.query('ROLLBACK');
+              return res.status(409).json({
+                success: false,
+                message:
+                  'Uno o más elementos complementarios ya no están disponibles en ese horario.',
+              });
+            }
+          }
           const overlapResult = await client.query(
             `
               SELECT 1
@@ -14247,7 +14469,10 @@ router.post(
             usuarioNombre: recipientProfile?.nombre || 'Usuario',
             solicitudId: requestIds[0],
             codigoReserva: solicitud.solicitud_grupo.codigo,
-            equipoNombre: (solicitud.solicitud_grupo.equipos || [])
+            equipoNombre: [
+              ...(solicitud.solicitud_grupo.equipos || []),
+              ...(solicitud.solicitud_grupo.complementarios || []),
+            ]
               .map((item) => item.nombre)
               .join(', '),
             fechaInicio: formatPdfDateTime(approvalFechaInicio || solicitud.fecha_inicio),
@@ -14476,7 +14701,10 @@ router.post(
             usuarioNombre: recipientProfile?.nombre || 'Usuario',
             solicitudId: groupedRequests[0]?.id || solicitud.id,
             codigoReserva: solicitud.solicitud_grupo.codigo,
-            equipoNombre: (solicitud.solicitud_grupo.equipos || [])
+            equipoNombre: [
+              ...(solicitud.solicitud_grupo.equipos || []),
+              ...(solicitud.solicitud_grupo.complementarios || []),
+            ]
               .map((item) => item.nombre)
               .join(', '),
             fechaInicio: solicitud.solicitud_grupo.horario?.pendienteAsignacion
@@ -14587,7 +14815,11 @@ router.get('/entrega-equipos', requireEntregaEquiposAuthorized, async function (
         whereParts.push(`f.dependencia_facultad_id = ANY($${params.length}::int[])`);
       }
 
-      const laboratoryClause = buildLaboratoryNameScopeClause('e.laboratorio', scope, params);
+      const laboratoryClause = buildLaboratoryNameScopeClause(
+        "COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio')",
+        scope,
+        params
+      );
       if (laboratoryClause) {
         whereParts.push(laboratoryClause.replace(/^\s*AND\s+/i, ''));
       }
@@ -14610,7 +14842,7 @@ router.get('/entrega-equipos', requireEntregaEquiposAuthorized, async function (
             e.codigo AS equipo_codigo,
             e.nombre AS equipo_nombre,
             e.descripcion AS equipo_descripcion,
-            e.laboratorio,
+            COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio') AS laboratorio,
             e.estado AS equipo_estado,
             e.inventario_id,
             inv.tipo_inventario,
@@ -14641,7 +14873,7 @@ router.get('/entrega-equipos', requireEntregaEquiposAuthorized, async function (
             ee.condicion_devolucion,
             ee.lista_componentes
           FROM solicitud_prestamo sp
-          JOIN equipo_catalogo e
+          LEFT JOIN equipo_catalogo e
             ON e.id = sp.equipo_id
           LEFT JOIN inventario inv
             ON inv.id = e.inventario_id
@@ -14650,7 +14882,8 @@ router.get('/entrega-equipos', requireEntregaEquiposAuthorized, async function (
           LEFT JOIN entrega_equipo ee
             ON ee.solicitud_prestamo_id = sp.id
           LEFT JOIN ual ul
-            ON UPPER(ul.nombre) = UPPER(e.laboratorio)
+            ON ul.ual_id = NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int
+            OR UPPER(ul.nombre) = UPPER(e.laboratorio)
           LEFT JOIN dependencia_facultad f
             ON f.dependencia_facultad_id = ul.facultad_id
           WHERE ${whereParts.join(' AND ')}
@@ -14786,6 +15019,9 @@ router.get(
       const formatPayload = sanitizeJsonObject(solicitud.formato_payload) || {};
       const existingInventoryIds = [
         Number(solicitud.inventario_id),
+        ...(Array.isArray(formatPayload.solicitudGrupo?.complementarios)
+          ? formatPayload.solicitudGrupo.complementarios.map((item) => Number(item.id))
+          : []),
         ...(Array.isArray(formatPayload.entrega_equipos_adicionales)
           ? formatPayload.entrega_equipos_adicionales.map((item) => Number(item.inventario_id))
           : []),
@@ -14808,6 +15044,7 @@ router.get(
           WHERE i.laboratorio_ual_id = $1
             AND i.tipo_inventario IN ('equipo_arka', 'complementario')
             AND i.estado_aprobacion = 'aprobado'
+            AND i.disponible_prestamo = TRUE
             AND i.activo = TRUE
             AND NOT (i.id = ANY($2::int[]))
             AND (
@@ -14921,7 +15158,10 @@ router.post(
           message: 'Solo las solicitudes aprobadas pueden marcarse como prestadas.',
         });
       }
-      if (String(solicitud.equipo_estado || '').toLowerCase() !== 'disponible') {
+      if (
+        solicitud.equipo_id &&
+        String(solicitud.equipo_estado || '').toLowerCase() !== 'disponible'
+      ) {
         await client.query('ROLLBACK');
         return res.status(409).json({
           success: false,
@@ -14929,8 +15169,22 @@ router.post(
         });
       }
 
+      const requestFormat = sanitizeJsonObject(solicitud.formato_payload) || {};
+      const requestedComplementaries = requestFormat.solicitudGrupo?.complementarios || [];
+      const selectedAdditionalIds = new Set(
+        payload.equipos_adicionales.map((item) => String(item.inventario_id))
+      );
+      requestedComplementaries.forEach((item) => {
+        const id = String(item.id || '');
+        if (id && !selectedAdditionalIds.has(id)) {
+          payload.equipos_adicionales.push({ inventario_id: id });
+          selectedAdditionalIds.add(id);
+        }
+      });
+
       const inventoryType = String(solicitud.tipo_inventario || '').toLowerCase();
-      const identifierIsRequired = !['complementario', 'reactivo'].includes(inventoryType);
+      const identifierIsRequired =
+        Boolean(solicitud.equipo_id) && !['complementario', 'reactivo'].includes(inventoryType);
       if (identifierIsRequired && !payload.identificador_inventario) {
         await client.query('ROLLBACK');
         return res.status(400).json({
@@ -15000,6 +15254,7 @@ router.post(
               i.id AS inventario_id,
               i.nombre_bien AS nombre,
               i.tipo_inventario,
+              i.modo_control,
               e.id AS equipo_id,
               e.estado AS equipo_estado
             FROM inventario i
@@ -15009,6 +15264,7 @@ router.post(
               AND i.laboratorio_ual_id = $2
               AND i.tipo_inventario IN ('equipo_arka', 'complementario')
               AND i.estado_aprobacion = 'aprobado'
+              AND i.disponible_prestamo = TRUE
               AND i.activo = TRUE
             FOR UPDATE OF i
           `,
@@ -15041,6 +15297,7 @@ router.post(
           }
 
           let identifier = null;
+          let existenceMovement = null;
           if (official) {
             const rawIdentifier =
               sanitizeText(selection.identificador_inventario || selection.identificador) || '';
@@ -15135,6 +15392,20 @@ router.post(
               valor: rawIdentifier,
               valor_normalizado: normalizedIdentifier,
             };
+          } else if (inventoryItem.modo_control === 'cantidad') {
+            existenceMovement = await transferComplementaryInventoryUnit(
+              client,
+              Number(inventoryItem.inventario_id),
+              'EXISTENCIA',
+              'CIRCULACION'
+            );
+            if (!existenceMovement) {
+              await client.query('ROLLBACK');
+              return res.status(409).json({
+                success: false,
+                message: `El elemento complementario ${inventoryItem.nombre} ya no tiene unidades disponibles.`,
+              });
+            }
           }
 
           additionalEquipment.push({
@@ -15143,12 +15414,15 @@ router.post(
             nombre: inventoryItem.nombre,
             tipo_inventario: inventoryItem.tipo_inventario,
             identificador: identifier,
+            existencia_movimiento: existenceMovement,
           });
         }
       }
 
       const sessionUsuario = await fetchSessionUsuario(req);
-      const cursosEquipo = await getCursosActivosDeEquipo(client, solicitud.equipo_id);
+      const cursosEquipo = solicitud.equipo_id
+        ? await getCursosActivosDeEquipo(client, solicitud.equipo_id)
+        : [];
       let entregaEntregaParsed = null;
       try {
         entregaEntregaParsed = parseCapacitacionEntregaPayload(
@@ -15251,23 +15525,25 @@ router.post(
         entregaEquipoInsertedId = Number(entregaInsert.rows[0].id) || null;
       }
 
-      const updatePrimaryEquipment = await client.query(
-        `
-          UPDATE equipo
-          SET estado = 'prestado',
-              fecha_modificacion = CURRENT_TIMESTAMP
-          WHERE id = $1
-            AND estado = 'disponible'
-          RETURNING id
-        `,
-        [solicitud.equipo_id]
-      );
-      if (!updatePrimaryEquipment.rows.length) {
-        await client.query('ROLLBACK');
-        return res.status(409).json({
-          success: false,
-          message: 'El equipo principal ya no está disponible para esta entrega.',
-        });
+      if (solicitud.equipo_id) {
+        const updatePrimaryEquipment = await client.query(
+          `
+            UPDATE equipo
+            SET estado = 'prestado',
+                fecha_modificacion = CURRENT_TIMESTAMP
+            WHERE id = $1
+              AND estado = 'disponible'
+            RETURNING id
+          `,
+          [solicitud.equipo_id]
+        );
+        if (!updatePrimaryEquipment.rows.length) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({
+            success: false,
+            message: 'El equipo principal ya no está disponible para esta entrega.',
+          });
+        }
       }
 
       const officialEquipmentForHistory = [
@@ -16086,6 +16362,33 @@ router.post(
       }
 
       const deliveryFormat = sanitizeJsonObject(solicitud.formato_payload) || {};
+      const complementaryItemsInCirculation = Array.isArray(
+        deliveryFormat.entrega_equipos_adicionales
+      )
+        ? deliveryFormat.entrega_equipos_adicionales.filter(
+            (item) =>
+              item?.tipo_inventario === 'complementario' &&
+              item.existencia_movimiento &&
+              isValidLoanRequestId(item.inventario_id)
+          )
+        : [];
+      for (const item of complementaryItemsInCirculation) {
+        const restored = await transferComplementaryInventoryUnit(
+          client,
+          Number(item.inventario_id),
+          'CIRCULACION',
+          'EXISTENCIA',
+          item.existencia_movimiento
+        );
+        if (!restored) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({
+            success: false,
+            message: `No fue posible devolver la unidad de ${item.nombre || 'inventario complementario'} al stock.`,
+          });
+        }
+      }
+
       const additionalEquipmentIds = Array.isArray(deliveryFormat.entrega_equipos_adicionales)
         ? deliveryFormat.entrega_equipos_adicionales
             .filter(

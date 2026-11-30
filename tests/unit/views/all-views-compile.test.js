@@ -139,6 +139,7 @@ test('equipment delivery requires identifiers for official inventory and keeps o
       {
         id: 501,
         estado: 'aprobado',
+        equipo_id: 501,
         fecha_inicio: '2026-12-01T14:00:00.000Z',
         fecha_fin: '2026-12-01T16:00:00.000Z',
         tipo_inventario: 'equipo_arka',
@@ -183,6 +184,7 @@ test('loan laboratory search renders a three-character autocomplete', () => {
   const html = ejs.render(template, {
     successMessage: '',
     errorMessage: '',
+    ualId: 77,
     bloqueoBusquedaPorError: false,
     bloqueoReciboPago: false,
     esSolicitudQr: false,
@@ -246,6 +248,7 @@ test('class loan view renders the weekly class calendar and complementary refere
   const html = ejs.render(template, {
     successMessage: '',
     errorMessage: '',
+    ualId: 77,
     facultad: 'Facultad de prueba',
     laboratorio: 'Laboratorio de prueba',
     tipoPrestamoInicial: 'clase',
@@ -300,7 +303,7 @@ test('class loan view renders the weekly class calendar and complementary refere
   assert.match(html, /class="list-group mt-2 d-none" id="solicitudItemResults"/);
   assert.match(html, /var shouldAutoOpenClassRequest = true/);
   assert.match(html, /openClassRequestButton\.click\(\)/);
-  assert.match(html, /sin reserva de existencias/);
+  assert.match(html, /Se solicita una unidad/);
 });
 
 test('internal equipment loan defers its schedule choice to laboratorista approval', () => {
@@ -312,6 +315,7 @@ test('internal equipment loan defers its schedule choice to laboratorista approv
   const html = ejs.render(template, {
     successMessage: '',
     errorMessage: '',
+    ualId: 77,
     facultad: 'Facultad de prueba',
     laboratorio: 'Laboratorio de prueba',
     tipoPrestamoInicial: 'libre',
@@ -338,6 +342,7 @@ test('internal equipment loan defers its schedule choice to laboratorista approv
   assert.match(html, /shouldAutoOpenDeferredGroupRequest && openDeferredGroupButton/);
   assert.match(html, /id="solicitudSubmitRequirements"/);
   assert.match(html, /justificación de al menos 10 caracteres/);
+  assert.match(html, /selectedEquipmentIds\.length > 0 \|\| selectedComplementaryIds\.length > 0/);
   assert.match(html, /onEnd: handleSignatureDrawEnd/);
   assert.match(html, /function hasSignatureCanvasInk\(canvas\)/);
   assert.match(html, /return drawCanvas\.toDataURL\('image\/png'\)/);
@@ -361,6 +366,7 @@ test('external equipment loan renders an autocomplete request with a deferred sc
   const html = ejs.render(template, {
     successMessage: '',
     errorMessage: '',
+    ualId: 77,
     facultad: 'Facultad de prueba',
     laboratorio: 'Laboratorio de prueba',
     tipoPrestamoInicial: 'libre',

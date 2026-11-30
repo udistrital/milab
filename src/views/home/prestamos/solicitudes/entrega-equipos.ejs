@@ -75,7 +75,7 @@
           <tbody id="entregaSolicitudesTableBody">
             <% if (solicitudes && solicitudes.length > 0) { %>
               <% solicitudes.forEach(function(item) { %>
-                <% const requiresInventoryIdentifier = !['complementario', 'reactivo'].includes(String(item.tipo_inventario || '').toLowerCase()); %>
+                <% const requiresInventoryIdentifier = Boolean(item.equipo_id) && !['complementario', 'reactivo'].includes(String(item.tipo_inventario || '').toLowerCase()); %>
                 <tr
                   data-student-code="<%= [item.usuario_codigo, item.usuario_documento].filter(Boolean).join(' ') %>"
                   data-request-status="<%= item.estado || '' %>"
@@ -89,7 +89,7 @@
                     <div class="small">Código: <%= item.usuario_codigo || '-' %></div>
                   </td>
                   <td>
-                    <div class="fw-semibold"><%= item.equipo_nombre || 'Equipo' %></div>
+                    <div class="fw-semibold"><%= item.equipo_nombre || 'Inventario complementario' %></div>
                     <div class="small text-light-emphasis"><%= item.equipo_codigo || '-' %> · <%= item.laboratorio || '-' %></div>
                   </td>
                   <td class="text-nowrap">
@@ -296,7 +296,7 @@
               aria-describedby="entregaEquipoAdicionalAyuda"
             >
             <div id="entregaEquipoAdicionalAyuda" class="form-text">
-              Busca inventario oficial o complementario disponible en este laboratorio. Los elementos complementarios se asocian como referencia, sin descontar existencias.
+              Busca inventario oficial o complementario disponible en este laboratorio. Se registra una unidad de cada elemento entregado.
             </div>
             <div id="entregaEquipoAdicionalResultados" class="list-group mt-2" role="listbox"></div>
             <div id="entregaEquiposAdicionalesSeleccionados" class="d-grid gap-2 mt-2"></div>

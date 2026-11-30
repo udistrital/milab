@@ -241,7 +241,7 @@
           <div class="mb-3">
             <label for="solicitudItemSearch" class="form-label fw-semibold">Equipos e inventario complementario *</label>
             <input type="search" class="form-control" id="solicitudItemSearch" placeholder="Escribe 3 caracteres o más">
-            <div class="form-text">Selecciona al menos un equipo prestable. Los complementarios se agregarán como referencia, sin reservar existencias.</div>
+            <div class="form-text">Selecciona al menos un equipo oficial o elemento complementario. Se solicitará una unidad de cada elemento seleccionado.</div>
             <div class="small text-light-emphasis mt-2" id="solicitudItemSearchHint" role="status" aria-live="polite">
               Escribe al menos 3 caracteres para buscar.
             </div>
@@ -271,7 +271,7 @@
                   data-item-search="<%= `${item.nombre || ''} ${item.codigo || ''}`.toLowerCase() %>"
                 >
                   <span class="fw-semibold"><%= item.nombre || 'Inventario complementario' %></span>
-                  <span class="small text-muted d-block"><%= item.codigo || 'Sin código' %> · Referencia, sin reserva de existencias</span>
+                  <span class="small text-muted d-block"><%= item.codigo || 'Sin código' %> · Se solicita una unidad</span>
                 </button>
               <% }); %>
             </div>
@@ -550,6 +550,7 @@
     var tipoPrestamoInicial = <%- JSON.stringify(tipoPrestamoInicial || 'libre') %>;
     var isGroupedInternalRequest = <%- JSON.stringify(isGroupedInternalRequest) %>;
     var isGroupedExternalRequest = <%- JSON.stringify(isGroupedExternalRequest) %>;
+    var solicitudUalId = <%- JSON.stringify(ualId || null) %>;
     var isDeferredScheduleGroupRequest = isGroupedInternalRequest || isGroupedExternalRequest;
     var isGroupedRequest = tipoPrestamoInicial === 'clase' || isDeferredScheduleGroupRequest;
     var shouldAutoOpenClassRequest = <%- JSON.stringify(tipoPrestamoInicial === 'clase' && Boolean(classSchedules?.length)) %>;
@@ -919,7 +920,8 @@
       var selectedAmbito = form.querySelector('input[name="ambito_prestamo"]:checked');
       var isClassLoan = tipoPrestamoInput && tipoPrestamoInput.value === 'clase';
       var isGroupedMode = isClassLoan || isDeferredScheduleGroupRequest;
-      var hasEquipmentSelection = !isGroupedMode || selectedEquipmentIds.length > 0;
+      var hasEquipmentSelection =
+        !isGroupedMode || selectedEquipmentIds.length > 0 || selectedComplementaryIds.length > 0;
       var modeAllowsSelectedSchedule =
         !selectedScheduleData ||
         (isClassLoan
@@ -959,7 +961,7 @@
         var missingRequirements = [];
         if (!capacitacionOk) missingRequirements.push('completar la capacitación requerida');
         if (!hasSchedule) missingRequirements.push('seleccionar un horario');
-        if (!hasEquipmentSelection) missingRequirements.push('seleccionar al menos un equipo oficial');
+        if (!hasEquipmentSelection) missingRequirements.push('seleccionar al menos un elemento del inventario');
         if (!modeAllowsSelectedSchedule) missingRequirements.push('elegir un horario permitido para esta modalidad');
         if (!hasCategoria) missingRequirements.push('seleccionar una categoría');
         if (!hasJustificacion) missingRequirements.push('escribir una justificación de al menos 10 caracteres');
@@ -1503,6 +1505,7 @@
             equipoId: isGroupedMode ? selectedEquipmentIds[0] : equipoIdInput.value,
             equipoIds: isGroupedMode ? selectedEquipmentIds : undefined,
             inventarioComplementarioIds: isGroupedMode ? selectedComplementaryIds : undefined,
+            ualId: isGroupedMode ? solicitudUalId : undefined,
             horarioSalaId: isClassRequest && horarioSalaIdInput ? horarioSalaIdInput.value : undefined,
             solicitudAgrupada: isDeferredScheduleGroupRequest,
             fechaInicio: fechaInicioInput.value,

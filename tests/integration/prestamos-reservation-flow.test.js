@@ -226,22 +226,27 @@ function createLoanLifecycleDatabase({
   inventoryIdentifierMatches = true,
   additionalInventory = [],
   initialFormatPayload = {},
+  equipmentId = 5,
+  inventoryId = 5005,
+  initialExistence = [],
   hojaVidaEquipmentIds = [],
 } = {}) {
   const events = [];
   let loanState = initialLoanState;
   let equipmentState = initialEquipmentState;
+  let currentFormatPayload = initialFormatPayload;
+  const inventoryExistences = initialExistence.map((item) => ({ ...item }));
   let releaseCount = 0;
 
   function requestRow(includeDeliveryFields = false) {
     return {
       id: 901,
       usuario_id: 22,
-      equipo_id: 5,
-      inventario_id: 5005,
+      equipo_id: equipmentId,
+      inventario_id: inventoryId,
       laboratorio_ual_id: 743,
       tipo_inventario: inventoryType,
-      formato_payload: initialFormatPayload,
+      formato_payload: currentFormatPayload,
       fecha_inicio: '2999-12-31T15:00:00Z',
       fecha_fin: '2999-12-31T16:00:00Z',
       justificacion_academica: 'Practica de laboratorio de ciencias',
@@ -338,6 +343,48 @@ function createLoanLifecycleDatabase({
           ),
         };
       }
+      if (normalizedSql.startsWith('select grado, unidad from inventario_existencia')) {
+        const [selectedInventoryId, location] = params;
+        const balance = inventoryExistences.find(
+          (item) =>
+            item.inventario_id === Number(selectedInventoryId) &&
+            item.ubicacion === location &&
+            item.cantidad >= 1
+        );
+        return { rows: balance ? [{ grado: balance.grado, unidad: balance.unidad }] : [] };
+      }
+      if (normalizedSql.startsWith('update inventario_existencia')) {
+        const [selectedInventoryId, , location] = params;
+        const balance = inventoryExistences.find(
+          (item) =>
+            item.inventario_id === Number(selectedInventoryId) &&
+            item.ubicacion === location &&
+            item.cantidad >= 1
+        );
+        if (!balance) return { rows: [] };
+        balance.cantidad -= 1;
+        return { rows: [{ cantidad: balance.cantidad }] };
+      }
+      if (normalizedSql.startsWith('insert into inventario_existencia')) {
+        const [selectedInventoryId, grade, location, , unit] = params;
+        const balance = inventoryExistences.find(
+          (item) =>
+            item.inventario_id === Number(selectedInventoryId) &&
+            item.grado === grade &&
+            item.ubicacion === location
+        );
+        if (balance) balance.cantidad += 1;
+        else {
+          inventoryExistences.push({
+            inventario_id: Number(selectedInventoryId),
+            grado: grade,
+            ubicacion: location,
+            cantidad: 1,
+            unidad: unit,
+          });
+        }
+        return { rows: [] };
+      }
       if (
         normalizedSql.includes('from inventario inv') &&
         normalizedSql.includes('inventario_identificador')
@@ -361,6 +408,12 @@ function createLoanLifecycleDatabase({
         if (normalizedSql.includes("set estado = 'aprobado'")) loanState = 'aprobado';
         if (normalizedSql.includes("set estado = 'activo'")) loanState = 'activo';
         if (normalizedSql.includes("set estado = 'finalizado'")) loanState = 'finalizado';
+        if (normalizedSql.includes('jsonb_set')) {
+          currentFormatPayload = {
+            ...currentFormatPayload,
+            entrega_equipos_adicionales: JSON.parse(params[2]),
+          };
+        }
         return { rows: [{ id: 901 }] };
       }
       if (normalizedSql.includes('insert into entrega_equipo')) {
@@ -383,6 +436,8 @@ function createLoanLifecycleDatabase({
     events,
     getLoanState: () => loanState,
     getEquipmentState: () => equipmentState,
+    getInventoryExistence: () => inventoryExistences,
+    getFormatPayload: () => currentFormatPayload,
     getReleaseCount: () => releaseCount,
     queryImpl,
     transactionClient,
@@ -395,7 +450,7 @@ test('prestamos reservation form loads visible sanctions count for the current s
   try {
     const response = await request(loaded.app).get('/solicitar');
 
-    assert.equal(response.status, 200);
+    assert.equal(response.status, 200, response.body.message);
     assert.equal(response.body.view, 'home/prestamos/solicitudes/solicitar');
     assert.equal(response.body.locals.sancionesActivas, 2);
   } finally {
@@ -560,7 +615,7 @@ test('laboratory search shows the configured docent options after selection', as
       '/solicitar/consultar?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica'
     );
 
-    assert.equal(response.status, 200);
+    assert.equal(response.status, 200, response.body.message);
     assert.equal(response.body.view, 'home/prestamos/solicitudes/solicitar-opciones');
     assert.deepEqual(
       response.body.locals.solicitudOpciones.map((opcion) => opcion.titulo),
@@ -1061,7 +1116,7 @@ test('adding free-practice slots ignores inactive schedule rows', async () => {
       .post('/salas/10/horarios/libres')
       .send({ slots: ['2030-10-01|08:00|09:00'], modalidad_libre: 'invalid' });
 
-    assert.equal(response.status, 200);
+    assert.equal(response.status, 200, response.body.message);
     assert.equal(response.body.success, true);
     const existingSchedulesQuery = statements.find(({ sql }) =>
       sql.includes('SELECT fecha, dia_semana, hora_inicio, hora_fin')
@@ -1185,6 +1240,13 @@ test('class loan request groups equipment and complementary references under one
       };
     }
     if (sql.includes('FROM multa')) return { rows: [{ total: 0 }] };
+    if (sql.includes('FROM ual u') && sql.includes('WHERE u.ual_id = $1')) {
+      return {
+        rows: [
+          { ual_id: Number(params[0]), laboratorio: 'Lab. Ciencias', facultad: 'Facultad Demo' },
+        ],
+      };
+    }
     if (sql.includes('FROM equipo_catalogo') && sql.includes('WHERE id = $1')) {
       return { rows: [equipment(Number(params[0]))] };
     }
@@ -1333,7 +1395,8 @@ test('class loan request groups equipment and complementary references under one
 async function assertGroupedDeferredLoanRequest(
   ambito,
   includeExternalContact = true,
-  externalContactEmail = 'estudiante.personal@example.com'
+  externalContactEmail = 'estudiante.personal@example.com',
+  selectedEquipmentIds = ['5', '6']
 ) {
   const date = '2999-12-31';
   const equipment = (id) => ({
@@ -1364,6 +1427,13 @@ async function assertGroupedDeferredLoanRequest(
       };
     }
     if (sql.includes('FROM multa')) return { rows: [{ total: 0 }] };
+    if (sql.includes('FROM ual u') && sql.includes('WHERE u.ual_id = $1')) {
+      return {
+        rows: [
+          { ual_id: Number(params[0]), laboratorio: 'Lab. Ciencias', facultad: 'Facultad Demo' },
+        ],
+      };
+    }
     if (sql.includes('FROM equipo_catalogo') && sql.includes('WHERE id = $1')) {
       return { rows: [equipment(Number(params[0]))] };
     }
@@ -1405,7 +1475,17 @@ async function assertGroupedDeferredLoanRequest(
       };
     }
     if (sql.includes('FROM inventario i')) {
-      return { rows: [{ id: 30, nombre: 'Cable HDMI', codigo: 'INV-30' }] };
+      return {
+        rows: [
+          {
+            id: 30,
+            nombre: 'Cable HDMI',
+            codigo: 'INV-30',
+            modo_control: 'individual',
+            cantidad_disponible: 1,
+          },
+        ],
+      };
     }
     if (sql.includes('FROM parametrizacion')) return { rows: [{ max_horas_mes_prestamos: 0 }] };
     if (sql.includes('SUM(EXTRACT(EPOCH') && sql.includes('FROM solicitud_prestamo')) {
@@ -1417,7 +1497,7 @@ async function assertGroupedDeferredLoanRequest(
     async query(sql, params = []) {
       transactionCalls.push({ sql, params });
       if (sql.includes('FROM equipo_catalogo') && sql.includes('ANY($1::int[])')) {
-        return { rows: [equipment(5), equipment(6)] };
+        return { rows: selectedEquipmentIds.map((id) => equipment(Number(id))) };
       }
       if (sql.includes('INSERT INTO solicitud_prestamo')) {
         return { rows: [{ id: nextRequestId++, fecha_creacion: new Date().toISOString() }] };
@@ -1438,8 +1518,9 @@ async function assertGroupedDeferredLoanRequest(
       .send({
         tipo_prestamo: 'libre',
         solicitudAgrupada: true,
-        equipoId: '5',
-        equipoIds: ['5', '6'],
+        ualId: '77',
+        equipoId: selectedEquipmentIds[0] || '',
+        equipoIds: selectedEquipmentIds,
         inventarioComplementarioIds: ['30'],
         ambito_prestamo: ambito,
         justificacion: `Práctica ${ambito} de laboratorio de ciencias`,
@@ -1468,10 +1549,10 @@ async function assertGroupedDeferredLoanRequest(
       return;
     }
 
-    assert.equal(response.status, 200);
+    assert.equal(response.status, 200, response.body.message);
     assert.equal(response.body.success, true);
     assert.equal(response.body.elementos_solicitados.tipo, ambito);
-    assert.equal(response.body.elementos_solicitados.equipos.length, 2);
+    assert.equal(response.body.elementos_solicitados.equipos.length, selectedEquipmentIds.length);
     assert.equal(response.body.elementos_solicitados.complementarios[0].nombre, 'Cable HDMI');
     assert.deepEqual(response.body.elementos_solicitados.horario, {
       pendienteAsignacion: true,
@@ -1480,7 +1561,7 @@ async function assertGroupedDeferredLoanRequest(
     const inserts = transactionCalls.filter(({ sql }) =>
       sql.includes('INSERT INTO solicitud_prestamo')
     );
-    assert.equal(inserts.length, 2);
+    assert.equal(inserts.length, Math.max(selectedEquipmentIds.length, 1));
     assert.ok(inserts.every(({ sql }) => sql.includes('formato_payload')));
     assert.ok(inserts.every(({ params }) => params.includes('pendiente')));
     assert.equal(JSON.parse(inserts[0].params[11]).solicitudGrupo.tipo, ambito);
@@ -1515,23 +1596,39 @@ test('external equipment loan rejects an invalid personal email', async () => {
   await assertGroupedDeferredLoanRequest('externo', true, 'not-an-email');
 });
 
-async function assertDeferredScheduleApproval(ambito) {
+test('complementary-only internal loan creates a pending grouped request', async () => {
+  await assertGroupedDeferredLoanRequest('interno', true, undefined, []);
+});
+
+async function assertDeferredScheduleApproval(
+  ambito,
+  complementaryOnly = false,
+  availableQuantity = 1
+) {
   const group = {
     id: 'group-internal-1',
     codigo: 'MILAB-GROUP1',
     tipo: ambito,
     horario: { pendienteAsignacion: true },
-    equipos: [
-      { id: 5, nombre: 'Equipo 5' },
-      { id: 6, nombre: 'Equipo 6' },
-    ],
-    complementarios: [],
+    ualId: 77,
+    laboratorio: 'Lab. Ciencias',
+    facultad: 'Facultad Demo',
+    equipos: complementaryOnly
+      ? []
+      : [
+          { id: 5, nombre: 'Equipo 5' },
+          { id: 6, nombre: 'Equipo 6' },
+        ],
+    complementarios: complementaryOnly
+      ? [{ id: 30, nombre: 'Cable HDMI', modoControl: 'cantidad', cantidad: 1 }]
+      : [],
     reglamentoAceptado: true,
   };
   const pendingRequest = (id, equipmentId) => ({
     id,
     usuario_id: 22,
     equipo_id: equipmentId,
+    laboratorio_ual_id: 77,
     fecha_inicio: '9999-12-31T05:00:00.000Z',
     fecha_fin: '9999-12-31T05:01:00.000Z',
     justificacion_academica: '[modo:libre] Practica interna de laboratorio de ciencias',
@@ -1601,6 +1698,21 @@ async function assertDeferredScheduleApproval(ambito) {
     if (normalizedSql.includes('select fecha_inicio, fecha_fin, estado')) return { rows: [] };
     if (normalizedSql.includes('from mantenimiento')) return { rows: [] };
     if (normalizedSql.includes('from festivo_colombia')) return { rows: [] };
+    if (
+      normalizedSql.includes('from inventario i') &&
+      normalizedSql.includes('unidades_reservadas')
+    ) {
+      return {
+        rows: [
+          {
+            id: 30,
+            modo_control: 'cantidad',
+            cantidad_disponible: availableQuantity,
+            unidades_reservadas: 0,
+          },
+        ],
+      };
+    }
     return undefined;
   };
   const transactionClient = {
@@ -1608,13 +1720,27 @@ async function assertDeferredScheduleApproval(ambito) {
       transactionCalls.push({ sql, params });
       if (sql.includes('WHERE sp.id = $1')) return { rows: [pendingRequest(901, 5)] };
       if (sql.includes('FOR UPDATE OF sp')) {
-        return { rows: [pendingRequest(901, 5), pendingRequest(902, 6)] };
+        return complementaryOnly
+          ? { rows: [pendingRequest(901, null)] }
+          : { rows: [pendingRequest(901, 5), pendingRequest(902, 6)] };
+      }
+      if (sql.includes('unidades_reservadas')) {
+        return {
+          rows: [
+            {
+              id: 30,
+              modo_control: 'cantidad',
+              cantidad_disponible: availableQuantity,
+              unidades_reservadas: 0,
+            },
+          ],
+        };
       }
       if (sql.includes('SELECT 1') && sql.includes('FROM solicitud_prestamo')) {
         return { rows: [] };
       }
       if (sql.includes('UPDATE solicitud_prestamo')) {
-        return { rows: [{ id: 901 }, { id: 902 }] };
+        return complementaryOnly ? { rows: [{ id: 901 }] } : { rows: [{ id: 901 }, { id: 902 }] };
       }
       return { rows: [] };
     },
@@ -1631,7 +1757,17 @@ async function assertDeferredScheduleApproval(ambito) {
       .post('/gestion-solicitudes/901/aprobar')
       .send({ fechaInicio: '2999-12-31T10:00', fechaFin: '2999-12-31T11:00' });
 
-    assert.equal(response.status, 200);
+    if (complementaryOnly && availableQuantity < 1) {
+      assert.equal(response.status, 409);
+      assert.match(response.body.message, /elementos complementarios ya no están disponibles/i);
+      assert.equal(
+        transactionCalls.some(({ sql }) => sql.includes('UPDATE solicitud_prestamo')),
+        false
+      );
+      return;
+    }
+
+    assert.equal(response.status, 200, response.body.message);
     assert.match(response.body.message, /horario asignado/i);
     const groupUpdate = transactionCalls.find(({ sql }) =>
       sql.includes('UPDATE solicitud_prestamo')
@@ -1645,7 +1781,9 @@ async function assertDeferredScheduleApproval(ambito) {
     });
     const overlapCheck = transactionCalls.find(({ sql }) => sql.includes('SELECT 1'));
     assert.equal(overlapCheck.params[2].getUTCFullYear(), 2999);
-    assert.ok(poolCalls.some(({ sql }) => sql.includes('FROM horario_equipo')));
+    if (!complementaryOnly) {
+      assert.ok(poolCalls.some(({ sql }) => sql.includes('FROM horario_equipo')));
+    }
   } finally {
     loaded.restore();
   }
@@ -1657,6 +1795,14 @@ test('laboratorista assigns a common available schedule when approving an intern
 
 test('laboratorista assigns a common available schedule when approving an external group', async () => {
   await assertDeferredScheduleApproval('externo');
+});
+
+test('laboratorista approves a complementary-only loan when one unit is available', async () => {
+  await assertDeferredScheduleApproval('interno', true);
+});
+
+test('laboratorista cannot approve a complementary-only loan without available units', async () => {
+  await assertDeferredScheduleApproval('interno', true, 0);
 });
 
 test('prestamos rolls back a reservation when its database insert fails', async () => {
@@ -1754,7 +1900,7 @@ test('prestamos completes the approval, delivery, and return lifecycle transacti
         sql.includes('ee.fecha_entrega')
     );
     assert.ok(deliveryLookup);
-    assert.match(deliveryLookup.sql, /coalesce\(e\.laboratorio, ''\)/);
+    assert.match(deliveryLookup.sql, /sp\.formato_payload->'solicitudgrupo'->>'laboratorio'/);
     assert.doesNotMatch(deliveryLookup.sql, /\brp\.laboratorio\b/);
 
     const returned = await request(loaded.app)
@@ -1763,7 +1909,7 @@ test('prestamos completes the approval, delivery, and return lifecycle transacti
         condicion_devolucion: 'Equipo recibido en buen estado',
         lista_componentes: ['Cable de poder', 'Manual'],
       });
-    assert.equal(returned.status, 200);
+    assert.equal(returned.status, 200, returned.body.message);
     assert.equal(returned.body.success, true);
     assert.equal(database.getLoanState(), 'finalizado');
     assert.equal(database.getEquipmentState(), 'disponible');
@@ -1784,6 +1930,88 @@ test('prestamos completes the approval, delivery, and return lifecycle transacti
       .map(({ sql }) => sql);
     assert.deepEqual(transactions, ['begin', 'commit', 'begin', 'commit', 'begin', 'commit']);
     assert.equal(database.getReleaseCount(), 3);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('complementary-only loans move one quantity unit to circulation and restore it on return', async () => {
+  const group = {
+    id: 'group-complementary-only',
+    codigo: 'MILAB-COMPONLY',
+    tipo: 'interno',
+    ualId: 743,
+    laboratorio: 'Lab. Ciencias',
+    facultad: 'Facultad de Ciencias',
+    equipos: [],
+    complementarios: [{ id: 6006, nombre: 'Cable HDMI', modoControl: 'cantidad', cantidad: 1 }],
+    horario: { fecha: '2999-12-31', horaInicio: '10:00', horaFin: '11:00' },
+  };
+  const database = createLoanLifecycleDatabase({
+    initialLoanState: 'aprobado',
+    equipmentId: null,
+    inventoryId: null,
+    inventoryType: 'complementario',
+    initialFormatPayload: { solicitudGrupo: group },
+    additionalInventory: [
+      {
+        inventario_id: 6006,
+        nombre: 'Cable HDMI',
+        tipo_inventario: 'complementario',
+        modo_control: 'cantidad',
+        equipo_id: null,
+        equipo_estado: null,
+      },
+    ],
+    initialExistence: [
+      {
+        inventario_id: 6006,
+        grado: 'NA',
+        ubicacion: 'EXISTENCIA',
+        cantidad: 2,
+        unidad: 'unidad',
+      },
+    ],
+  });
+  const loaded = loadReservationApp({
+    queryImpl: database.queryImpl,
+    transactionClient: database.transactionClient,
+    user: { tipo: 'laboratorista', roles: ['laboratorista'], documento: 'lab-1' },
+  });
+
+  try {
+    const delivery = await request(loaded.app)
+      .post('/entrega-equipos/901/marcar-prestado')
+      .send({ condicion_entrega: 'Elemento entregado en buen estado' });
+
+    assert.equal(delivery.status, 200);
+    assert.equal(database.getLoanState(), 'activo');
+    assert.deepEqual(
+      database.getFormatPayload().entrega_equipos_adicionales[0].existencia_movimiento,
+      { grado: 'NA', unidad: 'unidad' }
+    );
+    assert.deepEqual(
+      database.getInventoryExistence().map(({ ubicacion, cantidad }) => ({ ubicacion, cantidad })),
+      [
+        { ubicacion: 'EXISTENCIA', cantidad: 1 },
+        { ubicacion: 'CIRCULACION', cantidad: 1 },
+      ]
+    );
+
+    const returned = await request(loaded.app).post('/entrega-equipos/901/recibir').send({
+      condicion_devolucion: 'Elemento recibido en buen estado',
+      lista_componentes: [],
+    });
+
+    assert.equal(returned.status, 200, returned.body.message);
+    assert.equal(database.getLoanState(), 'finalizado');
+    assert.deepEqual(
+      database.getInventoryExistence().map(({ ubicacion, cantidad }) => ({ ubicacion, cantidad })),
+      [
+        { ubicacion: 'EXISTENCIA', cantidad: 2 },
+        { ubicacion: 'CIRCULACION', cantidad: 0 },
+      ]
+    );
   } finally {
     loaded.restore();
   }
@@ -1862,7 +2090,7 @@ test('prestamos permits complementary and reactive inventory delivery without an
   }
 });
 
-test('prestamos records complementary delivery additions as references without changing inventory state', async () => {
+test('prestamos tracks individual complementary delivery additions without quantity movement', async () => {
   const database = createLoanLifecycleDatabase({
     initialLoanState: 'aprobado',
     additionalInventory: [
@@ -1901,6 +2129,7 @@ test('prestamos records complementary delivery additions as references without c
         nombre: 'Cable HDMI',
         tipo_inventario: 'complementario',
         identificador: null,
+        existencia_movimiento: null,
       },
     ]);
     assert.equal(
