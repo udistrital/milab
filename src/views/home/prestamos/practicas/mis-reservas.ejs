@@ -63,9 +63,19 @@
     <div class="card-body">
       <% if (reservas && reservas.length > 0) { %>
         <div class="row g-3">
-          <% reservas.forEach(function(item) { %>
+          <% reservas.forEach(function(item) {
+            const solicitudLibre = item.detalle_practica_json && item.detalle_practica_json.solicitud_libre;
+            const modalidadLibre = solicitudLibre && solicitudLibre.modalidad;
+            const modalidadLibreLabel = {
+              uno_a_uno: 'Uno a uno',
+              uno_a_varios: 'Uno a varios',
+              varios_a_varios: 'Varios a varios',
+            }[modalidadLibre] || item.modalidad_libre;
+            const gestionPractica = item.detalle_practica_json && item.detalle_practica_json.gestion_practica;
+            const bancoPractica = (gestionPractica && gestionPractica.banco) || (solicitudLibre && solicitudLibre.banco);
+          %>
             <div class="col-lg-6">
-              <article class="card h-100 bg-transparent border-light-subtle">
+              <article class="card h-100 bg-transparent border-light-subtle" id="reserva-<%= item.id %>">
                 <div class="card-body">
                   <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
                     <div>
@@ -100,9 +110,23 @@
                     </div>
                   <% } %>
 
-                  <% if (item.modalidad_libre) { %>
+                  <% if (modalidadLibre) { %>
                     <div class="small text-light-emphasis mb-1">Modalidad libre</div>
-                    <div class="mb-3 text-capitalize"><%= String(item.modalidad_libre || '').replaceAll('_', ' ') %></div>
+                    <div class="mb-3 text-capitalize"><%= String(modalidadLibreLabel || '').replaceAll('_', ' ') %></div>
+                  <% } %>
+                  <% if (solicitudLibre) { %>
+                    <div class="small text-light-emphasis mb-1">Estudiantes</div>
+                    <div class="mb-3"><%= (solicitudLibre.estudiantes || []).map(function(student) { return student.nombre + (student.codigo ? ' (' + student.codigo + ')' : ''); }).join(', ') || '-' %></div>
+                    <div class="small text-light-emphasis mb-1">Equipos solicitados</div>
+                    <div class="mb-3"><%= (solicitudLibre.equipos || []).map(function(equipment) { return equipment.nombre; }).join(', ') || '-' %></div>
+                    <% if (bancoPractica && bancoPractica.numero) { %>
+                      <div class="small text-light-emphasis mb-1">Banco asignado</div>
+                      <div class="mb-3">Banco <%= bancoPractica.numero %></div>
+                    <% } %>
+                    <% if (gestionPractica && gestionPractica.asistencia) { %>
+                      <div class="small text-light-emphasis mb-1">Equipos entregados</div>
+                      <div class="mb-3"><%= (gestionPractica.asistencia.equipos_entregados || []).map(function(equipment) { return equipment.nombre; }).join(', ') || 'No se entregaron equipos' %></div>
+                    <% } %>
                   <% } %>
 
                   <div class="small text-light-emphasis mb-1">Justificacion</div>

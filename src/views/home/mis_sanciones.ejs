@@ -7,6 +7,20 @@
   <% if (feedback) { %>
     <div class="alert alert-<%= feedback.type %>" role="status"><%= feedback.message %></div>
   <% } %>
+  <% const activeSanctionsCount = sanctions.filter(sanction => sanction.con_estado_multa === 'ACTIVA').length; %>
+  <% const unreadClaimResponsesCount = sanctions.filter(sanction => sanction.fecha_respuesta && !sanction.fecha_lectura).length; %>
+  <% if (activeSanctionsCount || unreadClaimResponsesCount) { %>
+    <div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2" role="status">
+      <span>
+        <% if (activeSanctionsCount) { %><strong><%= activeSanctionsCount %></strong> <%= activeSanctionsCount === 1 ? 'sanción activa' : 'sanciones activas' %>.<% } %>
+        <% if (unreadClaimResponsesCount) { %><strong><%= unreadClaimResponsesCount %></strong> <%= unreadClaimResponsesCount === 1 ? 'respuesta nueva' : 'respuestas nuevas' %> a tus reclamaciones.<% } %>
+        Revisa aquí el detalle y el estado de cada caso.
+      </span>
+      <a class="btn btn-sm btn-outline-dark" href="#sancion-<%= sanctions.find(sanction => sanction.con_estado_multa === 'ACTIVA')?.id || sanctions.find(sanction => sanction.fecha_respuesta && !sanction.fecha_lectura)?.id %>">
+        Ver notificaciones
+      </a>
+    </div>
+  <% } %>
   <section class="card app-table-panel">
     <div class="card-body">
       <p>Presentar una reclamación no suspende ni modifica automáticamente la sanción.</p>

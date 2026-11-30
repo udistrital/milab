@@ -17,6 +17,11 @@ const {
 } = require('../../libs/colombian-holidays');
 const pool = require('../../libs/db');
 const { sendEmailNotification } = require('../../libs/email-notifications');
+const {
+  publishIncomingRequest,
+  subscribeIncomingRequestEvents,
+} = require('../../libs/live-request-events');
+const { getAcademicServicePath, requestOati } = require('../../libs/oati-client');
 const { fetchOperationalRoleScopeByUser } = require('../../libs/operational-role-assignments');
 const { APP_PERMISSIONS, hasPermission } = require('../../libs/permissions');
 const { getPrestamosModuleAccess } = require('../../libs/prestamos-module-access');
@@ -34,6 +39,30 @@ const {
 } = require('../../libs/capacitacion-cert-validation');
 const { requirePermissions, requireRoles, renderAuthError } = require('../middlewares/auth');
 const { validateFormTextLengths } = require('../middlewares/form-text-limits');
+
+function parseUalRegulationUpload(req, res, next) {
+  ualRegulationUpload.single('reglamento_pdf')(req, res, function (error) {
+    if (error) {
+      return res.status(400).json({
+        success: false,
+        message: sanitizeText(error.message) || 'No fue posible procesar el reglamento PDF.',
+      });
+    }
+
+    if (
+      req.file &&
+      (!Buffer.isBuffer(req.file.buffer) ||
+        req.file.buffer.subarray(0, 5).toString('ascii') !== '%PDF-')
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'El archivo seleccionado no contiene un PDF valido.',
+      });
+    }
+
+    return next();
+  });
+}
 
 const router = express.Router();
 
@@ -79,6 +108,28 @@ const scheduleSpreadsheetUpload = multer({
       mime === 'application/octet-stream';
     if (!['.xls', '.xlsx'].includes(ext) || !isExcelMime) {
       cb(new Error('Selecciona un archivo de Excel valido (.xls o .xlsx).'));
+      return;
+    }
+
+    cb(null, true);
+  },
+});
+
+const ualRegulationUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 10 * 1024 * 1024,
+    files: 1,
+    fields: 30,
+    parts: 32,
+    fieldNameSize: 100,
+    fieldSize: 64 * 1024,
+  },
+  fileFilter: function (req, file, cb) {
+    const ext = String(path.extname(file?.originalname || '') || '').toLowerCase();
+    const mime = String(file?.mimetype || '').toLowerCase();
+    if (ext !== '.pdf' || mime !== 'application/pdf') {
+      cb(new Error('Selecciona un archivo PDF valido.'));
       return;
     }
 
@@ -1266,6 +1317,89 @@ async function fetchPendingRequestsForManagement(req) {
   );
 }
 
+async function fetchIncomingRequestKeysForManagement(req) {
+  const sessionUser = req.session?.user || null;
+  const canViewLoans = hasPrestamosPermission(
+    sessionUser,
+    APP_PERMISSIONS.PRESTAMOS_VIEW_MANAGEMENT
+  );
+  const canViewPractices = hasPrestamosPermission(
+    sessionUser,
+    APP_PERMISSIONS.PRESTAMOS_PRACTICES_MANAGE
+  );
+  if (!canViewLoans && !canViewPractices) return [];
+
+  const scope = await resolveLoanManagementScope(req);
+  if (!scope.unrestricted && !scope.facultyIds.length) return [];
+
+  const keys = [];
+  if (canViewLoans) {
+    const params = [];
+    const whereParts = ["sp.estado IN ('pendiente', 'en_cola')"];
+    if (!scope.unrestricted) {
+      params.push(scope.facultyIds);
+      whereParts.push(`f.dependencia_facultad_id = ANY($${params.length}::int[])`);
+    }
+    const laboratoryClause = buildLaboratoryNameScopeClause(
+      "COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio')",
+      scope,
+      params
+    );
+    if (laboratoryClause) {
+      whereParts.push(laboratoryClause.replace(/^\s*AND\s+/i, ''));
+    }
+
+    const result = await pool.query(
+      `
+        SELECT DISTINCT sp.id
+        FROM solicitud_prestamo sp
+        LEFT JOIN equipo_catalogo e ON e.id = sp.equipo_id
+        LEFT JOIN ual ul
+          ON ul.ual_id = NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int
+          OR UPPER(ul.nombre) = UPPER(e.laboratorio)
+        LEFT JOIN dependencia_facultad f
+          ON f.dependencia_facultad_id = ul.facultad_id
+        WHERE ${whereParts.join(' AND ')}
+        ORDER BY sp.id DESC
+        LIMIT 100
+      `,
+      params
+    );
+    keys.push(...(result.rows || []).map((row) => `prestamo:${row.id}`));
+  }
+
+  if (canViewPractices) {
+    const params = [];
+    const whereParts = [
+      "rp.estado IN ('pendiente', 'por_aprobacion', 'con_comentarios', 'en_cola')",
+    ];
+    if (!scope.unrestricted) {
+      params.push(scope.facultyIds);
+      whereParts.push(`f.dependencia_facultad_id = ANY($${params.length}::int[])`);
+    }
+    const laboratoryClause = buildLaboratoryNameScopeClause('rp.laboratorio', scope, params);
+    if (laboratoryClause) {
+      whereParts.push(laboratoryClause.replace(/^\s*AND\s+/i, ''));
+    }
+
+    const result = await pool.query(
+      `
+        SELECT DISTINCT rp.id
+        FROM reserva_practica rp
+        LEFT JOIN dependencia_facultad f
+          ON UPPER(f.nombre) = UPPER(rp.facultad)
+        WHERE ${whereParts.join(' AND ')}
+        ORDER BY rp.id DESC
+        LIMIT 100
+      `,
+      params
+    );
+    keys.push(...(result.rows || []).map((row) => `practica:${row.id}`));
+  }
+
+  return keys;
+}
+
 async function fetchActiveLoansForUser(usuarioId) {
   return safeFetch(
     async () => {
@@ -1403,6 +1537,20 @@ function addDaysToIsoDate(value, days) {
   return formatIsoDateFromUtc(base);
 }
 
+function getFreePracticeDateRange() {
+  const today = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'America/Bogota',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  const parts = parseIsoDateParts(today);
+  if (!parts) return { start: today, end: today };
+  const weekday = new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay();
+  const monday = addDaysToIsoDate(today, -((weekday + 6) % 7));
+  return { start: today, end: addDaysToIsoDate(monday, 13) };
+}
+
 function normalizeTimeText(value) {
   const raw = String(value || '').trim();
   if (!raw) return '';
@@ -1489,6 +1637,7 @@ async function fetchLaboratoristaDashboardData(req, options = {}) {
       eventsByDay: [],
       laboratoryTimeline: [],
       pendingRequests: [],
+      liveRequestKeys: [],
       todayDate: '',
       nowTime: '',
     };
@@ -1622,6 +1771,11 @@ async function fetchLaboratoristaDashboardData(req, options = {}) {
 async function renderLaboratoristaDashboard(req, res) {
   try {
     const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+    const liveRequestKeys = await safeFetch(
+      async () => fetchIncomingRequestKeysForManagement(req),
+      [],
+      'fetchIncomingRequestKeysForManagement'
+    );
     const data = await fetchLaboratoristaDashboardData(req);
     const activatedLaboratories = data.laboratorios.filter(
       (laboratorio) => laboratorio.loanActivated
@@ -1653,6 +1807,7 @@ async function renderLaboratoristaDashboard(req, res) {
       roles,
       errorMessage: '',
       laboratorios: data.laboratorios,
+      liveRequestKeys,
       selectedIndex,
       previousLaboratorio:
         data.laboratorios.length > 1
@@ -1674,6 +1829,7 @@ async function renderLaboratoristaDashboard(req, res) {
       tipo: 'laboratorista',
       roles,
       laboratorios: [],
+      liveRequestKeys: [],
       selectedIndex: 0,
       previousLaboratorio: null,
       nextLaboratorio: null,
@@ -1708,7 +1864,13 @@ async function renderPrestamosDashboard(req, res) {
     let activeLoans = [];
     let pendingRequests = [];
     let recentActivity = [];
+    let liveRequestKeys = [];
     if (isManagementRole) {
+      liveRequestKeys = await safeFetch(
+        async () => fetchIncomingRequestKeysForManagement(req),
+        [],
+        'fetchIncomingRequestKeysForManagement'
+      );
       [stats, activeLoans, pendingRequests, recentActivity] = await Promise.all([
         fetchDashboardStatsForManagement(req),
         fetchActiveLoansForManagement(req),
@@ -1731,6 +1893,7 @@ async function renderPrestamosDashboard(req, res) {
       stats,
       activeLoans,
       pendingRequests,
+      liveRequestKeys,
       moduleCards,
       quickLinks,
       recentActivity,
@@ -2084,6 +2247,15 @@ const requireMisSolicitudesAuthorized = [
   createMenuPermissionMiddleware(MIS_SOLICITUDES_MENU_ROUTE),
 ];
 
+const requireStudentNotificationsAuthorized = [
+  requireRoles('estudiante', {
+    message: 'Acceso denegado',
+    message2: 'Solo los estudiantes pueden consultar sus notificaciones de préstamos.',
+    limit: 'loginOnly',
+  }),
+  createMenuPermissionMiddleware(MIS_SOLICITUDES_MENU_ROUTE),
+];
+
 const requireGestionSolicitudesAccess = requirePermissions(
   APP_PERMISSIONS.PRESTAMOS_VIEW_MANAGEMENT,
   {
@@ -2097,6 +2269,67 @@ const requireGestionSolicitudesAuthorized = [
   requireGestionSolicitudesAccess,
   createMenuPermissionMiddleware(GESTION_SOLICITUDES_MENU_ROUTE),
 ];
+
+const requireLiveRequestUpdates = requirePermissions(
+  [APP_PERMISSIONS.PRESTAMOS_VIEW_MANAGEMENT, APP_PERMISSIONS.PRESTAMOS_PRACTICES_MANAGE],
+  {
+    message: 'Acceso denegado',
+    message2: 'No tienes permisos para consultar solicitudes pendientes.',
+    limit: 'loginOnly',
+  }
+);
+
+router.get('/api/solicitudes-pendientes', requireLiveRequestUpdates, async function (req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const keys = await fetchIncomingRequestKeysForManagement(req);
+    return res.json({ keys });
+  } catch (error) {
+    console.error('Error consultando solicitudes nuevas para el dashboard de préstamos:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'No fue posible consultar las solicitudes pendientes.',
+    });
+  }
+});
+
+router.get(
+  '/api/solicitudes-pendientes/events',
+  requireLiveRequestUpdates,
+  async function (req, res) {
+    try {
+      const scope = await resolveLoanManagementScope(req);
+      let ualIds = scope.ualIds || [];
+      if (!scope.unrestricted && !ualIds.length && scope.facultyIds.length) {
+        const result = await pool.query(
+          'SELECT ual_id FROM ual WHERE activo = TRUE AND facultad_id = ANY($1::int[])',
+          [scope.facultyIds]
+        );
+        ualIds = (result.rows || []).map((row) => row.ual_id);
+      }
+
+      res.status(200);
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-store, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders();
+      res.write('retry: 5000\n: connected\n\n');
+
+      const unsubscribe = subscribeIncomingRequestEvents(res, {
+        unrestricted: scope.unrestricted,
+        ualIds,
+      });
+      res.on('close', unsubscribe);
+    } catch (error) {
+      console.error('Error abriendo notificaciones en tiempo real del dashboard:', error);
+      if (res.headersSent) return res.end();
+      return res.status(500).json({
+        success: false,
+        message: 'No fue posible activar las notificaciones en tiempo real.',
+      });
+    }
+  }
+);
 
 const requireEntregaEquiposAccess = requirePermissions(
   [
@@ -4472,6 +4705,21 @@ function buildPracticeReservationPayload(body = {}) {
     justificacion: sanitizeText(body.justificacion),
     firma_digital: sanitizeText(body.firma_digital),
     modalidad_libre: sanitizeText(body.modalidad_libre),
+    modalidad_solicitud: sanitizeText(body.modalidad_solicitud || body.modalidadSolicitud),
+    codigos_companeros: Array.isArray(body.codigos_companeros)
+      ? body.codigos_companeros.map((codigo) => sanitizeText(codigo)).filter(Boolean)
+      : [],
+    equipos_solicitados: Array.isArray(body.equipos_solicitados)
+      ? body.equipos_solicitados
+          .map((item) => ({
+            tipo: sanitizeText(item?.tipo),
+            id: sanitizeText(item?.id),
+            codigo: sanitizeText(item?.codigo),
+            nombre: sanitizeText(item?.nombre),
+          }))
+          .filter((item) => item.tipo && item.id)
+      : [],
+    acepta_reglamento: toBoolean(body.acepta_reglamento || body.aceptaReglamento),
     formato_archivo: sanitizeInstitutionalFormatFile(body.formato_archivo || body.formatoArchivo),
     formato_payload: sanitizeJsonObject(body.formato_payload || body.formatoPayload),
     practica_id: sanitizeText(body.practica_id || body.practicaId),
@@ -4552,11 +4800,42 @@ function validatePracticeReservationPayload(payload) {
     return 'La justificacion de la practica es obligatoria y debe tener al menos 10 caracteres.';
   }
 
-  if (
-    payload.modalidad_libre &&
-    !['uno_a_uno', 'uno_a_varios', 'varios_a_uno'].includes(payload.modalidad_libre)
-  ) {
-    return 'La modalidad libre de la practica no es valida.';
+  if (payload.tipo_practica === 'libre') {
+    if (!['uno_a_uno', 'uno_a_varios', 'varios_a_varios'].includes(payload.modalidad_solicitud)) {
+      return 'Selecciona una modalidad valida para la practica libre.';
+    }
+
+    const equipmentCount = payload.equipos_solicitados.length;
+    if (
+      (payload.modalidad_solicitud === 'uno_a_uno' && equipmentCount !== 1) ||
+      (payload.modalidad_solicitud !== 'uno_a_uno' && equipmentCount < 2)
+    ) {
+      return payload.modalidad_solicitud === 'uno_a_uno'
+        ? 'La modalidad uno a uno requiere seleccionar exactamente un equipo.'
+        : 'Esta modalidad requiere seleccionar al menos dos equipos.';
+    }
+
+    if (
+      payload.modalidad_solicitud === 'varios_a_varios' &&
+      payload.codigos_companeros.length < 1
+    ) {
+      return 'Agrega al menos un companero para la modalidad varios a varios.';
+    }
+
+    if (payload.modalidad_solicitud !== 'varios_a_varios' && payload.codigos_companeros.length) {
+      return 'Solo la modalidad varios a varios permite agregar companeros.';
+    }
+
+    if (
+      payload.codigos_companeros.some((codigo) => !/^\d+$/.test(String(codigo))) ||
+      new Set(payload.codigos_companeros).size !== payload.codigos_companeros.length
+    ) {
+      return 'Los codigos de companeros deben ser numericos y no repetirse.';
+    }
+
+    if (!payload.acepta_reglamento) {
+      return 'Debes aceptar el reglamento del laboratorio para continuar.';
+    }
   }
 
   if (!payload.firma_digital || payload.firma_digital.length < 5) {
@@ -4867,6 +5146,7 @@ function buildSalaPayload(body = {}) {
     tiene_bancos: toBoolean(body.tiene_bancos),
     cantidad_bancos: sanitizeText(body.cantidad_bancos),
     capacidad_por_banco: sanitizeText(body.capacidad_por_banco),
+    quitar_reglamento_pdf: toBoolean(body.quitar_reglamento_pdf),
     max_minutos_solicitud_despues_inicio:
       body.max_minutos_solicitud_despues_inicio === undefined
         ? String(DEFAULT_PRACTICE_REQUEST_DELAY_MINUTES)
@@ -4976,7 +5256,8 @@ async function fetchUalLoanConfiguration(ualId, executor = pool) {
           minutos_antes_fin_segundo_bloque,
           prestamo_equipos_clase,
           prestamo_equipos_interno,
-          prestamo_equipos_externo
+          prestamo_equipos_externo,
+          reglamento_pdf IS NOT NULL AS tiene_reglamento_pdf
         FROM prestamo_ual_configuracion
         WHERE ual_id = $1
         LIMIT 1
@@ -5012,6 +5293,8 @@ async function upsertUalLoanConfiguration(executor, ualId, payload) {
     payload?.prestamo_equipos_externo === undefined
       ? true
       : Boolean(payload.prestamo_equipos_externo);
+  const reglamentoPdf = Buffer.isBuffer(payload?.reglamento_pdf) ? payload.reglamento_pdf : null;
+  const updateReglamentoPdf = Boolean(reglamentoPdf || payload?.quitar_reglamento_pdf);
 
   await executor.query(
     `
@@ -5025,9 +5308,10 @@ async function upsertUalLoanConfiguration(executor, ualId, payload) {
         prestamo_equipos_clase,
         prestamo_equipos_interno,
         prestamo_equipos_externo,
+        reglamento_pdf,
         fecha_modificacion
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CURRENT_TIMESTAMP)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CURRENT_TIMESTAMP)
       ON CONFLICT (ual_id)
       DO UPDATE SET
         tiene_bancos = EXCLUDED.tiene_bancos,
@@ -5038,6 +5322,10 @@ async function upsertUalLoanConfiguration(executor, ualId, payload) {
         prestamo_equipos_clase = EXCLUDED.prestamo_equipos_clase,
         prestamo_equipos_interno = EXCLUDED.prestamo_equipos_interno,
         prestamo_equipos_externo = EXCLUDED.prestamo_equipos_externo,
+        reglamento_pdf = CASE
+          WHEN $11 THEN EXCLUDED.reglamento_pdf
+          ELSE prestamo_ual_configuracion.reglamento_pdf
+        END,
         fecha_modificacion = CURRENT_TIMESTAMP
     `,
     [
@@ -5050,6 +5338,8 @@ async function upsertUalLoanConfiguration(executor, ualId, payload) {
       prestamoEquiposClase,
       prestamoEquiposInterno,
       prestamoEquiposExterno,
+      reglamentoPdf,
+      updateReglamentoPdf,
     ]
   );
 }
@@ -6106,6 +6396,7 @@ async function fetchSessionUsuario(req) {
       SELECT
         u.id,
         u.documento,
+        u.codigo,
         u.nombre,
         u.correo,
         COALESCE(
@@ -8972,6 +9263,11 @@ function sendLoanGeneralReglamentoPdf(res) {
 }
 
 function sendPracticeComprobantePdf(res, reservation) {
+  const solicitudLibre = reservation.detalle_practica_json?.solicitud_libre;
+  const gestionPractica = reservation.detalle_practica_json?.gestion_practica;
+  const modalidadLibre = solicitudLibre?.modalidad || reservation.modalidad_libre || 'No aplica';
+  const bancoAsignado = gestionPractica?.banco || solicitudLibre?.banco;
+  const equiposEntregados = gestionPractica?.asistencia?.equipos_entregados || [];
   const formato = getPracticePdfFormat(reservation.formato_aplicado);
   const doc = new PDFDocument({ margin: 50 });
   res.setHeader('Content-Type', 'application/pdf');
@@ -8997,7 +9293,17 @@ function sendPracticeComprobantePdf(res, reservation) {
     `Estado: ${reservation.estado || '-'}`,
     `Tipo de practica: ${reservation.tipo_practica || '-'}`,
     `Categoria: ${reservation.categoria_practica || '-'}`,
-    `Modalidad libre: ${reservation.modalidad_libre || 'No aplica'}`,
+    `Modalidad libre: ${modalidadLibre}`,
+    `Estudiantes participantes: ${
+      (solicitudLibre?.estudiantes || [])
+        .map((student) => student.nombre + (student.codigo ? ` (${student.codigo})` : ''))
+        .join(', ') || 'No aplica'
+    }`,
+    `Equipos solicitados: ${
+      (solicitudLibre?.equipos || []).map((equipment) => equipment.nombre).join(', ') || 'No aplica'
+    }`,
+    `Banco asignado: ${bancoAsignado?.numero ? `Banco ${bancoAsignado.numero}` : 'No aplica'}`,
+    `Equipos entregados: ${equiposEntregados.map((equipment) => equipment.nombre).join(', ') || 'No registrado'}`,
     `Facultad: ${reservation.facultad || '-'}`,
     `Laboratorio: ${reservation.laboratorio || '-'}`,
     `Sala: ${reservation.sala_nombre || 'Sin sala asignada'}`,
@@ -9756,6 +10062,7 @@ async function fetchManagedPracticeReservation(id, scope) {
         rp.tipo_practica,
         rp.categoria_practica,
         rp.modalidad_libre,
+        rp.detalle_practica_json,
         rp.estado,
         rp.justificacion,
         rp.formato_archivo,
@@ -9768,6 +10075,7 @@ async function fetchManagedPracticeReservation(id, scope) {
         END AS formato_aplicado,
         s.nombre AS sala_nombre,
         s.capacidad AS sala_capacidad,
+        s.ual_id,
         u.nombre AS usuario_nombre,
         u.documento AS usuario_documento,
         u.correo AS usuario_correo,
@@ -9788,6 +10096,43 @@ async function fetchManagedPracticeReservation(id, scope) {
   );
 
   return result.rows[0] || null;
+}
+
+function getPracticeAttendanceEquipmentItems(reservation) {
+  const details = sanitizeJsonObject(reservation?.detalle_practica_json) || {};
+  const freePracticeItems = details.solicitud_libre?.equipos;
+
+  if (Array.isArray(freePracticeItems)) {
+    return freePracticeItems
+      .map((equipment) => {
+        const type = sanitizeText(equipment?.tipo);
+        const id = String(equipment?.id || '').trim();
+        const name = sanitizeText(equipment?.nombre);
+        if (!type || !/^\d+$/.test(id) || !name) return null;
+        return {
+          key: `${type}:${id}`,
+          tipo: type,
+          id: Number(id),
+          nombre: name,
+        };
+      })
+      .filter(Boolean);
+  }
+
+  const academicItems = Array.isArray(details.equipos) ? details.equipos : [];
+  return academicItems
+    .map((name, index) => {
+      const cleanName = sanitizeText(name);
+      return cleanName
+        ? {
+            key: `practica:${index}`,
+            tipo: 'practica',
+            id: index,
+            nombre: cleanName,
+          }
+        : null;
+    })
+    .filter(Boolean);
 }
 
 async function resolveManagedUal(payload, scope) {
@@ -9922,6 +10267,7 @@ async function fetchPracticeRoomAvailability(payload, scope) {
     `
       SELECT
         s.id,
+        s.ual_id,
         s.nombre,
         s.tipo_espacio,
         s.capacidad,
@@ -9932,7 +10278,7 @@ async function fetchPracticeRoomAvailability(payload, scope) {
         s.formato_practica_libre,
         s.formato_practica_docente,
         hs.modalidad_libre,
-        COALESCE(occ.total_reservas, 0) AS total_reservas
+        COALESCE(occ.total_participantes, 0) AS total_participantes
       FROM sala s
       JOIN horario_sala hs
         ON hs.sala_id = s.id
@@ -9945,7 +10291,16 @@ async function fetchPracticeRoomAvailability(payload, scope) {
        AND hs.hora_inicio <= $4::time
        AND hs.hora_fin >= $5::time
       LEFT JOIN LATERAL (
-        SELECT COUNT(*)::int AS total_reservas
+        SELECT COALESCE(
+          SUM(
+            CASE
+              WHEN jsonb_typeof(rp.detalle_practica_json->'solicitud_libre'->'estudiantes') = 'array'
+                THEN jsonb_array_length(rp.detalle_practica_json->'solicitud_libre'->'estudiantes')
+              ELSE 1
+            END
+          ),
+          0
+        )::int AS total_participantes
         FROM reserva_practica rp
         WHERE rp.sala_id = s.id
           AND rp.estado IN ('pendiente', 'por_aprobacion', 'con_comentarios', 'aprobada', 'activa', 'iniciada')
@@ -9975,7 +10330,10 @@ async function fetchPracticeRoomAvailability(payload, scope) {
   return (result.rows || [])
     .map((row) => ({
       ...row,
-      cupos_disponibles: Math.max(0, Number(row.capacidad || 0) - Number(row.total_reservas || 0)),
+      cupos_disponibles: Math.max(
+        0,
+        Number(row.capacidad || 0) - Number(row.total_participantes || 0)
+      ),
       formato_requerido:
         payload.tipo_practica === 'docente'
           ? row.formato_practica_docente || 'DOC_PRACTICA_DOCENTE_SOLICITUD'
@@ -10008,6 +10366,7 @@ async function fetchPracticeRoomAvailabilityByDate(payload, scope) {
     `
       SELECT
         s.id,
+        s.ual_id,
         s.nombre,
         s.tipo_espacio,
         s.capacidad,
@@ -10071,7 +10430,12 @@ async function fetchPracticeRoomAvailabilityByDate(payload, scope) {
         SELECT
           rp.fecha_inicio::time AS hora_inicio,
           rp.fecha_fin::time AS hora_fin,
-          rp.tipo_practica
+          rp.tipo_practica,
+          CASE
+            WHEN jsonb_typeof(rp.detalle_practica_json->'solicitud_libre'->'estudiantes') = 'array'
+              THEN jsonb_array_length(rp.detalle_practica_json->'solicitud_libre'->'estudiantes')
+            ELSE 1
+          END AS total_participantes
         FROM reserva_practica rp
         WHERE rp.sala_id = $1
           AND rp.estado IN ('pendiente', 'por_aprobacion', 'con_comentarios', 'aprobada', 'activa', 'iniciada')
@@ -10099,6 +10463,10 @@ async function fetchPracticeRoomAvailabilityByDate(payload, scope) {
           const reservationEnd = String(reservation.hora_fin || '').slice(0, 5);
           return reservationStart < slotEnd && reservationEnd > slotStart;
         });
+        const overlappingParticipants = overlapping.reduce(
+          (total, reservation) => total + Number(reservation.total_participantes || 1),
+          0
+        );
 
         if (payload.tipo_practica === 'docente') {
           availableSlots.push({
@@ -10128,7 +10496,7 @@ async function fetchPracticeRoomAvailabilityByDate(payload, scope) {
         availableSlots.push({
           hora_inicio: slotStart,
           hora_fin: slotEnd,
-          cupos_disponibles: Math.max(0, roomCapacity - overlapping.length),
+          cupos_disponibles: Math.max(0, roomCapacity - overlappingParticipants),
           modalidad_libre: schedule.modalidad_libre || null,
         });
       }
@@ -10613,6 +10981,87 @@ async function fetchComplementaryLoanReferences(ualId, equipmentInventoryIds = [
   return result.rows || [];
 }
 
+async function fetchOatiPracticeStudent(codigo) {
+  const data = await requestOati(
+    getAcademicServicePath(`datos_basicos_estudiante/${encodeURIComponent(codigo)}`)
+  );
+  const nested = data?.datosEstudianteCollection?.datosBasicosEstudiante;
+  const flat = data?.datosBasicosEstudiante;
+  const records = Array.isArray(nested)
+    ? nested
+    : nested
+      ? [nested]
+      : Array.isArray(flat)
+        ? flat
+        : flat
+          ? [flat]
+          : [];
+  const student = records.find((item) => String(item?.codigo || '').trim() === codigo);
+  if (!student) return null;
+  return {
+    codigo,
+    nombre: sanitizeText(student.nombre),
+    programa: sanitizeText(student.programa || student.nombre_programa),
+  };
+}
+
+async function fetchRequestedPracticeEquipment(facultad, laboratorio, requestedEquipment) {
+  const managedUal = await resolveManagedUal(
+    { facultad, laboratorio },
+    { unrestricted: true, facultyIds: [] }
+  );
+  if (!managedUal?.ual_id) return [];
+
+  const officialIds = requestedEquipment
+    .filter((item) => item.tipo === 'oficial')
+    .map((item) => Number(item.id))
+    .filter(Number.isInteger);
+  const complementaryIds = requestedEquipment
+    .filter((item) => item.tipo === 'complementario')
+    .map((item) => Number(item.id))
+    .filter(Number.isInteger);
+
+  const [officialResult, complementary] = await Promise.all([
+    officialIds.length
+      ? pool.query(
+          `
+            SELECT e.id, e.codigo, e.nombre, 'oficial'::text AS tipo
+            FROM equipo e
+            WHERE e.id = ANY($1::int[])
+              AND e.activo = TRUE
+              AND LOWER(COALESCE(e.estado, '')) = 'disponible'
+              AND TRANSLATE(UPPER(BTRIM(COALESCE(e.laboratorio, ''))), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+                  TRANSLATE(UPPER(BTRIM($2)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+              AND (
+                e.facultad IS NULL
+                OR TRANSLATE(UPPER(BTRIM(e.facultad)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+                   TRANSLATE(UPPER(BTRIM($3)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+              )
+          `,
+          [officialIds, laboratorio, facultad]
+        )
+      : Promise.resolve({ rows: [] }),
+    complementaryIds.length
+      ? fetchComplementaryLoanReferences(managedUal.ual_id, []).then((items) =>
+          items
+            .filter(
+              (item) =>
+                complementaryIds.includes(Number(item.id)) &&
+                (String(item.modo_control || '').toLowerCase() !== 'cantidad' ||
+                  Number(item.cantidad_disponible || 0) > 0)
+            )
+            .map((item) => ({
+              id: item.id,
+              codigo: item.codigo,
+              nombre: item.nombre,
+              tipo: 'complementario',
+            }))
+        )
+      : Promise.resolve([]),
+  ]);
+  return [...(officialResult.rows || []), ...complementary];
+}
+
 async function fetchActiveSanctionsCount(usuarioId) {
   const result = await pool.query(
     `
@@ -10827,6 +11276,24 @@ async function fetchGlobalLoanPracticeParameters() {
 
     throw error;
   }
+}
+
+async function fetchUalRegulationPdf(ualId, executor = pool) {
+  if (!Number.isInteger(Number(ualId)) || Number(ualId) <= 0) {
+    return null;
+  }
+
+  const result = await executor.query(
+    `
+      SELECT reglamento_pdf
+      FROM prestamo_ual_configuracion
+      WHERE ual_id = $1
+      LIMIT 1
+    `,
+    [Number(ualId)]
+  );
+  const pdf = result.rows[0]?.reglamento_pdf;
+  return Buffer.isBuffer(pdf) ? pdf : null;
 }
 
 async function fetchPracticeConfigurationByFacultyId(facultyId) {
@@ -13724,6 +14191,12 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
 
       await client.query('COMMIT');
 
+      publishIncomingRequest({
+        ualId: groupedLaboratory?.ual_id || disponibilidad?.equipo?.ual_id,
+        type: 'prestamo',
+        requestId: insertedRequests[0]?.id,
+      });
+
       sendPrestamosNotification({
         sourceSystem: 'prestamos',
         templateName: shouldQueueRequest
@@ -13784,6 +14257,187 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
     });
   }
 });
+
+router.get(
+  '/api/notificaciones-estudiante',
+  requireStudentNotificationsAuthorized,
+  async function (req, res) {
+    res.setHeader('Cache-Control', 'no-store');
+
+    try {
+      const usuario = await fetchSessionUsuario(req);
+      if (!usuario?.id) {
+        return res.status(401).json({
+          success: false,
+          message: 'No fue posible identificar al estudiante autenticado.',
+        });
+      }
+
+      const [loansResult, practicesResult, returnsResult] = await Promise.all([
+        pool.query(
+          `
+            SELECT
+              sp.id,
+              sp.estado,
+              sp.motivo_rechazo,
+              sp.fecha_creacion,
+              sp.fecha_modificacion,
+              sp.formato_payload->'solicitudGrupo'->>'codigo' AS codigo_grupo,
+              e.nombre AS equipo_nombre
+            FROM solicitud_prestamo sp
+            LEFT JOIN equipo_catalogo e ON e.id = sp.equipo_id
+            WHERE sp.usuario_id = $1
+              AND sp.fecha_modificacion >= CURRENT_TIMESTAMP - INTERVAL '30 days'
+              AND (
+                sp.estado <> 'pendiente'
+                OR sp.fecha_modificacion > sp.fecha_creacion + INTERVAL '1 minute'
+              )
+            ORDER BY sp.fecha_modificacion DESC, sp.id DESC
+            LIMIT 50
+          `,
+          [usuario.id]
+        ),
+        pool.query(
+          `
+            SELECT
+              rp.id,
+              rp.estado,
+              rp.motivo_rechazo,
+              rp.fecha_creacion,
+              rp.fecha_modificacion,
+              rp.tipo_practica,
+              rp.laboratorio
+            FROM reserva_practica rp
+            WHERE rp.usuario_id = $1
+              AND rp.fecha_modificacion >= CURRENT_TIMESTAMP - INTERVAL '30 days'
+              AND (
+                rp.estado NOT IN ('pendiente', 'por_aprobacion')
+                OR rp.fecha_modificacion > rp.fecha_creacion + INTERVAL '1 minute'
+              )
+            ORDER BY rp.fecha_modificacion DESC, rp.id DESC
+            LIMIT 50
+          `,
+          [usuario.id]
+        ),
+        pool.query(
+          `
+            SELECT
+              sp.id AS solicitud_id,
+              ee.id AS entrega_id,
+              ee.fecha_devolucion_esperada,
+              e.nombre AS equipo_nombre
+            FROM entrega_equipo ee
+            JOIN solicitud_prestamo sp ON sp.id = ee.solicitud_prestamo_id
+            LEFT JOIN equipo_catalogo e ON e.id = sp.equipo_id
+            WHERE sp.usuario_id = $1
+              AND sp.activo = TRUE
+              AND sp.estado = 'activo'
+              AND ee.activo = TRUE
+              AND ee.fecha_devolucion_real IS NULL
+              AND ee.fecha_devolucion_esperada IS NOT NULL
+              AND ee.fecha_devolucion_esperada <= CURRENT_TIMESTAMP + INTERVAL '24 hours'
+            ORDER BY ee.fecha_devolucion_esperada ASC, ee.id DESC
+            LIMIT 50
+          `,
+          [usuario.id]
+        ),
+      ]);
+
+      const statusLabels = {
+        prestamo: {
+          aprobado: 'aprobado',
+          activo: 'activo',
+          finalizado: 'finalizado',
+          completado: 'completado',
+          rechazado: 'rechazado',
+          cancelado: 'cancelado',
+        },
+        practica: {
+          aprobada: 'aprobada',
+          activa: 'activa',
+          iniciada: 'iniciada',
+          con_comentarios: 'con comentarios',
+          en_cola: 'en lista de espera',
+          por_aprobacion: 'pendiente de aprobación',
+          completada: 'completada',
+          finalizada: 'finalizada',
+          rechazada: 'rechazada',
+          cancelada: 'cancelada',
+          no_asistio: 'marcada como inasistencia',
+        },
+      };
+      const notifications = new Map();
+      const formatDate = (value) => {
+        const date = value ? new Date(value) : null;
+        return date && !Number.isNaN(date.getTime()) ? date.toISOString() : null;
+      };
+      const addRequestNotification = (item, type) => {
+        const status = String(item.estado || '').toLowerCase();
+        const modifiedAt = formatDate(item.fecha_modificacion || item.fecha_creacion);
+        if (!modifiedAt) return;
+
+        const identifier =
+          type === 'prestamo' && item.codigo_grupo ? String(item.codigo_grupo) : String(item.id);
+        const key = `${type}-${identifier}-${status}-${modifiedAt}`;
+        if (notifications.has(key)) return;
+
+        const kind = type === 'practica' ? 'Práctica' : 'Préstamo';
+        const statusLabel = statusLabels[type][status] || status.replaceAll('_', ' ');
+        const itemName =
+          type === 'practica' ? item.laboratorio : item.equipo_nombre || `solicitud #${item.id}`;
+        const message = item.motivo_rechazo
+          ? `${kind} ${statusLabel}: ${item.motivo_rechazo}`
+          : `${kind} ${statusLabel}${itemName ? ` · ${itemName}` : ''}.`;
+
+        notifications.set(key, {
+          key,
+          type,
+          title: `${kind}: ${statusLabel}`,
+          message,
+          createdAt: modifiedAt,
+          href:
+            type === 'practica'
+              ? `/milab/prestamos/practicas/mis-reservas#reserva-${encodeURIComponent(item.id)}`
+              : `/milab/prestamos/mis-solicitudes#solicitud-${encodeURIComponent(item.id)}`,
+        });
+      };
+
+      (loansResult.rows || []).forEach((item) => addRequestNotification(item, 'prestamo'));
+      (practicesResult.rows || []).forEach((item) => addRequestNotification(item, 'practica'));
+
+      (returnsResult.rows || []).forEach((item) => {
+        const dueAt = formatDate(item.fecha_devolucion_esperada);
+        if (!dueAt) return;
+        const overdue = new Date(dueAt).getTime() <= Date.now();
+        const key = `devolucion-${item.entrega_id}-${dueAt}`;
+        const dueDateLabel = new Date(dueAt).toLocaleString('es-CO', {
+          timeZone: 'America/Bogota',
+        });
+        notifications.set(key, {
+          key,
+          type: 'devolucion',
+          title: overdue ? 'Devolución vencida' : 'Devolución próxima',
+          message: `${overdue ? 'Debes devolver' : 'Recuerda devolver'} ${item.equipo_nombre || 'el equipo'} ${overdue ? 'lo antes posible' : 'antes de la fecha límite'}: ${dueDateLabel}.`,
+          createdAt: dueAt,
+          href: `/milab/prestamos/mis-solicitudes#solicitud-${encodeURIComponent(item.solicitud_id)}`,
+        });
+      });
+
+      return res.json({
+        success: true,
+        notifications: [...notifications.values()].sort(
+          (left, right) => new Date(right.createdAt) - new Date(left.createdAt)
+        ),
+      });
+    } catch (error) {
+      console.error('Error consultando notificaciones del estudiante:', error);
+      return res.status(500).json({
+        success: false,
+        message: 'No fue posible cargar tus notificaciones.',
+      });
+    }
+  }
+);
 
 router.get('/mis-solicitudes', requireMisSolicitudesAuthorized, async function (req, res) {
   try {
@@ -13949,10 +14603,57 @@ router.get(
 
 router.get('/api/reglamento/descargar', requireSolicitudesAuthorized, async function (req, res) {
   try {
+    let ualId = Number(req.query.ual_id);
+    if ((!Number.isInteger(ualId) || ualId <= 0) && req.query.facultad && req.query.laboratorio) {
+      const ual = await fetchUalLoanConfigurationByNames(
+        sanitizeText(req.query.facultad),
+        sanitizeText(req.query.laboratorio)
+      );
+      ualId = Number(ual?.ualId || 0);
+    }
+
+    if (Number.isInteger(ualId) && ualId > 0) {
+      const customRegulationPdf = await fetchUalRegulationPdf(ualId);
+      if (customRegulationPdf) {
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `inline; filename="Reglamento_UAL_${ualId}.pdf"`);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        return res.send(customRegulationPdf);
+      }
+    }
+
     return sendLoanGeneralReglamentoPdf(res);
   } catch (error) {
     console.error('Error generando reglamento general de prestamos MiLab:', error);
     return res.status(500).send('No fue posible generar el reglamento.');
+  }
+});
+
+router.get('/salas/ual/:id/reglamento-pdf', requireSalasAuthorized, async function (req, res) {
+  const ualId = Number(req.params.id);
+  if (!Number.isInteger(ualId) || ualId <= 0) {
+    return res.status(400).send('La UAL seleccionada no es valida.');
+  }
+
+  try {
+    const scope = await resolveLoanManagementScope(req);
+    const managedUal = await fetchManagedUalById(ualId, scope);
+    if (!managedUal) {
+      return res.status(404).send('La UAL no existe o no pertenece a tu alcance de gestion.');
+    }
+
+    const regulationPdf = await fetchUalRegulationPdf(ualId);
+    if (!regulationPdf) {
+      return res.status(404).send('Esta UAL no tiene un reglamento propio cargado.');
+    }
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="Reglamento_UAL_${ualId}.pdf"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(regulationPdf);
+  } catch (error) {
+    console.error('Error consultando reglamento PDF de UAL MiLab:', error);
+    return res.status(500).send('No fue posible consultar el reglamento de la UAL.');
   }
 });
 
@@ -13982,6 +14683,11 @@ router.get(
 router.get('/gestion-solicitudes', requireGestionSolicitudesAuthorized, async function (req, res) {
   try {
     const capabilities = buildPrestamosCapabilities(req.session?.user || null);
+    const liveRequestKeys = await safeFetch(
+      async () => fetchIncomingRequestKeysForManagement(req),
+      [],
+      'fetchIncomingRequestKeysForManagement'
+    );
     const scope = await resolveLoanManagementScope(req);
     let solicitudes = [];
 
@@ -14117,6 +14823,7 @@ router.get('/gestion-solicitudes', requireGestionSolicitudesAuthorized, async fu
     return res.render('home/prestamos/solicitudes/gestion-solicitudes', {
       solicitudes,
       capabilities,
+      liveRequestKeys,
       successMessage: sanitizeText(req.query.success),
       errorMessage: sanitizeText(req.query.error),
     });
@@ -14125,6 +14832,7 @@ router.get('/gestion-solicitudes', requireGestionSolicitudesAuthorized, async fu
     return res.render('home/prestamos/solicitudes/gestion-solicitudes', {
       solicitudes: [],
       capabilities: buildPrestamosCapabilities(req.session?.user || null),
+      liveRequestKeys: [],
       successMessage: '',
       errorMessage: resolveLoanDbErrorMessage(
         error,
@@ -17814,6 +18522,18 @@ router.get(
           });
         }
 
+        if (payloadByDate.tipo_practica === 'libre') {
+          const dateRange = getFreePracticeDateRange();
+          if (payloadByDate.fecha < dateRange.start || payloadByDate.fecha > dateRange.end) {
+            return res.status(400).json({
+              success: false,
+              salas: [],
+              message:
+                'Las practicas libres se consultan desde hoy hasta el final de la proxima semana.',
+            });
+          }
+        }
+
         const holiday = await findColombianHoliday(payloadByDate.fecha);
         if (holiday) {
           return res.json({
@@ -17898,6 +18618,137 @@ router.get(
   }
 );
 
+router.get(
+  '/practicas/api/estudiantes/:codigo',
+  requirePracticasAuthorized,
+  async function (req, res) {
+    const codigo = sanitizeText(req.params.codigo);
+    if (!/^\d+$/.test(codigo)) {
+      return res.status(400).json({
+        success: false,
+        message: 'El codigo estudiantil debe ser numerico.',
+      });
+    }
+
+    try {
+      const estudiante = await fetchOatiPracticeStudent(codigo);
+      if (!estudiante) {
+        return res.status(404).json({
+          success: false,
+          message: 'No se encontro un estudiante activo con ese codigo en OATI.',
+        });
+      }
+
+      return res.json({
+        success: true,
+        estudiante,
+      });
+    } catch (error) {
+      if (error?.code === 'OATI_UNAVAILABLE') {
+        return res.status(503).json({
+          success: false,
+          message: 'OATI no esta disponible para consultar el estudiante. Intentalo de nuevo.',
+        });
+      }
+      console.error('Error consultando estudiante OATI para practica libre:', error);
+      return res.status(500).json({
+        success: false,
+        message: 'No fue posible consultar el codigo estudiantil.',
+      });
+    }
+  }
+);
+
+router.get('/practicas/api/recursos', requirePracticasAuthorized, async function (req, res) {
+  try {
+    const facultad = sanitizeText(req.query.facultad);
+    const laboratorio = sanitizeText(req.query.laboratorio);
+    if (!facultad || !laboratorio) {
+      return res.status(400).json({
+        success: false,
+        message: 'La facultad y el laboratorio son obligatorios.',
+      });
+    }
+
+    const managedUal = await resolveManagedUal(
+      { facultad, laboratorio },
+      { unrestricted: true, facultyIds: [] }
+    );
+    if (!managedUal?.ual_id) {
+      return res.status(404).json({
+        success: false,
+        message: 'No se encontro el laboratorio seleccionado.',
+      });
+    }
+
+    const [officialResult, complementary, bankResult] = await Promise.all([
+      pool.query(
+        `
+          SELECT e.id, e.codigo, e.nombre, 'oficial'::text AS tipo
+          FROM equipo e
+          WHERE e.activo = TRUE
+            AND LOWER(COALESCE(e.estado, '')) = 'disponible'
+            AND TRANSLATE(UPPER(BTRIM(COALESCE(e.laboratorio, ''))), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+                TRANSLATE(UPPER(BTRIM($1)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+            AND (
+              e.facultad IS NULL
+              OR TRANSLATE(UPPER(BTRIM(e.facultad)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+                 TRANSLATE(UPPER(BTRIM($2)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+            )
+          ORDER BY e.nombre ASC, e.id ASC
+        `,
+        [laboratorio, facultad]
+      ),
+      fetchComplementaryLoanReferences(managedUal.ual_id, []),
+      pool.query(
+        `
+          SELECT tiene_bancos, cantidad_bancos, capacidad_por_banco
+          FROM prestamo_ual_configuracion
+          WHERE ual_id = $1
+          LIMIT 1
+        `,
+        [managedUal.ual_id]
+      ),
+    ]);
+
+    const equipos = [
+      ...(officialResult.rows || []),
+      ...(complementary || [])
+        .filter(
+          (item) =>
+            item.activo !== false &&
+            (String(item.modo_control || '').toLowerCase() !== 'cantidad' ||
+              Number(item.cantidad_disponible || 0) > 0)
+        )
+        .map((item) => ({
+          id: item.id,
+          codigo: item.codigo,
+          nombre: item.nombre,
+          tipo: 'complementario',
+        })),
+    ];
+
+    return res.json({
+      success: true,
+      equipos,
+      bancos: bankResult.rows[0] || {
+        tiene_bancos: false,
+        cantidad_bancos: 0,
+        capacidad_por_banco: 0,
+      },
+    });
+  } catch (error) {
+    console.error('Error consultando equipos para practica libre MiLab:', error);
+    return res.status(500).json({
+      success: false,
+      message: resolveLoanDbErrorMessage(
+        error,
+        'No fue posible consultar los equipos del laboratorio.'
+      ),
+    });
+  }
+});
+
 router.post('/practicas/reservar', requirePracticasAuthorized, async function (req, res) {
   const payload = buildPracticeReservationPayload(req.body);
   const validationError = validatePracticeReservationPayload(payload);
@@ -17907,6 +18758,18 @@ router.post('/practicas/reservar', requirePracticasAuthorized, async function (r
       success: false,
       message: validationError,
     });
+  }
+
+  if (payload.tipo_practica === 'libre') {
+    const dateRange = getFreePracticeDateRange();
+    const requestedDate = payload.fecha_inicio.slice(0, 10);
+    if (requestedDate < dateRange.start || requestedDate > dateRange.end) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'Las practicas libres se pueden solicitar desde hoy hasta el final de la proxima semana.',
+      });
+    }
   }
 
   try {
@@ -17936,6 +18799,70 @@ router.post('/practicas/reservar', requirePracticasAuthorized, async function (r
         success: false,
         message: 'Solo los docentes pueden solicitar practicas docentes.',
       });
+    }
+
+    let estudiantesPractica = [
+      {
+        codigo: sanitizeText(usuario.codigo),
+        nombre: sanitizeText(usuario.nombre) || 'Solicitante',
+        solicitante: true,
+      },
+    ];
+    let equiposSolicitados = [];
+    if (payload.tipo_practica === 'libre') {
+      const solicitanteCodigo = sanitizeText(usuario.codigo);
+      if (solicitanteCodigo && payload.codigos_companeros.includes(solicitanteCodigo)) {
+        return res.status(400).json({
+          success: false,
+          message: 'No agregues tu propio codigo como companero.',
+        });
+      }
+
+      try {
+        const companions = await Promise.all(
+          payload.codigos_companeros.map((codigo) => fetchOatiPracticeStudent(codigo))
+        );
+        if (companions.some((student) => !student)) {
+          return res.status(400).json({
+            success: false,
+            message: 'Uno o mas codigos no corresponden a estudiantes activos en OATI.',
+          });
+        }
+        estudiantesPractica = [
+          ...estudiantesPractica,
+          ...companions.map((student) => ({ ...student, solicitante: false })),
+        ];
+      } catch (error) {
+        if (error?.code === 'OATI_UNAVAILABLE') {
+          return res.status(503).json({
+            success: false,
+            message: 'OATI no esta disponible para validar a tus companeros. Intentalo de nuevo.',
+          });
+        }
+        throw error;
+      }
+
+      equiposSolicitados = await fetchRequestedPracticeEquipment(
+        payload.facultad,
+        payload.laboratorio,
+        payload.equipos_solicitados
+      );
+      const requestedEquipmentKeys = new Set(
+        payload.equipos_solicitados.map((item) => `${item.tipo}:${item.id}`)
+      );
+      const validatedEquipmentKeys = new Set(
+        equiposSolicitados.map((item) => `${item.tipo}:${item.id}`)
+      );
+      if (
+        requestedEquipmentKeys.size !== payload.equipos_solicitados.length ||
+        validatedEquipmentKeys.size !== requestedEquipmentKeys.size ||
+        [...requestedEquipmentKeys].some((key) => !validatedEquipmentKeys.has(key))
+      ) {
+        return res.status(409).json({
+          success: false,
+          message: 'Uno o mas equipos ya no estan disponibles en el laboratorio seleccionado.',
+        });
+      }
     }
 
     const fechaInicio = parseBogotaDateTime(payload.fecha_inicio);
@@ -18013,14 +18940,32 @@ router.post('/practicas/reservar', requirePracticasAuthorized, async function (r
     const overlapOwnResult = await pool.query(
       `
         SELECT 1
-        FROM reserva_practica
-        WHERE usuario_id = $1
-          AND estado IN ('pendiente', 'por_aprobacion', 'con_comentarios', 'en_cola', 'aprobada', 'activa', 'iniciada')
-          AND fecha_inicio < $3
-          AND fecha_fin > $2
+        FROM reserva_practica rp
+        WHERE (
+            rp.usuario_id = $1
+            OR EXISTS (
+              SELECT 1
+              FROM jsonb_array_elements(
+                CASE
+                  WHEN jsonb_typeof(rp.detalle_practica_json->'solicitud_libre'->'estudiantes') = 'array'
+                    THEN rp.detalle_practica_json->'solicitud_libre'->'estudiantes'
+                  ELSE '[]'::jsonb
+                END
+              ) AS participante
+              WHERE participante->>'codigo' = ANY($4::text[])
+            )
+          )
+          AND rp.estado IN ('pendiente', 'por_aprobacion', 'con_comentarios', 'en_cola', 'aprobada', 'activa', 'iniciada')
+          AND rp.fecha_inicio < $3
+          AND rp.fecha_fin > $2
         LIMIT 1
       `,
-      [usuario.id, fechaInicio, fechaFin]
+      [
+        usuario.id,
+        fechaInicio,
+        fechaFin,
+        estudiantesPractica.map((student) => student.codigo).filter(Boolean),
+      ]
     );
 
     if (overlapOwnResult.rows.length) {
@@ -18030,25 +18975,58 @@ router.post('/practicas/reservar', requirePracticasAuthorized, async function (r
       });
     }
 
-    const salasDisponibles = await fetchPracticeRoomAvailability(payload, {
-      unrestricted: true,
-      facultyIds: [],
-    });
+    const salasDisponibles =
+      payload.tipo_practica === 'libre'
+        ? await fetchPracticeRoomAvailabilityByDate(
+            {
+              facultad: payload.facultad,
+              laboratorio: payload.laboratorio,
+              fecha: payload.fecha_inicio.slice(0, 10),
+              tipo_practica: payload.tipo_practica,
+            },
+            { unrestricted: true, facultyIds: [] }
+          )
+        : await fetchPracticeRoomAvailability(payload, {
+            unrestricted: true,
+            facultyIds: [],
+          });
     const salaSeleccionada = salasDisponibles.find(
       (item) => Number(item.id) === Number(payload.sala_id)
     );
+    const horarioSeleccionado = salaSeleccionada?.horarios?.find(
+      (item) =>
+        String(item.hora_inicio || '').slice(0, 5) === payload.fecha_inicio.slice(11, 16) &&
+        String(item.hora_fin || '').slice(0, 5) === payload.fecha_fin.slice(11, 16)
+    );
 
-    if (payload.tipo_practica === 'docente' && !salaSeleccionada) {
+    if (!salaSeleccionada || (payload.tipo_practica === 'libre' && !horarioSeleccionado)) {
       return res.status(409).json({
         success: false,
-        message: 'La sala ya no tiene disponibilidad para la practica docente seleccionada.',
+        message: 'La sala o el horario ya no estan disponibles para la practica seleccionada.',
       });
     }
 
-    const shouldQueueReservation = payload.tipo_practica === 'libre' && !salaSeleccionada;
+    if (estudiantesPractica.length > Number(salaSeleccionada.capacidad || 0)) {
+      return res.status(400).json({
+        success: false,
+        message: `La sala solo admite ${Number(salaSeleccionada.capacidad || 0)} estudiante(s).`,
+      });
+    }
+
+    const shouldQueueReservation =
+      payload.tipo_practica === 'libre' &&
+      Number(horarioSeleccionado?.cupos_disponibles || 0) < estudiantesPractica.length;
+    if (payload.modalidad_solicitud === 'varios_a_varios' && shouldQueueReservation) {
+      return res.status(409).json({
+        success: false,
+        message:
+          'No hay cupos suficientes para todo el grupo en ese horario. Selecciona otro horario.',
+      });
+    }
     let selectedAcademicPractice = null;
     let selectedAcademicSubject = null;
     let academicPracticeSnapshot = {};
+    let bancosConfigurados = null;
 
     if (payload.practica_id) {
       const academicPractices = await fetchAcademicPracticesForReservation(
@@ -18087,10 +19065,45 @@ router.post('/practicas/reservar', requirePracticasAuthorized, async function (r
       );
     }
 
+    if (payload.tipo_practica === 'libre' && payload.modalidad_solicitud === 'varios_a_varios') {
+      const bankResult = await pool.query(
+        `
+          SELECT tiene_bancos, cantidad_bancos, capacidad_por_banco
+          FROM prestamo_ual_configuracion
+          WHERE ual_id = $1
+          LIMIT 1
+        `,
+        [salaSeleccionada.ual_id]
+      );
+      bancosConfigurados = bankResult.rows[0] || null;
+      if (
+        bancosConfigurados?.tiene_bancos &&
+        estudiantesPractica.length > Number(bancosConfigurados.capacidad_por_banco || 0)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: `Cada banco admite hasta ${Number(bancosConfigurados.capacidad_por_banco || 0)} estudiante(s). Reduce el grupo o elige otro laboratorio.`,
+        });
+      }
+    }
+
     const client = await pool.connect();
 
     try {
       await client.query('BEGIN');
+
+      const practiceDetailsSnapshot =
+        payload.tipo_practica === 'libre'
+          ? {
+              ...academicPracticeSnapshot,
+              solicitud_libre: {
+                modalidad: payload.modalidad_solicitud,
+                estudiantes: estudiantesPractica,
+                equipos: equiposSolicitados,
+                banco: null,
+              },
+            }
+          : academicPracticeSnapshot;
 
       let reservationStatus = 'pendiente';
 
@@ -18130,7 +19143,9 @@ router.post('/practicas/reservar', requirePracticasAuthorized, async function (r
         payload.facultad,
         payload.tipo_practica,
         payload.categoria_practica,
-        payload.tipo_practica === 'libre' ? salaSeleccionada?.modalidad_libre || 'uno_a_uno' : null,
+        payload.tipo_practica === 'libre' && payload.modalidad_solicitud !== 'varios_a_varios'
+          ? payload.modalidad_solicitud
+          : null,
         reservationStatus,
         payload.justificacion,
         payload.formato_archivo,
@@ -18140,7 +19155,7 @@ router.post('/practicas/reservar', requirePracticasAuthorized, async function (r
         selectedAcademicPractice?.id || null,
         selectedAcademicSubject?.codigo || payload.asignatura_codigo || null,
         selectedAcademicSubject?.nombre || payload.asignatura_nombre || null,
-        academicPracticeSnapshot,
+        practiceDetailsSnapshot,
       ];
 
       const insertPlaceholders = insertValues.map(function (_, index) {
@@ -18185,6 +19200,19 @@ router.post('/practicas/reservar', requirePracticasAuthorized, async function (r
 
       await client.query('COMMIT');
 
+      publishIncomingRequest({
+        ualId: salaSeleccionada?.ual_id,
+        type: 'practica',
+        requestId: result.rows[0]?.id,
+      });
+
+      const bankMessage =
+        payload.modalidad_solicitud === 'varios_a_varios'
+          ? bancosConfigurados?.tiene_bancos
+            ? ' El laboratorista asignara el banco de trabajo al aprobar la practica.'
+            : ' Este laboratorio no tiene bancos configurados; la solicitud no requiere asignacion de banco.'
+          : '';
+
       sendPrestamosNotification({
         sourceSystem: 'prestamos',
         templateName: shouldQueueReservation
@@ -18215,7 +19243,7 @@ router.post('/practicas/reservar', requirePracticasAuthorized, async function (r
         en_cola: shouldQueueReservation,
         message: shouldQueueReservation
           ? 'Horario sin cupo disponible. Tu solicitud quedo en cola de espera.'
-          : 'Reserva de practica registrada correctamente.',
+          : `Reserva de practica registrada correctamente.${bankMessage}`,
         reservationId: result.rows[0]?.id || null,
       });
     } catch (error) {
@@ -18479,6 +19507,7 @@ router.get('/practicas/mis-reservas', requireMisPracticasAuthorized, async funct
           rp.tipo_practica,
           rp.categoria_practica,
           rp.modalidad_libre,
+          rp.detalle_practica_json,
           rp.estado,
           rp.justificacion,
           rp.motivo_rechazo,
@@ -18719,6 +19748,11 @@ router.post('/practicas/:id/cancelar', requireMisPracticasAuthorized, async func
 
 router.get('/practicas/gestion', requireGestionPracticasAuthorized, async function (req, res) {
   try {
+    const liveRequestKeys = await safeFetch(
+      async () => fetchIncomingRequestKeysForManagement(req),
+      [],
+      'fetchIncomingRequestKeysForManagement'
+    );
     await ensurePracticeReservationAcademicFields();
     const scope = await resolveLoanManagementScope(req);
     const requestedDate = sanitizeText(req.query.fecha);
@@ -18765,6 +19799,7 @@ router.get('/practicas/gestion', requireGestionPracticasAuthorized, async functi
             rp.tipo_practica,
             rp.categoria_practica,
             rp.modalidad_libre,
+            rp.detalle_practica_json,
             rp.estado,
             rp.justificacion,
             rp.practica_id,
@@ -18789,10 +19824,13 @@ router.get('/practicas/gestion', requireGestionPracticasAuthorized, async functi
                 AND i.estado <> 'cerrada'
               ORDER BY i.fecha_creacion DESC, i.id DESC
               LIMIT 1
-            ) AS incidencia_descripcion
+            ) AS incidencia_descripcion,
+            COALESCE(puc.tiene_bancos, false) AS ual_tiene_bancos,
+            COALESCE(puc.cantidad_bancos, 0) AS ual_cantidad_bancos
           FROM reserva_practica rp
           JOIN usuario u ON u.id = rp.usuario_id
           LEFT JOIN sala s ON s.id = rp.sala_id
+          LEFT JOIN prestamo_ual_configuracion puc ON puc.ual_id = s.ual_id
           LEFT JOIN practica p ON p.id = rp.practica_id
           LEFT JOIN dependencia_facultad f ON UPPER(f.nombre) = UPPER(rp.facultad)
           WHERE ${dayWhereParts.join(' AND ')}
@@ -18805,6 +19843,7 @@ router.get('/practicas/gestion', requireGestionPracticasAuthorized, async functi
         const eligibility = buildLastMinuteEligibilityResult(item.fecha_inicio, item.fecha_fin);
         return {
           ...item,
+          attendanceEquipments: getPracticeAttendanceEquipmentItems(item),
           habilitarUltimaHora:
             ['aprobada', 'activa', 'iniciada'].includes(String(item.estado || '')) &&
             eligibility.allowed,
@@ -18848,6 +19887,7 @@ router.get('/practicas/gestion', requireGestionPracticasAuthorized, async functi
             rp.tipo_practica,
             rp.categoria_practica,
             rp.modalidad_libre,
+            rp.detalle_practica_json,
             rp.estado,
             rp.justificacion,
             rp.practica_id,
@@ -18872,10 +19912,13 @@ router.get('/practicas/gestion', requireGestionPracticasAuthorized, async functi
                 AND i.estado <> 'cerrada'
               ORDER BY i.fecha_creacion DESC, i.id DESC
               LIMIT 1
-            ) AS incidencia_descripcion
+            ) AS incidencia_descripcion,
+            COALESCE(puc.tiene_bancos, false) AS ual_tiene_bancos,
+            COALESCE(puc.cantidad_bancos, 0) AS ual_cantidad_bancos
           FROM reserva_practica rp
           JOIN usuario u ON u.id = rp.usuario_id
           LEFT JOIN sala s ON s.id = rp.sala_id
+          LEFT JOIN prestamo_ual_configuracion puc ON puc.ual_id = s.ual_id
           LEFT JOIN practica p ON p.id = rp.practica_id
           LEFT JOIN dependencia_facultad f ON UPPER(f.nombre) = UPPER(rp.facultad)
           WHERE ${activeWhereParts.join(' AND ')}
@@ -18888,6 +19931,7 @@ router.get('/practicas/gestion', requireGestionPracticasAuthorized, async functi
         const eligibility = buildLastMinuteEligibilityResult(item.fecha_inicio, item.fecha_fin);
         return {
           ...item,
+          attendanceEquipments: getPracticeAttendanceEquipmentItems(item),
           habilitarUltimaHora:
             ['aprobada', 'activa', 'iniciada'].includes(String(item.estado || '')) &&
             eligibility.allowed,
@@ -18995,6 +20039,7 @@ router.get('/practicas/gestion', requireGestionPracticasAuthorized, async functi
       practicasActivas,
       cancelacionesDia,
       colasPractica,
+      liveRequestKeys,
       successMessage: sanitizeText(req.query.success),
       errorMessage: sanitizeText(req.query.error),
     });
@@ -19008,6 +20053,7 @@ router.get('/practicas/gestion', requireGestionPracticasAuthorized, async functi
       practicasActivas: [],
       cancelacionesDia: [],
       colasPractica: [],
+      liveRequestKeys: [],
       successMessage: '',
       errorMessage: resolveLoanDbErrorMessage(
         error,
@@ -19050,6 +20096,46 @@ router.post('/practicas/:id/aprobar', requireGestionPracticasAuthorized, async f
       });
     }
 
+    const bankConfigResult = await pool.query(
+      `
+        SELECT tiene_bancos, cantidad_bancos, capacidad_por_banco
+        FROM prestamo_ual_configuracion
+        WHERE ual_id = $1
+        LIMIT 1
+      `,
+      [reserva.ual_id]
+    );
+    const bankConfig = bankConfigResult.rows[0] || null;
+    const hasConfiguredBanks = bankConfig?.tiene_bancos === true;
+    const rawBankNumber = String(req.body?.banco_numero || '').trim();
+    const selectedBankNumber = /^\d+$/.test(rawBankNumber) ? Number(rawBankNumber) : null;
+
+    if (hasConfiguredBanks) {
+      if (!selectedBankNumber || selectedBankNumber > Number(bankConfig.cantidad_bancos || 0)) {
+        return res.status(400).json({
+          success: false,
+          message: `Selecciona un banco entre 1 y ${Number(bankConfig.cantidad_bancos || 0)} para aprobar la practica.`,
+        });
+      }
+
+      const details = sanitizeJsonObject(reserva.detalle_practica_json) || {};
+      const participants = details.solicitud_libre?.estudiantes;
+      if (
+        Array.isArray(participants) &&
+        participants.length > Number(bankConfig.capacidad_por_banco || 0)
+      ) {
+        return res.status(409).json({
+          success: false,
+          message: `El grupo supera la capacidad actual de ${Number(bankConfig.capacidad_por_banco || 0)} personas por banco.`,
+        });
+      }
+    } else if (rawBankNumber) {
+      return res.status(400).json({
+        success: false,
+        message: 'Este laboratorio no tiene bancos configurados.',
+      });
+    }
+
     const overlapSalaResult = await pool.query(
       `
         SELECT COUNT(*)::int AS total
@@ -19075,17 +20161,57 @@ router.post('/practicas/:id/aprobar', requireGestionPracticasAuthorized, async f
     try {
       await client.query('BEGIN');
 
+      if (hasConfiguredBanks) {
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+          `practice-bank:${reserva.ual_id}`,
+        ]);
+        const bankReservations = await client.query(
+          `
+            SELECT COALESCE(
+              detalle_practica_json->'gestion_practica'->'banco'->>'numero',
+              detalle_practica_json->'solicitud_libre'->'banco'->>'numero'
+            ) AS banco_numero
+            FROM reserva_practica rp
+            JOIN sala s ON s.id = rp.sala_id
+            WHERE s.ual_id = $1
+              AND rp.id <> $2
+              AND rp.estado IN ('pendiente', 'por_aprobacion', 'con_comentarios', 'aprobada', 'activa', 'iniciada')
+              AND rp.fecha_inicio < $4
+              AND rp.fecha_fin > $3
+          `,
+          [reserva.ual_id, reserva.id, reserva.fecha_inicio, reserva.fecha_fin]
+        );
+        const bankAlreadyAssigned = (bankReservations.rows || []).some(
+          (item) => Number(item.banco_numero) === selectedBankNumber
+        );
+        if (bankAlreadyAssigned) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({
+            success: false,
+            message: `El banco ${selectedBankNumber} ya esta asignado a otra practica en ese horario.`,
+          });
+        }
+      }
+
+      const practiceDetails = sanitizeJsonObject(reserva.detalle_practica_json) || {};
+      const managementDetails = sanitizeJsonObject(practiceDetails.gestion_practica) || {};
+      practiceDetails.gestion_practica = {
+        ...managementDetails,
+        banco: hasConfiguredBanks ? { numero: selectedBankNumber } : null,
+      };
+
       const result = await client.query(
         `
           UPDATE reserva_practica
           SET estado = 'aprobada',
+              detalle_practica_json = $2::jsonb,
               motivo_rechazo = NULL,
               fecha_modificacion = CURRENT_TIMESTAMP
           WHERE id = $1
             AND estado IN ('pendiente', 'en_cola', 'por_aprobacion')
           RETURNING id
         `,
-        [reserva.id]
+        [reserva.id, JSON.stringify(practiceDetails)]
       );
 
       if (!result.rows.length) {
@@ -19127,7 +20253,9 @@ router.post('/practicas/:id/aprobar', requireGestionPracticasAuthorized, async f
 
       return res.json({
         success: true,
-        message: 'Reserva aprobada correctamente.',
+        message: hasConfiguredBanks
+          ? `Reserva aprobada correctamente. Banco ${selectedBankNumber} asignado.`
+          : 'Reserva aprobada correctamente.',
       });
     } catch (error) {
       await client.query('ROLLBACK');
@@ -19394,7 +20522,42 @@ router.post('/practicas/:id/iniciar', requireGestionPracticasAuthorized, async f
       });
     }
 
+    if (req.body?.equipos_entregados !== undefined && !Array.isArray(req.body.equipos_entregados)) {
+      return res.status(400).json({
+        success: false,
+        message: 'La lista de equipos entregados no es valida.',
+      });
+    }
+
+    const equipmentItems = getPracticeAttendanceEquipmentItems(reserva);
+    const requestedEquipmentKeys = Array.isArray(req.body?.equipos_entregados)
+      ? req.body.equipos_entregados.map((key) => String(key).trim())
+      : [];
+    if (
+      new Set(requestedEquipmentKeys).size !== requestedEquipmentKeys.length ||
+      requestedEquipmentKeys.some(
+        (key) => !equipmentItems.some((equipment) => equipment.key === key)
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Selecciona solo equipos incluidos en la solicitud.',
+      });
+    }
+
+    const equipmentDelivered = equipmentItems.filter((equipment) =>
+      requestedEquipmentKeys.includes(equipment.key)
+    );
     const nextState = reserva.tipo_practica === 'docente' ? 'iniciada' : 'activa';
+    const sessionUsuario = await fetchSessionUsuario(req);
+    const practiceDetails = sanitizeJsonObject(reserva.detalle_practica_json) || {};
+    const managementDetails = sanitizeJsonObject(practiceDetails.gestion_practica) || {};
+    managementDetails.asistencia = {
+      fecha: new Date().toISOString(),
+      registrado_por: sessionUsuario?.id || null,
+      equipos_entregados: equipmentDelivered,
+    };
+    practiceDetails.gestion_practica = managementDetails;
     const client = await pool.connect();
 
     try {
@@ -19404,12 +20567,13 @@ router.post('/practicas/:id/iniciar', requireGestionPracticasAuthorized, async f
         `
           UPDATE reserva_practica
           SET estado = $2,
+              detalle_practica_json = $3::jsonb,
               fecha_modificacion = CURRENT_TIMESTAMP
           WHERE id = $1
             AND estado = 'aprobada'
           RETURNING id
         `,
-        [reserva.id, nextState]
+        [reserva.id, nextState, JSON.stringify(practiceDetails)]
       );
 
       if (!result.rows.length) {
@@ -19424,7 +20588,7 @@ router.post('/practicas/:id/iniciar', requireGestionPracticasAuthorized, async f
 
       await registerPrestamosAuditEntry({
         req,
-        accion: 'Iniciar Practica',
+        accion: 'Registrar Asistencia y Entrega de Equipos',
         persona: `Reserva: ${reserva.id}`,
       });
 
@@ -19448,7 +20612,7 @@ router.post('/practicas/:id/iniciar', requireGestionPracticasAuthorized, async f
 
       return res.json({
         success: true,
-        message: 'Practica iniciada correctamente.',
+        message: `Asistencia registrada. Se entregaron ${equipmentDelivered.length} equipo(s); la practica fue iniciada.`,
       });
     } catch (error) {
       await client.query('ROLLBACK');
@@ -21152,8 +22316,15 @@ router.get('/salas', requireSalasAuthorized, async function (req, res) {
   }
 });
 
-router.post('/salas', requireSalasAuthorized, async function (req, res) {
+router.post('/salas', requireSalasAuthorized, parseUalRegulationUpload, async function (req, res) {
   const payload = buildSalaPayloadFromRequest(req);
+  if (req.file && !payload.modo_ual_info) {
+    return res.status(400).json({
+      success: false,
+      message: 'El reglamento PDF solo se puede cargar desde la información de la UAL.',
+    });
+  }
+  if (req.file) payload.reglamento_pdf = req.file.buffer;
   const validationError = validateSalaPayload(payload);
 
   if (validationError) {
@@ -21242,105 +22413,117 @@ router.post('/salas', requireSalasAuthorized, async function (req, res) {
   }
 });
 
-router.post('/salas/:id', requireSalasAuthorized, async function (req, res) {
-  if (!isValidSalaId(req.params.id)) {
-    return res.status(400).json({
-      success: false,
-      message: 'La sala seleccionada no es valida.',
-    });
-  }
-
-  const payload = buildSalaPayloadFromRequest(req);
-  const validationError = validateSalaPayload(payload);
-
-  if (validationError) {
-    return res.status(400).json({
-      success: false,
-      message: validationError,
-    });
-  }
-
-  try {
-    const scope = await resolveLoanManagementScope(req);
-    const sala = await fetchManagedSala(req.params.id, scope);
-    const managedUal = payload.modo_ual_info
-      ? await fetchManagedUalById(payload.ual_id || sala?.ual_id, scope)
-      : await resolveManagedUal(payload, scope);
-
-    if (!managedUal?.ual_id || !sala) {
-      return res.status(404).json({
+router.post(
+  '/salas/:id',
+  requireSalasAuthorized,
+  parseUalRegulationUpload,
+  async function (req, res) {
+    if (!isValidSalaId(req.params.id)) {
+      return res.status(400).json({
         success: false,
-        message: 'La sala no existe o no pertenece a tu alcance de gestion.',
+        message: 'La sala seleccionada no es valida.',
       });
     }
 
-    const salasColumns = await fetchTableColumns('sala');
-    const updateParts = [];
-    const updateValues = [sala.id];
-    let updateIndex = 1;
+    const payload = buildSalaPayloadFromRequest(req);
+    if (req.file && !payload.modo_ual_info) {
+      return res.status(400).json({
+        success: false,
+        message: 'El reglamento PDF solo se puede cargar desde la información de la UAL.',
+      });
+    }
+    if (req.file) payload.reglamento_pdf = req.file.buffer;
+    const validationError = validateSalaPayload(payload);
 
-    function pushSalaUpdate(column, value) {
-      updateIndex += 1;
-      updateParts.push(`${column} = $${updateIndex}`);
-      updateValues.push(value);
+    if (validationError) {
+      return res.status(400).json({
+        success: false,
+        message: validationError,
+      });
     }
 
-    pushSalaUpdate('ual_id', managedUal.ual_id);
-    pushSalaUpdate('nombre', payload.nombre);
-    pushSalaUpdate('tipo_espacio', payload.tipo_espacio || 'Sala');
-    pushSalaUpdate('permite_practica_libre', payload.permite_practica_libre);
-    pushSalaUpdate('permite_practica_docente', payload.permite_practica_docente);
-    pushSalaUpdate(
-      'formato_practica_libre',
-      payload.formato_practica_libre || 'PL_REGLAMENTO_GENERAL'
-    );
-    pushSalaUpdate(
-      'formato_practica_docente',
-      payload.formato_practica_docente || 'DOC_PRACTICA_DOCENTE_SOLICITUD'
-    );
-    pushSalaUpdate('capacidad', Number(payload.capacidad));
-    pushSalaUpdate('descripcion', payload.descripcion);
-    pushSalaUpdate('activo', payload.activo);
+    try {
+      const scope = await resolveLoanManagementScope(req);
+      const sala = await fetchManagedSala(req.params.id, scope);
+      const managedUal = payload.modo_ual_info
+        ? await fetchManagedUalById(payload.ual_id || sala?.ual_id, scope)
+        : await resolveManagedUal(payload, scope);
 
-    if (salasColumns.has('equipos_nombres')) {
-      pushSalaUpdate('equipos_nombres', payload.equipos_nombres);
-    }
+      if (!managedUal?.ual_id || !sala) {
+        return res.status(404).json({
+          success: false,
+          message: 'La sala no existe o no pertenece a tu alcance de gestion.',
+        });
+      }
 
-    updateParts.push('fecha_modificacion = CURRENT_TIMESTAMP');
+      const salasColumns = await fetchTableColumns('sala');
+      const updateParts = [];
+      const updateValues = [sala.id];
+      let updateIndex = 1;
 
-    const result = await pool.query(
-      `
+      function pushSalaUpdate(column, value) {
+        updateIndex += 1;
+        updateParts.push(`${column} = $${updateIndex}`);
+        updateValues.push(value);
+      }
+
+      pushSalaUpdate('ual_id', managedUal.ual_id);
+      pushSalaUpdate('nombre', payload.nombre);
+      pushSalaUpdate('tipo_espacio', payload.tipo_espacio || 'Sala');
+      pushSalaUpdate('permite_practica_libre', payload.permite_practica_libre);
+      pushSalaUpdate('permite_practica_docente', payload.permite_practica_docente);
+      pushSalaUpdate(
+        'formato_practica_libre',
+        payload.formato_practica_libre || 'PL_REGLAMENTO_GENERAL'
+      );
+      pushSalaUpdate(
+        'formato_practica_docente',
+        payload.formato_practica_docente || 'DOC_PRACTICA_DOCENTE_SOLICITUD'
+      );
+      pushSalaUpdate('capacidad', Number(payload.capacidad));
+      pushSalaUpdate('descripcion', payload.descripcion);
+      pushSalaUpdate('activo', payload.activo);
+
+      if (salasColumns.has('equipos_nombres')) {
+        pushSalaUpdate('equipos_nombres', payload.equipos_nombres);
+      }
+
+      updateParts.push('fecha_modificacion = CURRENT_TIMESTAMP');
+
+      const result = await pool.query(
+        `
         UPDATE sala
         SET ${updateParts.join(', ')}
         WHERE id = $1
         RETURNING id
       `,
-      updateValues
-    );
+        updateValues
+      );
 
-    if (!result.rows.length) {
-      return res.status(404).json({
+      if (!result.rows.length) {
+        return res.status(404).json({
+          success: false,
+          message: 'La sala no existe.',
+        });
+      }
+
+      if (payload.modo_ual_info || req.query?.mode === 'ual_info') {
+        await upsertUalLoanConfiguration(pool, managedUal.ual_id, payload);
+      }
+
+      return res.json({
+        success: true,
+        message: 'Sala actualizada correctamente.',
+      });
+    } catch (error) {
+      console.error('Error actualizando sala MiLab:', error);
+      return res.status(500).json({
         success: false,
-        message: 'La sala no existe.',
+        message: resolveLoanDbErrorMessage(error, 'No fue posible actualizar la sala.'),
       });
     }
-
-    if (payload.modo_ual_info || req.query?.mode === 'ual_info') {
-      await upsertUalLoanConfiguration(pool, managedUal.ual_id, payload);
-    }
-
-    return res.json({
-      success: true,
-      message: 'Sala actualizada correctamente.',
-    });
-  } catch (error) {
-    console.error('Error actualizando sala MiLab:', error);
-    return res.status(500).json({
-      success: false,
-      message: resolveLoanDbErrorMessage(error, 'No fue posible actualizar la sala.'),
-    });
   }
-});
+);
 
 router.post('/salas/:id/eliminar', requireSalasAuthorized, async function (req, res) {
   if (!isValidSalaId(req.params.id)) {
@@ -22715,6 +23898,7 @@ router.__private = {
   recordLaboratoryConfigurationMedal,
   getUalPracticeLoanWindows,
   upsertUalLoanConfiguration,
+  fetchUalRegulationPdf,
   resolveManagedUal,
   fetchManagedUalById,
   resolveLoanManagementScope,

@@ -44,6 +44,7 @@
         <div class="col-md-6">
           <label for="fechaPractica" class="form-label">Fecha *</label>
           <input type="date" class="form-control" id="fechaPractica" required disabled>
+          <div class="form-text">Horarios disponibles desde hoy hasta el domingo de la proxima semana.</div>
           <div class="invalid-feedback">Selecciona una fecha valida para la practica.</div>
         </div>
 
@@ -71,6 +72,39 @@
             <option value="otra">Otra</option>
           </select>
           <div class="invalid-feedback">Selecciona la categoria de la practica.</div>
+        </div>
+
+        <div class="col-12" id="solicitudLibreFields">
+          <div class="border rounded p-3">
+            <h5 class="mb-3">Solicitud de practica libre</h5>
+            <div class="row g-3">
+              <div class="col-md-6">
+                <label for="modalidadSolicitudLibre" class="form-label">Modalidad *</label>
+                <select class="form-select" id="modalidadSolicitudLibre">
+                  <option value="">Selecciona una modalidad...</option>
+                  <option value="uno_a_uno">Uno a uno: un estudiante y un equipo</option>
+                  <option value="uno_a_varios">Uno a varios: un estudiante y varios equipos</option>
+                  <option value="varios_a_varios">Varios a varios: varios estudiantes y varios equipos</option>
+                </select>
+                <div class="form-text">Si el laboratorio tiene bancos, el laboratorista asignara uno al aprobar la solicitud.</div>
+              </div>
+              <div class="col-12 d-none" id="companerosPracticaGroup">
+                <label for="codigoCompaneroPractica" class="form-label">Codigo de cada companero *</label>
+                <div class="input-group">
+                  <input type="text" class="form-control" id="codigoCompaneroPractica" inputmode="numeric" maxlength="20" autocomplete="off" placeholder="Codigo estudiantil">
+                  <button type="button" class="btn btn-outline-primary" id="btnAgregarCompaneroPractica">Consultar en OATI y agregar</button>
+                </div>
+                <div class="form-text">El sistema consulta los datos basicos de cada estudiante en OATI. No ingreses tu propio codigo.</div>
+                <div id="companerosPracticaList" class="list-group mt-2"></div>
+              </div>
+              <div class="col-12">
+                <label class="form-label">Equipos solicitados *</label>
+                <div class="form-text mb-2" id="equiposPracticaInfo">Selecciona un laboratorio para consultar sus equipos disponibles.</div>
+                <div id="equiposPracticaList" class="row g-2"></div>
+              </div>
+              <div class="col-12 small text-muted" id="bancoPracticaInfo"></div>
+            </div>
+          </div>
         </div>
 
         <div class="col-md-6">
@@ -368,6 +402,14 @@
     var fechaInicioInput = document.getElementById('fechaInicio');
     var fechaFinInput = document.getElementById('fechaFin');
     var modalidadLibreInput = document.getElementById('modalidadLibre');
+    var modalidadSolicitudLibreInput = document.getElementById('modalidadSolicitudLibre');
+    var codigoCompaneroInput = document.getElementById('codigoCompaneroPractica');
+    var companerosPracticaList = document.getElementById('companerosPracticaList');
+    var equiposPracticaList = document.getElementById('equiposPracticaList');
+    var equiposPracticaInfo = document.getElementById('equiposPracticaInfo');
+    var bancoPracticaInfo = document.getElementById('bancoPracticaInfo');
+    var solicitudLibreFields = document.getElementById('solicitudLibreFields');
+    var companerosPracticaGroup = document.getElementById('companerosPracticaGroup');
     var reservaIdInput = document.getElementById('reservaId');
         var salaInfoText = document.getElementById('salaInfoText');
     var salasContainer = document.getElementById('salasContainer');
@@ -406,7 +448,26 @@
     var initialReservation = <%- JSON.stringify(initialReservation || null) %>;
     var isEditMode = Boolean(initialReservation && initialReservation.id);
     var academicCatalogItems = [];
+    var companerosPractica = [];
+    var resourcesRequestId = 0;
     var lastAutoJustification = '';
+
+    function formatDateInput(date) {
+      return [
+        date.getFullYear(),
+        String(date.getMonth() + 1).padStart(2, '0'),
+        String(date.getDate()).padStart(2, '0'),
+      ].join('-');
+    }
+
+    function getFreePracticeDateRangeForPicker() {
+      var today = new Date();
+      var monday = new Date(today);
+      monday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
+      var nextWeekEnd = new Date(monday);
+      nextWeekEnd.setDate(monday.getDate() + 13);
+      return { min: formatDateInput(today), max: formatDateInput(nextWeekEnd) };
+    }
 
     if (!form || !alertsContainer || !facultadSelect || !laboratorioSelect || !salaIdInput || !fechaInput || !salaInfoText || !submitButton) return;
 
@@ -1046,6 +1107,21 @@
       var hasJustificacion = Boolean(document.getElementById('justificacion').value.trim().length >= 10);
       var hasReglamento = Boolean(aceptarReglamentoInput && aceptarReglamentoInput.checked);
       var hasFirma = Boolean(getSignatureDataUrl());
+      var isFreePractice = document.getElementById('tipoPractica').value === 'libre';
+      var modalidadSolicitud = modalidadSolicitudLibreInput
+        ? modalidadSolicitudLibreInput.value
+        : '';
+      var selectedEquipmentCount = equiposPracticaList
+        ? equiposPracticaList.querySelectorAll('input[name="equipoPractica"]:checked').length
+        : 0;
+      var validEquipmentCount = modalidadSolicitud === 'uno_a_uno'
+        ? selectedEquipmentCount === 1
+        : selectedEquipmentCount >= 2;
+      var validFreePracticeRequest = !isFreePractice || Boolean(
+        modalidadSolicitud &&
+        validEquipmentCount &&
+        (modalidadSolicitud !== 'varios_a_varios' || companerosPractica.length > 0)
+      );
       var hasAcademicCatalog = !isAcademicCatalogRequired() || Boolean(
         asignaturaCatalogSelect &&
         asignaturaCatalogSelect.value &&
@@ -1061,11 +1137,140 @@
         hasTipo &&
         hasCategoria &&
         hasSala &&
+        validFreePracticeRequest &&
         hasJustificacion &&
         hasAcademicCatalog &&
         hasReglamento &&
         hasFirma
       );
+    }
+
+    function renderCompanerosPractica() {
+      if (!companerosPracticaList) return;
+      companerosPracticaList.replaceChildren();
+      companerosPractica.forEach(function(student) {
+        var item = document.createElement('div');
+        item.className = 'list-group-item d-flex justify-content-between align-items-center';
+        var description = document.createElement('span');
+        description.textContent = student.nombre + ' (' + student.codigo + ')';
+        var removeButton = document.createElement('button');
+        removeButton.type = 'button';
+        removeButton.className = 'btn btn-sm btn-outline-danger';
+        removeButton.textContent = 'Quitar';
+        removeButton.addEventListener('click', function() {
+          companerosPractica = companerosPractica.filter(function(current) {
+            return current.codigo !== student.codigo;
+          });
+          renderCompanerosPractica();
+          loadSalasDisponibles();
+          updateSubmitAvailability();
+        });
+        item.append(description, removeButton);
+        companerosPracticaList.appendChild(item);
+      });
+    }
+
+    async function addCompaneroPractica() {
+      var codigo = String(codigoCompaneroInput && codigoCompaneroInput.value || '').trim();
+      if (!/^\d+$/.test(codigo)) {
+        showAlert('warning', 'Ingresa un codigo estudiantil numerico valido.');
+        return;
+      }
+      if (companerosPractica.some(function(student) { return student.codigo === codigo; })) {
+        showAlert('warning', 'Ese estudiante ya esta agregado a la solicitud.');
+        return;
+      }
+
+      var button = document.getElementById('btnAgregarCompaneroPractica');
+      button.disabled = true;
+      button.textContent = 'Consultando...';
+      try {
+        var response = await fetch(
+          '/milab/prestamos/practicas/api/estudiantes/' + encodeURIComponent(codigo)
+        );
+        var data = await response.json();
+        if (!response.ok || !data.success || !data.estudiante) {
+          throw new Error(data.message || 'No se encontro el estudiante en OATI.');
+        }
+        companerosPractica.push(data.estudiante);
+        renderCompanerosPractica();
+        codigoCompaneroInput.value = '';
+        loadSalasDisponibles();
+        updateSubmitAvailability();
+      } catch (error) {
+        showAlert('warning', error.message || 'No fue posible consultar el codigo en OATI.');
+      } finally {
+        button.disabled = false;
+        button.textContent = 'Consultar en OATI y agregar';
+      }
+    }
+
+    async function loadPracticeResources() {
+      if (!facultadSelect.value || !laboratorioSelect.value || !equiposPracticaList) return;
+      var requestId = ++resourcesRequestId;
+      equiposPracticaInfo.textContent = 'Consultando equipos del laboratorio...';
+      equiposPracticaList.replaceChildren();
+      bancoPracticaInfo.textContent = '';
+      try {
+        var params = new URLSearchParams({
+          facultad: facultadSelect.value,
+          laboratorio: laboratorioSelect.value,
+        });
+        var response = await fetch('/milab/prestamos/practicas/api/recursos?' + params.toString());
+        var data = await response.json();
+        if (requestId !== resourcesRequestId) return;
+        if (!response.ok || !data.success) {
+          throw new Error(data.message || 'No fue posible consultar los equipos del laboratorio.');
+        }
+        if (!Array.isArray(data.equipos) || !data.equipos.length) {
+          equiposPracticaInfo.textContent = 'Este laboratorio no tiene equipos disponibles para solicitar.';
+        } else {
+          equiposPracticaInfo.textContent = 'Selecciona uno o varios equipos para la practica.';
+          data.equipos.forEach(function(equipment, index) {
+            var column = document.createElement('div');
+            column.className = 'col-md-6';
+            var label = document.createElement('label');
+            label.className = 'form-check border rounded p-2 ps-5 h-100';
+            var checkbox = document.createElement('input');
+            checkbox.className = 'form-check-input';
+            checkbox.type = 'checkbox';
+            checkbox.name = 'equipoPractica';
+            checkbox.value = equipment.tipo + ':' + equipment.id;
+            checkbox.dataset.tipo = equipment.tipo;
+            checkbox.dataset.id = equipment.id;
+            checkbox.dataset.codigo = equipment.codigo || '';
+            checkbox.dataset.nombre = equipment.nombre || '';
+            checkbox.id = 'equipoPractica' + index;
+            checkbox.addEventListener('change', updateSubmitAvailability);
+            var title = document.createElement('span');
+            title.className = 'fw-semibold';
+            title.textContent = equipment.nombre;
+            var detail = document.createElement('small');
+            detail.className = 'd-block text-muted';
+            detail.textContent = [equipment.codigo, equipment.tipo === 'complementario' ? 'Complementario' : 'Oficial']
+              .filter(Boolean)
+              .join(' · ');
+            label.htmlFor = checkbox.id;
+            label.append(checkbox, title, detail);
+            column.appendChild(label);
+            equiposPracticaList.appendChild(column);
+          });
+        }
+        if (data.bancos && data.bancos.tiene_bancos) {
+          bancoPracticaInfo.textContent =
+            'El laboratorista asignara el banco al aprobar. Este laboratorio cuenta con ' +
+            data.bancos.cantidad_bancos + ' banco(s), ' +
+            data.bancos.capacidad_por_banco + ' puesto(s) por banco.';
+        } else {
+          bancoPracticaInfo.textContent =
+            'Este laboratorio no tiene bancos configurados; puedes solicitar sin asignacion de banco.';
+        }
+        updateSubmitAvailability();
+      } catch (error) {
+        if (requestId !== resourcesRequestId) return;
+        equiposPracticaInfo.textContent =
+          error.message || 'No fue posible consultar los equipos del laboratorio.';
+      }
     }
 
     async function loadFacultades() {
@@ -1216,13 +1421,23 @@
           var horariosHtml = Array.isArray(item.horarios)
             ? item.horarios.map(function(slot) {
                 var cupos = Number(slot.cupos_disponibles || 0);
-                var buttonClass = cupos > 0 ? 'btn-outline-primary' : 'btn-outline-secondary';
-                var badgeClass = cupos > 0 ? 'bg-primary' : 'bg-secondary';
-                var cuposLabel = cupos > 0 ? '' : ' (ocupado: se enviará a cola)';
+              var requiredSeats = document.getElementById('modalidadSolicitudLibre').value === 'varios_a_varios'
+                ? companerosPractica.length + 1
+                : 1;
+              var hasEnoughSeats = cupos >= requiredSeats;
+              var groupCannotFit = document.getElementById('modalidadSolicitudLibre').value === 'varios_a_varios' && !hasEnoughSeats;
+              var buttonClass = hasEnoughSeats ? 'btn-outline-primary' : 'btn-outline-secondary';
+              var badgeClass = hasEnoughSeats ? 'bg-primary' : 'bg-secondary';
+              var cuposLabel = hasEnoughSeats
+                ? ''
+                : groupCannotFit
+                  ? ' (no hay cupos para todo el grupo)'
+                  : ' (ocupado: se enviara a cola)';
                 return (
                   '<button type="button" class="btn ' +
                   buttonClass +
                   ' m-1 js-practica-horario" ' +
+                (groupCannotFit ? 'disabled ' : '') +
                   'data-start="' + slot.hora_inicio + '" ' +
                   'data-end="' + slot.hora_fin + '" ' +
                   'data-sala="' + item.id + '" ' +
@@ -1287,10 +1502,13 @@
             }
 
             var selectedCupos = Number(button.getAttribute('data-cupos') || 0);
+            var requiredSeats = document.getElementById('modalidadSolicitudLibre').value === 'varios_a_varios'
+              ? companerosPractica.length + 1
+              : 1;
             salaInfoText.textContent =
-              selectedCupos > 0
+              selectedCupos >= requiredSeats
                 ? 'Horario disponible seleccionado.'
-                : 'Horario ocupado seleccionado: la solicitud se registrará en cola de espera.';
+                : 'No hay suficientes cupos para el grupo; la solicitud se registrara en cola de espera.';
             updateSubmitAvailability();
           });
         });
@@ -1307,6 +1525,12 @@
       fechaInput.disabled = true;
       resetSalas('Completa primero facultad, laboratorio, fecha y tipo de practica...');
       resetAcademicCatalog('Selecciona un laboratorio para cargar el catalogo academico.');
+      if (equiposPracticaList) equiposPracticaList.replaceChildren();
+      resourcesRequestId += 1;
+      if (equiposPracticaInfo) equiposPracticaInfo.textContent = 'Selecciona un laboratorio para consultar sus equipos disponibles.';
+      if (bancoPracticaInfo) bancoPracticaInfo.textContent = '';
+      companerosPractica = [];
+      renderCompanerosPractica();
 
       if (facultadSelect.value) {
         loadLaboratorios(facultadSelect.value);
@@ -1318,10 +1542,24 @@
       fechaInput.disabled = !laboratorioSelect.value;
       resetSalas('Selecciona una fecha para consultar horarios disponibles.');
       loadAcademicCatalog();
+      loadPracticeResources();
       updateSubmitAvailability();
     });
     fechaInput.addEventListener('change', loadSalasDisponibles);
-    document.getElementById('tipoPractica').addEventListener('change', loadSalasDisponibles);
+    document.getElementById('tipoPractica').addEventListener('change', function() {
+      var isFreePractice = document.getElementById('tipoPractica').value === 'libre';
+      if (solicitudLibreFields) solicitudLibreFields.classList.toggle('d-none', !isFreePractice);
+      if (isFreePractice) {
+        var dateRange = getFreePracticeDateRangeForPicker();
+        fechaInput.min = dateRange.min;
+        fechaInput.max = dateRange.max;
+      } else {
+        fechaInput.removeAttribute('min');
+        fechaInput.removeAttribute('max');
+      }
+      loadSalasDisponibles();
+      updateSubmitAvailability();
+    });
     document.getElementById('categoriaPractica').addEventListener('change', loadSalasDisponibles);
     if (asignaturaCatalogSelect) {
       asignaturaCatalogSelect.addEventListener('change', function() {
@@ -1345,6 +1583,30 @@
       loadAcademicCatalog();
       updateSubmitAvailability();
     });
+    if (modalidadSolicitudLibreInput) {
+      modalidadSolicitudLibreInput.addEventListener('change', function() {
+        if (companerosPracticaGroup) {
+          companerosPracticaGroup.classList.toggle(
+            'd-none',
+            modalidadSolicitudLibreInput.value !== 'varios_a_varios'
+          );
+        }
+        loadSalasDisponibles();
+        updateSubmitAvailability();
+      });
+    }
+    var agregarCompaneroButton = document.getElementById('btnAgregarCompaneroPractica');
+    if (agregarCompaneroButton) {
+      agregarCompaneroButton.addEventListener('click', addCompaneroPractica);
+    }
+    if (codigoCompaneroInput) {
+      codigoCompaneroInput.addEventListener('keydown', function(event) {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          addCompaneroPractica();
+        }
+      });
+    }
     document.getElementById('categoriaPractica').addEventListener('change', function() {
       loadAcademicCatalog();
       updateSubmitAvailability();
@@ -1504,6 +1766,7 @@
             }
             return null;
           })(),
+          acepta_reglamento: Boolean(aceptarReglamentoInput && aceptarReglamentoInput.checked),
         };
         if (!editingId) {
           requestBody.facultad = facultadSelect.value;
@@ -1512,7 +1775,24 @@
           requestBody.fechaFin = fechaFinInput.value;
           requestBody.salaId = salaIdInput.value;
           requestBody.tipo_practica = document.getElementById('tipoPractica').value;
-          requestBody.modalidad_libre = modalidadLibreInput ? modalidadLibreInput.value : null;
+          if (requestBody.tipo_practica === 'libre') {
+            requestBody.modalidad_solicitud = modalidadSolicitudLibreInput
+              ? modalidadSolicitudLibreInput.value
+              : '';
+            requestBody.codigos_companeros = companerosPractica.map(function(student) {
+              return student.codigo;
+            });
+            requestBody.equipos_solicitados = Array.from(
+              equiposPracticaList.querySelectorAll('input[name="equipoPractica"]:checked')
+            ).map(function(input) {
+              return {
+                tipo: input.dataset.tipo,
+                id: input.dataset.id,
+                codigo: input.dataset.codigo,
+                nombre: input.dataset.nombre,
+              };
+            });
+          }
         }
 
         var result = await postJson(endpoint, requestBody);
@@ -1526,6 +1806,14 @@
           resetSalas('Completa primero facultad, laboratorio, fecha y tipo de practica...');
           resetAcademicCatalog('Selecciona facultad y laboratorio para cargar el catalogo academico.');
           if (aceptarReglamentoInput) aceptarReglamentoInput.checked = false;
+          if (modalidadSolicitudLibreInput) modalidadSolicitudLibreInput.value = '';
+          if (companerosPracticaGroup) companerosPracticaGroup.classList.add('d-none');
+          companerosPractica = [];
+          renderCompanerosPractica();
+          if (equiposPracticaList) equiposPracticaList.replaceChildren();
+          resourcesRequestId += 1;
+          if (equiposPracticaInfo) equiposPracticaInfo.textContent = 'Selecciona un laboratorio para consultar sus equipos disponibles.';
+          if (bancoPracticaInfo) bancoPracticaInfo.textContent = '';
           resetSignatureInputs();
           syncSelectedFormatInfo();
           form.classList.remove('was-validated');
@@ -1541,6 +1829,11 @@
     });
 
     async function initForm() {
+      if (document.getElementById('tipoPractica').value === 'libre') {
+        var dateRange = getFreePracticeDateRangeForPicker();
+        fechaInput.min = dateRange.min;
+        fechaInput.max = dateRange.max;
+      }
       await loadFacultades();
       if (initialReservation) {
         facultadSelect.value = initialReservation.facultad || '';
@@ -1551,6 +1844,12 @@
         fechaInput.disabled = !laboratorioSelect.value;
         fechaInput.value = initialReservation.fecha_inicio ? String(initialReservation.fecha_inicio).slice(0, 10) : '';
         document.getElementById('tipoPractica').value = initialReservation.tipo_practica || document.getElementById('tipoPractica').value;
+        if (solicitudLibreFields) {
+          solicitudLibreFields.classList.toggle(
+            'd-none',
+            document.getElementById('tipoPractica').value !== 'libre'
+          );
+        }
         document.getElementById('categoriaPractica').value = initialReservation.categoria_practica || document.getElementById('categoriaPractica').value;
         document.getElementById('justificacion').value = initialReservation.justificacion || '';
         if (formatoArchivoSelect) {
@@ -1567,6 +1866,7 @@
           fechaInput.disabled = !laboratorioSelect.value;
           if (laboratorioSelect.value) {
             await loadAcademicCatalog();
+            await loadPracticeResources();
           }
         }
       } else {

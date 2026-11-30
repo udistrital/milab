@@ -176,6 +176,34 @@
           </div>
         <% } %>
         <% if (ualInfoMode) { %>
+          <div class="col-12">
+            <label for="crearReglamentoPdf" class="form-label">Reglamento propio de la UAL (PDF, opcional)</label>
+            <input
+              type="file"
+              class="form-control"
+              id="crearReglamentoPdf"
+              accept=".pdf,application/pdf"
+            >
+            <div class="form-text text-light-emphasis">
+              Si no cargas un PDF propio, los estudiantes verán el reglamento general de préstamos.
+            </div>
+            <% if (selectedUalConfig?.tiene_reglamento_pdf && selectedUalId) { %>
+              <div class="d-flex align-items-center gap-3 mt-2">
+                <a
+                  href="/milab/prestamos/salas/ual/<%= selectedUalId %>/reglamento-pdf"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="link-light"
+                >Ver reglamento PDF actual</a>
+                <div class="form-check">
+                  <input class="form-check-input" type="checkbox" id="crearQuitarReglamentoPdf">
+                  <label class="form-check-label" for="crearQuitarReglamentoPdf">Quitar y usar el reglamento general</label>
+                </div>
+              </div>
+            <% } %>
+          </div>
+        <% } %>
+        <% if (ualInfoMode) { %>
           <div class="col-12"><strong>Práctica libre</strong></div>
         <% } %>
         <div class="col-md-4 form-check ms-2">
@@ -493,6 +521,7 @@
     var crearTieneBancos = document.getElementById('crearTieneBancos');
     var crearCantidadBancos = document.getElementById('crearCantidadBancos');
     var crearCapacidadPorBanco = document.getElementById('crearCapacidadPorBanco');
+    var crearReglamentoPdf = document.getElementById('crearReglamentoPdf');
     var editarSalaModalEl = document.getElementById('editarSalaModal');
     var editarSalaForm = document.getElementById('editarSalaForm');
     var editarSalaSubmitBtn = document.getElementById('editarSalaSubmitBtn');
@@ -531,13 +560,14 @@
     }
 
     async function postJson(url, payload) {
+      var isFormData = typeof FormData !== 'undefined' && payload instanceof FormData;
       var response = await fetch(url, {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
           'X-CSRF-Token': <%- JSON.stringify(csrfToken || '') %>,
+          ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
         },
-        body: JSON.stringify(payload || {}),
+        body: isFormData ? payload : JSON.stringify(payload || {}),
       });
 
       var data = await response.json().catch(function() {
@@ -647,7 +677,22 @@
         modo_ual_info: document.getElementById(prefix + 'ModoUalInfo')
           ? document.getElementById(prefix + 'ModoUalInfo').value
           : 'false',
+        quitar_reglamento_pdf: document.getElementById(prefix + 'QuitarReglamentoPdf')
+          ? document.getElementById(prefix + 'QuitarReglamentoPdf').checked
+          : false,
       };
+    }
+
+    function buildSalaSubmitPayload(payload) {
+      if (!ualInfoMode) return payload;
+      var formData = new FormData();
+      Object.keys(payload).forEach(function(key) {
+        formData.append(key, payload[key] === null || payload[key] === undefined ? '' : String(payload[key]));
+      });
+      if (crearReglamentoPdf && crearReglamentoPdf.files && crearReglamentoPdf.files[0]) {
+        formData.append('reglamento_pdf', crearReglamentoPdf.files[0]);
+      }
+      return formData;
     }
 
     function syncBanksFieldState() {
@@ -718,7 +763,10 @@
             : '/milab/prestamos/salas';
         targetUrl += ualInfoQuery;
         window.MiLabSubmitLock.lock(btn, ualInfoMode ? 'Guardando información UAL...' : 'Creando sala...');
-        var result = await postJson(targetUrl, buildSalaPayload('crear'));
+        var result = await postJson(
+          targetUrl,
+          buildSalaSubmitPayload(buildSalaPayload('crear'))
+        );
         showAlert('success', result.message || 'Información guardada correctamente.');
         if (!ualInfoMode) {
           crearSalaForm.reset();

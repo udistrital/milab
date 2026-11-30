@@ -1,0 +1,183 @@
+<%
+  const requestWatchKeys = typeof liveRequestKeys !== 'undefined' && Array.isArray(liveRequestKeys)
+    ? liveRequestKeys
+    : [];
+  const initialLoanCount = requestWatchKeys.filter(function(key) { return String(key).startsWith('prestamo:'); }).length;
+  const initialPracticeCount = requestWatchKeys.filter(function(key) { return String(key).startsWith('practica:'); }).length;
+%>
+<section
+  id="liveRequestNotice"
+  class="alert alert-info d-flex flex-wrap justify-content-between align-items-center gap-3"
+  role="status"
+  aria-live="polite"
+  data-initial-keys="<%= JSON.stringify(requestWatchKeys) %>"
+>
+  <div>
+    <strong id="liveRequestSummary">
+      Solicitudes recientes pendientes (máx. 100 por tipo): <%= initialLoanCount %> <%= initialLoanCount === 1 ? 'préstamo' : 'préstamos' %> y <%= initialPracticeCount %> <%= initialPracticeCount === 1 ? 'práctica' : 'prácticas' %>.
+    </strong>
+    <div id="liveRequestMessage" class="d-none mt-1"></div>
+    <div id="liveRequestLinks" class="d-none mt-2 d-flex flex-wrap gap-2"></div>
+  </div>
+  <div class="d-flex align-items-center gap-2">
+    <button id="liveRequestNotificationPermission" type="button" class="btn btn-sm btn-outline-secondary d-none">
+      Activar notificaciones
+    </button>
+    <span id="liveRequestRefreshHint" class="small d-none">Actualizando el dashboard…</span>
+    <button id="liveRequestRefreshButton" type="button" class="btn btn-sm btn-outline-primary d-none">
+      Actualizar ahora
+    </button>
+    <a class="btn btn-sm btn-outline-secondary" href="/milab/prestamos/gestion-solicitudes">
+      Ver préstamos
+    </a>
+    <a class="btn btn-sm btn-outline-secondary" href="/milab/prestamos/practicas/gestion">
+      Ver prácticas
+    </a>
+  </div>
+</section>
+
+<script nonce="<%= cspNonce %>">
+  (function () {
+    const notice = document.getElementById('liveRequestNotice');
+    if (!notice) return;
+
+    const endpoint = '/milab/prestamos/api/solicitudes-pendientes';
+    const summary = document.getElementById('liveRequestSummary');
+    const message = document.getElementById('liveRequestMessage');
+    const links = document.getElementById('liveRequestLinks');
+    const refreshHint = document.getElementById('liveRequestRefreshHint');
+    const refreshButton = document.getElementById('liveRequestRefreshButton');
+    const notificationPermissionButton = document.getElementById('liveRequestNotificationPermission');
+    let knownKeys;
+    try {
+      knownKeys = new Set(JSON.parse(notice.dataset.initialKeys || '[]'));
+    } catch (error) {
+      console.error('No fue posible leer las solicitudes iniciales del dashboard:', error);
+      knownKeys = new Set();
+    }
+
+    let refreshTimer = null;
+    let notificationShown = false;
+
+    function updateSummary(keys) {
+      const loans = keys.filter(function (key) { return String(key).startsWith('prestamo:'); }).length;
+      const practices = keys.filter(function (key) { return String(key).startsWith('practica:'); }).length;
+      summary.textContent = 'Solicitudes recientes pendientes (máx. 100 por tipo): ' + loans + ' ' + (loans === 1 ? 'préstamo' : 'préstamos') + ' y ' + practices + ' ' + (practices === 1 ? 'práctica' : 'prácticas') + '.';
+    }
+
+    function showIncomingRequests(newKeys) {
+      const types = new Set(newKeys.map(function (key) {
+        return String(key).startsWith('practica:') ? 'practica' : 'prestamo';
+      }));
+      const labels = [];
+      if (types.has('prestamo')) labels.push('préstamo de equipos');
+      if (types.has('practica')) labels.push('práctica');
+
+      message.textContent = 'Llegó una nueva solicitud de ' + labels.join(' y ') + '.';
+      message.classList.remove('d-none');
+      links.replaceChildren();
+
+      if (types.has('prestamo')) {
+        const loanLink = document.createElement('a');
+        loanLink.className = 'btn btn-sm btn-primary';
+        loanLink.href = '/milab/prestamos/gestion-solicitudes';
+        loanLink.textContent = 'Revisar préstamo';
+        links.appendChild(loanLink);
+      }
+      if (types.has('practica')) {
+        const practiceLink = document.createElement('a');
+        practiceLink.className = 'btn btn-sm btn-primary';
+        practiceLink.href = '/milab/prestamos/practicas/gestion';
+        practiceLink.textContent = 'Revisar práctica';
+        links.appendChild(practiceLink);
+      }
+
+      links.classList.remove('d-none');
+      refreshHint.classList.remove('d-none');
+      refreshButton.classList.remove('d-none');
+      notice.classList.remove('alert-info');
+      notice.classList.add('alert-warning');
+
+      if (window.Notification && Notification.permission === 'granted') {
+        new Notification('Nueva solicitud en MiLab', {
+          body: 'Llegó una nueva solicitud de ' + labels.join(' y ') + '.',
+        });
+      }
+
+      if (refreshTimer) window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(function () {
+        window.location.reload();
+      }, 6000);
+    }
+
+    async function checkForIncomingRequests() {
+      if (notificationShown || document.visibilityState !== 'visible') return;
+
+      try {
+        const response = await fetch(endpoint, {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        });
+        if (!response.ok) {
+          throw new Error('La consulta de solicitudes respondió ' + response.status + '.');
+        }
+
+        const payload = await response.json();
+        if (!payload || !Array.isArray(payload.keys)) {
+          throw new Error('La consulta de solicitudes devolvió una respuesta inválida.');
+        }
+
+        const currentKeys = payload.keys.map(String);
+        const newKeys = currentKeys.filter(function (key) { return !knownKeys.has(key); });
+        knownKeys = new Set(currentKeys);
+        updateSummary(currentKeys);
+
+        if (newKeys.length) {
+          notificationShown = true;
+          showIncomingRequests(newKeys);
+        }
+      } catch (error) {
+        console.warn('No fue posible revisar nuevas solicitudes del dashboard:', error);
+      }
+    }
+
+    refreshButton.addEventListener('click', function () {
+      if (refreshTimer) window.clearTimeout(refreshTimer);
+      window.location.reload();
+    });
+
+    if (window.Notification && Notification.permission === 'default') {
+      notificationPermissionButton.classList.remove('d-none');
+      notificationPermissionButton.addEventListener('click', async function () {
+        try {
+          await Notification.requestPermission();
+          notificationPermissionButton.classList.add('d-none');
+        } catch (error) {
+          console.error('No fue posible activar notificaciones del navegador:', error);
+        }
+      });
+    }
+
+    if ('EventSource' in window) {
+      const eventStream = new EventSource(endpoint + '/events');
+      eventStream.addEventListener('request', function (event) {
+        try {
+          const payload = JSON.parse(event.data);
+          if (!payload || !payload.key || knownKeys.has(payload.key) || notificationShown) return;
+          knownKeys.add(payload.key);
+          updateSummary(Array.from(knownKeys));
+          notificationShown = true;
+          showIncomingRequests([payload.key]);
+        } catch (error) {
+          console.error('No fue posible procesar la notificación de solicitud:', error);
+        }
+      });
+    }
+
+    window.setInterval(checkForIncomingRequests, 15000);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') checkForIncomingRequests();
+    });
+  })();
+</script>

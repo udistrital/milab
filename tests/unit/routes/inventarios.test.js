@@ -1436,6 +1436,9 @@ test('coordinator approval records the authorized actor and creates the legacy e
         ],
       };
     }
+    if (sql.includes('FROM coordinador') && sql.includes('FOR UPDATE')) {
+      return { rows: [{ firma_digital: 'data:image/png;base64,c2lnbmF0dXJl' }] };
+    }
     if (sql.includes('FROM coordinador_facultad_alcance')) return { rows: [{ ok: 1 }] };
     if (sql.includes('FROM inventario_carga_fila f')) {
       return {
@@ -1825,6 +1828,9 @@ test('approval failure rolls back both inventory changes and the first coordinat
     }
     if (sql.includes('SELECT DISTINCT c.documento, c.nombre'))
       return { rows: [{ documento: 'coord-1' }] };
+    if (sql.includes('FROM coordinador') && sql.includes('FOR UPDATE')) {
+      return { rows: [{ firma_digital: 'data:image/png;base64,c2lnbmF0dXJl' }] };
+    }
     if (sql.includes('FROM inventario_carga_fila f')) return { rows: [{ inventario_id: 50 }] };
     return { rows: [] };
   });
@@ -1847,6 +1853,85 @@ test('approval failure rolls back both inventory changes and the first coordinat
     );
   } finally {
     loaded.restore();
+  }
+});
+
+test('official inventory approval requires the coordinator profile signature and audits it', async () => {
+  const loadBatch = (signature) =>
+    createTransactionClient((sql) => {
+      if (sql.includes('FOR UPDATE OF c')) {
+        return {
+          rows: [
+            {
+              id: 8,
+              ual_id: 4,
+              tipo_inventario: 'equipo_arka',
+              estado: 'pendiente_aprobacion',
+              coordinador_documento: 'coord-1',
+              facultad_id: 12,
+              declaracion_sin_inventario: true,
+            },
+          ],
+        };
+      }
+      if (sql.includes('SELECT DISTINCT c.documento, c.nombre')) {
+        return { rows: [{ documento: 'coord-1', nombre: 'Coordinador Uno' }] };
+      }
+      if (sql.includes('FROM coordinador') && sql.includes('FOR UPDATE')) {
+        return { rows: signature ? [{ firma_digital: signature }] : [] };
+      }
+      if (sql.includes('FROM coordinador_facultad_alcance')) return { rows: [{ ok: 1 }] };
+      if (sql.includes('FROM inventario_carga_fila f')) return { rows: [] };
+      return { rows: [] };
+    });
+
+  const missingSignature = loadBatch(null);
+  const missingSignatureRoute = loadInventoryRoute({
+    pool: { connect: async () => missingSignature.client },
+    user: { tipo: 'coordinador', roles: ['coordinador'], documento: 'coord-1' },
+  });
+  try {
+    const response = await request(missingSignatureRoute.app)
+      .post('/aprobaciones/8/resolver')
+      .send({ decision: 'aprobar' });
+
+    assert.equal(response.status, 409);
+    assert.match(response.body.locals.message2, /configura tu firma digital/i);
+    assert.equal(missingSignature.calls.at(-1).sql, 'ROLLBACK');
+    assert.equal(
+      missingSignature.calls.some(({ sql }) => sql.includes('UPDATE inventario_carga')),
+      false
+    );
+  } finally {
+    missingSignatureRoute.restore();
+  }
+
+  const signature = 'data:image/png;base64,c2lnbmF0dXJl';
+  const signedApproval = loadBatch(signature);
+  const signedApprovalRoute = loadInventoryRoute({
+    pool: { connect: async () => signedApproval.client },
+    user: { tipo: 'coordinador', roles: ['coordinador'], documento: 'coord-1' },
+  });
+  try {
+    const response = await request(signedApprovalRoute.app)
+      .post('/aprobaciones/8/resolver')
+      .send({ decision: 'aprobar' });
+
+    assert.equal(response.status, 302);
+    const approvalAudit = signedApproval.calls.find(({ params }) =>
+      params?.includes('carga_aprobada')
+    );
+    assert.ok(approvalAudit);
+    assert.deepEqual(JSON.parse(approvalAudit.params[6]), {
+      comentario: '',
+      filasResueltas: 0,
+      coordinadorDocumento: 'coord-1',
+      firmanteDocumento: 'coord-1',
+      firmaDigital: signature,
+    });
+    assert.equal(signedApproval.calls.at(-1).sql, 'COMMIT');
+  } finally {
+    signedApprovalRoute.restore();
   }
 });
 

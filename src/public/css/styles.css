@@ -1408,6 +1408,76 @@ body.app-shell .app-help-pill {
   min-width: 0;
 }
 
+body.app-shell .app-student-notifications-menu {
+  width: min(25rem, calc(100vw - 2rem));
+  max-height: min(70vh, 36rem);
+  overflow: hidden;
+  padding: 0;
+}
+
+body.app-shell .app-student-notifications-header,
+body.app-shell .app-student-notifications-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+}
+
+body.app-shell .app-student-notifications-header {
+  border-bottom: 1px solid rgba(108, 117, 125, 0.25);
+}
+
+body.app-shell .app-student-notifications-header .btn {
+  white-space: nowrap;
+}
+
+body.app-shell .app-student-notifications-list {
+  max-height: min(52vh, 26rem);
+  overflow-y: auto;
+}
+
+body.app-shell .app-student-notification {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.8rem 1rem;
+  color: inherit;
+  text-decoration: none;
+  border-bottom: 1px solid rgba(108, 117, 125, 0.25);
+}
+
+body.app-shell .app-student-notification:hover,
+body.app-shell .app-student-notification:focus-visible {
+  color: inherit;
+  background: rgba(108, 117, 125, 0.1);
+}
+
+body.app-shell .app-student-notification.is-unread {
+  background: rgba(13, 110, 253, 0.12);
+}
+
+body.app-shell .app-student-notification-title {
+  font-size: 0.9rem;
+}
+
+body.app-shell .app-student-notification-message {
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
+body.app-shell .app-student-notification-date {
+  color: #6c757d;
+  font-size: 0.72rem;
+}
+
+body.app-shell .app-student-notifications-footer {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  border-top: 1px solid rgba(108, 117, 125, 0.25);
+  font-size: 0.82rem;
+}
+
 body.app-shell .app-help-menu-dropdown {
   min-width: 15rem;
 }

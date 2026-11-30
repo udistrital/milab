@@ -79,6 +79,7 @@
   const activeNavigationEntry = activeNavigationMatch?.entry || null;
   const activeNavigationHref = activeNavigationMatch?.href || '';
   const activeRole = (locals.tipo || navigation.role || '').toString().trim().toLowerCase();
+  const shouldShowStudentNotifications = activeRole === 'estudiante';
   const activeSanctionsSummary = locals.activeSanctionsSummary || { enabled: false, count: 0, items: [] };
   const activeSanctionsCount = Number(activeSanctionsSummary.count || 0);
   const shouldShowAvatarSanctionsBadge =
@@ -539,10 +540,46 @@
         </div>
       </div>
 
-      <% if ((claimNotifications && claimNotifications.count > 0) || !isAuthenticated) { %>
+      <% if ((claimNotifications && claimNotifications.count > 0) || shouldShowStudentNotifications || !isAuthenticated) { %>
       <nav class="navbar app-navbar app-header-tools" aria-label="Herramientas de usuario">
         <div class="container-fluid app-navbar-inner">
           <div class="app-navbar-actions">
+            <% if (shouldShowStudentNotifications) { %>
+              <div
+                class="dropdown app-student-notifications"
+                id="studentNotifications"
+                data-endpoint="/milab/prestamos/api/notificaciones-estudiante"
+                data-storage-key="milab-student-notifications-<%= locals.user?.id || locals.documento || 'student' %>"
+              >
+                <button
+                  class="btn app-help-pill dropdown-toggle"
+                  type="button"
+                  id="studentNotificationsToggle"
+                  data-bs-toggle="dropdown"
+                  data-bs-auto-close="outside"
+                  aria-expanded="false"
+                  aria-label="Notificaciones del estudiante"
+                >
+                  <i class="bi bi-bell" aria-hidden="true"></i>
+                  <span>Notificaciones</span>
+                  <span class="app-nav-badge d-none" id="studentNotificationsCount" aria-live="polite"></span>
+                </button>
+                <div class="dropdown-menu dropdown-menu-end app-student-notifications-menu" aria-labelledby="studentNotificationsToggle">
+                  <div class="app-student-notifications-header">
+                    <strong>Notificaciones</strong>
+                    <button class="btn btn-link btn-sm p-0" type="button" id="studentNotificationsMarkRead">Marcar todas leídas</button>
+                  </div>
+                  <div id="studentNotificationsList" class="app-student-notifications-list" aria-live="polite">
+                    <p class="text-body-secondary small mb-0 px-3 py-3">Cargando novedades…</p>
+                  </div>
+                  <div class="app-student-notifications-footer">
+                    <a href="/milab/prestamos/mis-solicitudes">Ver mis solicitudes</a>
+                    <a href="/milab/api/sanciones/mis-sanciones">Reclamaciones y multas</a>
+                  </div>
+                </div>
+              </div>
+              <script src="/milab/public/js/student-notifications.js" defer></script>
+            <% } %>
             <% if (claimNotifications && claimNotifications.count > 0) { %>
               <a class="btn app-help-pill" href="<%= claimNotifications.href %>" aria-label="<%= claimNotifications.label %>: <%= claimNotifications.count %>" title="<%= claimNotifications.label %>">
                 <i class="bi bi-chat-left-text" aria-hidden="true"></i>
@@ -1087,19 +1124,11 @@
                     <path class="app-sidebar-avatar-shoulders" d="M5.5 19c.7-3 3.1-4.5 6.5-4.5s5.8 1.5 6.5 4.5"></path>
                   </svg>
                 </span>
-                <% if (shouldShowAvatarSanctionsBadge && activeSanctionsCount > 0) { %>
-                  <span class="app-avatar-alert-badge" aria-label="Sanciones activas"><%= activeSanctionsCount %></span>
-                <% } %>
               </button>
               <%- include('./profile-menu', {
                 sessionName,
                 sessionDocument,
                 sessionRole,
-                shouldShowAvatarSanctionsBadge,
-                activeSanctionsCount,
-                activeSanctionsSummary,
-                formatSanctionDate,
-                sanctionsActionHref,
                 studentUsageSummary,
                 formatUsageHours,
                 activeRole,

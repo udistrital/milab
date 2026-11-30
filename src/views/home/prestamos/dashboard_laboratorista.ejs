@@ -65,6 +65,8 @@
     <div class="alert alert-danger" role="alert"><%= errorMessage %></div>
   <% } %>
 
+  <%- include('partials/live-request-notice'); -%>
+
   <% const labs = Array.isArray(laboratorios) ? laboratorios : []; const selected = labs[selectedIndex] || null; %>
   <% if (!selected) { %>
     <div class="alert alert-info" role="status">No hay laboratorios asignados en tu alcance actual.</div>

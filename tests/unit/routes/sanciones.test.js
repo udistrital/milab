@@ -397,6 +397,8 @@ test('student UI exposes a claim icon only for unclaimed active sanctions and es
   );
   assert.equal((html.match(/data-claim-action="claim"/g) || []).length, 1);
   assert.equal((html.match(/data-claim-action="view"/g) || []).length, 3);
+  assert.match(html, /2<\/strong> sanciones activas/);
+  assert.match(html, /1<\/strong> respuesta nueva a tus reclamaciones/);
   assert.match(html, /maxlength="500"/);
   assert.match(html, /&lt;script&gt;Equipos&lt;\/script&gt;/);
   assert.match(html, /Marcar respuesta como leída/);

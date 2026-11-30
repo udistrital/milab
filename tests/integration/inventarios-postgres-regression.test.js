@@ -19,6 +19,8 @@ async function initializeInventoryApprovalSchema(db) {
     CREATE TABLE coordinador (
       documento VARCHAR(50) PRIMARY KEY,
       nombre TEXT NOT NULL,
+      firma_digital TEXT,
+      fecha_firma TIMESTAMPTZ,
       activo BOOLEAN NOT NULL DEFAULT TRUE
     );
     CREATE TABLE coordinador_facultad_alcance (
@@ -88,7 +90,8 @@ async function initializeInventoryApprovalSchema(db) {
       accion TEXT NOT NULL,
       detalle JSONB NOT NULL DEFAULT '{}'::jsonb
     );
-    INSERT INTO coordinador (documento, nombre) VALUES ('coord-1', 'Coordinador Uno');
+    INSERT INTO coordinador (documento, nombre, firma_digital)
+    VALUES ('coord-1', 'Coordinador Uno', 'data:image/png;base64,c2lnbmF0dXJl');
     INSERT INTO coordinador_facultad_alcance (coordinador_documento_id, facultad_id)
     VALUES ('coord-1', 1);
     INSERT INTO inventario_carga (

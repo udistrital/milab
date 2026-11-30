@@ -98,6 +98,8 @@
                       data-cola-id="<%= item.cola_id %>"
                       data-equipo-nombre="<%= item.equipo_nombre || 'Equipo' %>"
                       data-equipo-codigo="<%= item.equipo_codigo || '' %>"
+                      data-facultad="<%= item.facultad || '' %>"
+                      data-laboratorio="<%= item.laboratorio || '' %>"
                       data-fecha-inicio="<%= item.fecha_inicio ? new Date(item.fecha_inicio).toISOString() : '' %>"
                       data-fecha-fin="<%= item.fecha_fin ? new Date(item.fecha_fin).toISOString() : '' %>"
                     >
@@ -153,7 +155,7 @@
                 <% const estadoNormalizado = item.estado === 'finalizado' ? 'completado' : item.estado; %>
                 <% const estadoEtiqueta = estadoNormalizado === 'en_cola' ? 'En cola' : estadoNormalizado === 'completado' ? 'Completado' : estadoNormalizado ? estadoNormalizado.charAt(0).toUpperCase() + estadoNormalizado.slice(1) : 'Sin estado'; %>
                 <% const estadoClase = estadoNormalizado === 'en_cola' || estadoNormalizado === 'pendiente' ? 'bg-warning text-dark' : estadoNormalizado === 'aprobado' ? 'bg-success' : estadoNormalizado === 'activo' ? 'bg-info text-dark' : estadoNormalizado === 'completado' ? 'bg-primary' : estadoNormalizado === 'rechazado' ? 'bg-danger' : 'bg-secondary'; %>
-                <tr data-request-status="<%= estadoNormalizado || '' %>">
+                <tr id="solicitud-<%= item.id %>" data-request-status="<%= estadoNormalizado || '' %>">
                   <td class="text-nowrap">
                     <div><%= item.fecha_creacion ? new Date(item.fecha_creacion).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></div>
                     <div class="small text-body-secondary">Solicitud #<%= item.id %></div>
@@ -322,6 +324,7 @@
               <h6 class="mb-0">Reglamento de Prestamos</h6>
               <a
                 href="/milab/prestamos/api/reglamento/descargar"
+                id="ultimaHoraReglamentoLink"
                 target="_blank"
                 rel="noopener noreferrer"
                 class="text-decoration-none small"
@@ -404,6 +407,7 @@
     var colaIdInput = document.getElementById('ultimaHoraFirmaColaId');
     var aceptarReglamentoInput = document.getElementById('ultimaHoraAceptarReglamento');
     var submitButton = document.getElementById('ultimaHoraFirmaSubmitBtn');
+    var regulationLink = document.getElementById('ultimaHoraReglamentoLink');
     var canvas = document.getElementById('ultimaHoraFirmaCanvas');
     var clearButton = document.getElementById('btnLimpiarFirmaUltimaHora');
     var firmaError = document.getElementById('ultimaHoraFirmaError');
@@ -465,6 +469,14 @@
         var equipoNombre = button.getAttribute('data-equipo-nombre') || 'Equipo';
         var equipoCodigo = button.getAttribute('data-equipo-codigo') || '';
         equipoInfoElement.textContent = equipoNombre + (equipoCodigo ? ' (' + equipoCodigo + ')' : '');
+        if (regulationLink) {
+          var regulationParams = new URLSearchParams({
+            facultad: button.getAttribute('data-facultad') || '',
+            laboratorio: button.getAttribute('data-laboratorio') || '',
+          });
+          regulationLink.href =
+            '/milab/prestamos/api/reglamento/descargar?' + regulationParams.toString();
+        }
         statusElement.className = 'alert alert-info';
         statusElement.textContent = 'Firma el reglamento para enviar la solicitud.';
         if (aceptarReglamentoInput) aceptarReglamentoInput.checked = false;

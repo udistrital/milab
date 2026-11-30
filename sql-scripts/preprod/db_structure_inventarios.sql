@@ -747,6 +747,7 @@ CREATE TABLE IF NOT EXISTS prestamo_ual_configuracion (
     prestamo_equipos_clase BOOLEAN NOT NULL DEFAULT TRUE,
     prestamo_equipos_interno BOOLEAN NOT NULL DEFAULT TRUE,
     prestamo_equipos_externo BOOLEAN NOT NULL DEFAULT TRUE,
+    reglamento_pdf BYTEA,
     fecha_creacion TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     fecha_modificacion TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT pk_prestamo_ual_configuracion PRIMARY KEY (ual_id),
@@ -769,7 +770,8 @@ ALTER TABLE prestamo_ual_configuracion
     ADD COLUMN IF NOT EXISTS minutos_antes_fin_segundo_bloque INT NOT NULL DEFAULT 15,
     ADD COLUMN IF NOT EXISTS prestamo_equipos_clase BOOLEAN NOT NULL DEFAULT TRUE,
     ADD COLUMN IF NOT EXISTS prestamo_equipos_interno BOOLEAN NOT NULL DEFAULT TRUE,
-    ADD COLUMN IF NOT EXISTS prestamo_equipos_externo BOOLEAN NOT NULL DEFAULT TRUE;
+    ADD COLUMN IF NOT EXISTS prestamo_equipos_externo BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS reglamento_pdf BYTEA;
 
 DO $$
 BEGIN

@@ -21,6 +21,9 @@ test('sidebar footer contains four accessible icon-only user actions', () => {
   const profileMenu = fs.readFileSync(path.join(viewsPath, 'partials/profile-menu.ejs'), 'utf8');
   const styles = fs.readFileSync(stylesPath, 'utf8');
 
+  assert.match(header, /id="studentNotifications"/);
+  assert.match(header, /data-endpoint="\/milab\/prestamos\/api\/notificaciones-estudiante"/);
+  assert.match(header, /if \(shouldShowStudentNotifications\)/);
   const logoutLinks = header.match(
     /<a\b(?=[^>]*\bdata-logout-trigger="true")(?=[^>]*\bhref="\/milab\/auth\/logout")[^>]*>/g
   );
@@ -32,8 +35,9 @@ test('sidebar footer contains four accessible icon-only user actions', () => {
     assert.match(footer, new RegExp(`title="${label}"`));
   });
   assert.match(footer, /include\('\.\/profile-menu',/);
-  assert.match(footer, /formatSanctionDate,\s*sanctionsActionHref/);
   assert.match(footer, /formatUsageHours,/);
+  assert.doesNotMatch(footer, /app-avatar-alert-badge|Sanciones activas/);
+  assert.doesNotMatch(profileMenu, /sanction|sancion/i);
   assert.match(footer, /app-sidebar-avatar-mouth--neutral/);
   assert.match(footer, /app-sidebar-avatar-mouth--smile/);
   assert.match(footer, /bi-door-open/);
@@ -44,21 +48,6 @@ test('sidebar footer contains four accessible icon-only user actions', () => {
     sessionName: 'Andres Mendez',
     sessionDocument: '1024467835',
     sessionRole: 'Admin',
-    shouldShowAvatarSanctionsBadge: true,
-    activeSanctionsCount: 1,
-    activeSanctionsSummary: {
-      items: [
-        {
-          categoria: 'Seguridad',
-          estado: 'Activa',
-          tipo: 'General',
-          ual: 'Laboratorio Uno',
-          fecha: '2026-10-26',
-        },
-      ],
-    },
-    formatSanctionDate: () => '26/10/2026',
-    sanctionsActionHref: '/milab/api/sanciones/mis-sanciones',
     studentUsageSummary: {
       items: [
         {
@@ -76,7 +65,7 @@ test('sidebar footer contains four accessible icon-only user actions', () => {
     activeRole: 'admin',
     accountLinks: [],
   });
-  ['Andres Mendez', '1024467835', 'Admin', '26/10/2026', '2.50 / 10.00 h'].forEach((value) =>
+  ['Andres Mendez', '1024467835', 'Admin', '2.50 / 10.00 h'].forEach((value) =>
     assert.match(renderedProfileMenu, new RegExp(value))
   );
   assert.doesNotMatch(footer, /<span class="visually-hidden">/);

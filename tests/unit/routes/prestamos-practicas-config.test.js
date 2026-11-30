@@ -287,6 +287,97 @@ test('prestamos expone helpers privados para configuracion dinamica de practicas
   }
 });
 
+test('student notifications include changed loan and practice requests and approaching returns', async () => {
+  const updatedAt = new Date(Date.now() - 60_000).toISOString();
+  const dueAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const queries = [];
+  const loaded = loadRoute({
+    dbQuery: async (sql) => {
+      queries.push(sql);
+      if (sql.includes('ARRAY_AGG')) return { rows: [{ id: 42 }] };
+      if (sql.includes('FROM solicitud_prestamo sp')) {
+        return {
+          rows: [
+            {
+              id: 10,
+              codigo_grupo: 'GR-10',
+              estado: 'rechazado',
+              motivo_rechazo: 'No hay disponibilidad',
+              fecha_creacion: updatedAt,
+              fecha_modificacion: updatedAt,
+              equipo_nombre: 'Microscopio',
+            },
+            {
+              id: 11,
+              codigo_grupo: 'GR-10',
+              estado: 'rechazado',
+              motivo_rechazo: 'No hay disponibilidad',
+              fecha_creacion: updatedAt,
+              fecha_modificacion: updatedAt,
+              equipo_nombre: 'Microscopio',
+            },
+          ],
+        };
+      }
+      if (sql.includes('FROM reserva_practica rp')) {
+        return {
+          rows: [
+            {
+              id: 20,
+              estado: 'aprobada',
+              fecha_creacion: updatedAt,
+              fecha_modificacion: updatedAt,
+              tipo_practica: 'libre',
+              laboratorio: 'Laboratorio de Física',
+            },
+          ],
+        };
+      }
+      if (sql.includes('FROM entrega_equipo ee')) {
+        return {
+          rows: [
+            {
+              solicitud_id: 10,
+              entrega_id: 30,
+              fecha_devolucion_esperada: dueAt,
+              equipo_nombre: 'Microscopio',
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    },
+  });
+
+  try {
+    const response = await request(
+      buildApp(loaded.route, { id: 42, tipo: 'estudiante', documento: '123' })
+    ).get('/api/notificaciones-estudiante');
+
+    assert.equal(response.status, 200);
+    assert.equal(response.headers['cache-control'], 'no-store');
+    assert.equal(response.body.success, true);
+    assert.equal(response.body.notifications.length, 3);
+    assert.ok(response.body.notifications.some((item) => item.title === 'Préstamo: rechazado'));
+    assert.ok(
+      response.body.notifications.some(
+        (item) =>
+          item.title === 'Práctica: aprobada' &&
+          item.href.endsWith('/practicas/mis-reservas#reserva-20')
+      )
+    );
+    assert.ok(
+      response.body.notifications.some(
+        (item) => item.title === 'Devolución próxima' && item.message.includes('Microscopio')
+      )
+    );
+    assert.ok(queries.some((sql) => sql.includes("INTERVAL '24 hours'")));
+    assert.ok(queries.some((sql) => sql.includes("INTERVAL '30 days'")));
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('QR by-request uses the stable UAL code instead of accented names', () => {
   const loaded = loadRoute();
 
@@ -639,6 +730,40 @@ test('prestamos routes students to laboratory search and keeps role-aware dashbo
     assert.equal(laboratoristaPayload.locals.selectedIndex, 0);
     assert.equal(laboratoristaPayload.locals.previousLaboratorio, null);
     assert.equal(laboratoristaPayload.locals.nextLaboratorio, null);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('live dashboard request endpoint returns pending loans and practices in the laboratorista scope', async () => {
+  const loaded = loadRoute({
+    dbQuery: async (sql) => {
+      if (sql.includes('FROM laboratorista')) {
+        return {
+          rows: [{ facultades: [12], laboratorios: ['LABORATORIO A'], ual_ids: [4] }],
+        };
+      }
+      if (sql.includes('FROM solicitud_prestamo sp')) {
+        return { rows: [{ id: 21 }, { id: 19 }] };
+      }
+      if (sql.includes('FROM reserva_practica rp')) {
+        return { rows: [{ id: 32 }] };
+      }
+      return { rows: [] };
+    },
+  });
+
+  try {
+    const app = buildApp(loaded.route, {
+      tipo: 'laboratorista',
+      roles: ['laboratorista'],
+      documento: 'lab-1',
+    });
+    const response = await request(app).get('/api/solicitudes-pendientes');
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body.keys, ['prestamo:21', 'prestamo:19', 'practica:32']);
+    assert.equal(response.headers['cache-control'], 'no-store');
   } finally {
     loaded.restore();
   }
@@ -1620,7 +1745,7 @@ test('prestamos guarda las ventanas configurables de solicitud y devolucion por 
     assert.match(queryCall.sql, /prestamo_equipos_clase/);
     assert.match(queryCall.sql, /prestamo_equipos_interno/);
     assert.match(queryCall.sql, /prestamo_equipos_externo/);
-    assert.deepEqual(queryCall.params, [42, false, 0, 0, 35, 25, false, false, true]);
+    assert.deepEqual(queryCall.params, [42, false, 0, 0, 35, 25, false, false, true, null, false]);
     assert.deepEqual(loaded.route.__private.getUalPracticeLoanWindows(null), {
       maxMinutosSolicitudDespuesInicio: 15,
       minutosAntesFinSegundoBloque: 15,
@@ -1635,6 +1760,64 @@ test('prestamos guarda las ventanas configurables de solicitud y devolucion por 
         minutosAntesFinSegundoBloque: 25,
       }
     );
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('prestamos stores and removes the optional UAL regulation PDF in its configuration', async () => {
+  const loaded = loadRoute();
+
+  try {
+    const calls = [];
+    const executor = {
+      async query(sql, params) {
+        calls.push({ sql, params });
+        return { rows: [] };
+      },
+    };
+    const pdf = Buffer.from('%PDF-1.7\nUAL regulation');
+    const config = {
+      tiene_bancos: false,
+      cantidad_bancos: '0',
+      capacidad_por_banco: '0',
+    };
+
+    await loaded.route.__private.upsertUalLoanConfiguration(executor, 42, {
+      ...config,
+      reglamento_pdf: pdf,
+    });
+    await loaded.route.__private.upsertUalLoanConfiguration(executor, 42, {
+      ...config,
+      quitar_reglamento_pdf: true,
+    });
+
+    assert.match(calls[0].sql, /reglamento_pdf/);
+    assert.deepEqual(calls[0].params[9], pdf);
+    assert.equal(calls[0].params[10], true);
+    assert.equal(calls[1].params[9], null);
+    assert.equal(calls[1].params[10], true);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('prestamos retrieves a UAL regulation PDF by its existing UAL configuration key', async () => {
+  const loaded = loadRoute();
+
+  try {
+    let queryCall;
+    const pdf = Buffer.from('%PDF-1.7\nUAL regulation');
+    const result = await loaded.route.__private.fetchUalRegulationPdf(42, {
+      async query(sql, params) {
+        queryCall = { sql, params };
+        return { rows: [{ reglamento_pdf: pdf }] };
+      },
+    });
+
+    assert.match(queryCall.sql, /FROM prestamo_ual_configuracion/);
+    assert.deepEqual(queryCall.params, [42]);
+    assert.deepEqual(result, pdf);
   } finally {
     loaded.restore();
   }

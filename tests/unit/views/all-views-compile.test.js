@@ -51,57 +51,62 @@ test('loan management renders pending requests as a list with date and student-c
     .readFileSync(templatePath, 'utf8')
     .replace("<%- include('../../../partials/header'); -%>", '')
     .replace("<%- include('../../../partials/footer'); -%>", '');
-  const html = ejs.render(template, {
-    solicitudes: [
-      {
-        id: 101,
-        estado: 'pendiente',
-        tipo_prestamo: 'libre',
-        fecha_creacion: '2026-11-29T14:00:00.000Z',
-        fecha_inicio: '2026-12-01T14:00:00.000Z',
-        fecha_fin: '2026-12-01T16:00:00.000Z',
-        usuario_nombre: 'Estudiante Demo',
-        usuario_documento: '20241001',
-        usuario_correo: 'estudiante@example.edu',
-        equipo_nombre: 'Microscopio',
-        equipo_codigo: 'EQ-101',
-        laboratorio: 'Laboratorio de Física',
-        tipo_prestamo_label: 'Préstamo regular',
-        categoria_practica: 'academica',
-      },
-      {
-        id: 102,
-        estado: 'pendiente',
-        tipo_prestamo: 'clase',
-        fecha_creacion: '2026-11-29T15:00:00.000Z',
-        fecha_inicio: '2026-12-01T14:00:00.000Z',
-        fecha_fin: '2026-12-01T16:00:00.000Z',
-        usuario_nombre: 'Estudiante Clase',
-        usuario_documento: '20241002',
-        equipo_nombre: 'Préstamo de equipos en clase',
-        equipo_codigo: 'RS-102',
-        laboratorio: 'Laboratorio de Física',
-        tipo_prestamo_label: 'Préstamo de equipos en clase',
-        solicitud_grupo: {
-          codigo: 'RS-102',
-          clase: {
-            asignatura: 'Física',
-            sala: 'Sala 1',
-            fecha: '2026-12-01',
-            docente: 'Docente Demo',
-            horaInicio: '14:00',
-            horaFin: '16:00',
-          },
-          equipos: [{ nombre: 'Microscopio' }],
+  const html = ejs.render(
+    template,
+    {
+      solicitudes: [
+        {
+          id: 101,
+          estado: 'pendiente',
+          tipo_prestamo: 'libre',
+          fecha_creacion: '2026-11-29T14:00:00.000Z',
+          fecha_inicio: '2026-12-01T14:00:00.000Z',
+          fecha_fin: '2026-12-01T16:00:00.000Z',
+          usuario_nombre: 'Estudiante Demo',
+          usuario_documento: '20241001',
+          usuario_correo: 'estudiante@example.edu',
+          equipo_nombre: 'Microscopio',
+          equipo_codigo: 'EQ-101',
+          laboratorio: 'Laboratorio de Física',
+          tipo_prestamo_label: 'Préstamo regular',
+          categoria_practica: 'academica',
         },
-      },
-    ],
-    capabilities: { canApproveLoanRequests: true, canRejectLoanRequests: true },
-    successMessage: '',
-    errorMessage: '',
-    csrfToken: 'test-token',
-    cspNonce: 'test-nonce',
-  });
+        {
+          id: 102,
+          estado: 'pendiente',
+          tipo_prestamo: 'clase',
+          fecha_creacion: '2026-11-29T15:00:00.000Z',
+          fecha_inicio: '2026-12-01T14:00:00.000Z',
+          fecha_fin: '2026-12-01T16:00:00.000Z',
+          usuario_nombre: 'Estudiante Clase',
+          usuario_documento: '20241002',
+          equipo_nombre: 'Préstamo de equipos en clase',
+          equipo_codigo: 'RS-102',
+          laboratorio: 'Laboratorio de Física',
+          tipo_prestamo_label: 'Préstamo de equipos en clase',
+          solicitud_grupo: {
+            codigo: 'RS-102',
+            clase: {
+              asignatura: 'Física',
+              sala: 'Sala 1',
+              fecha: '2026-12-01',
+              docente: 'Docente Demo',
+              horaInicio: '14:00',
+              horaFin: '16:00',
+            },
+            equipos: [{ nombre: 'Microscopio' }],
+          },
+        },
+      ],
+      capabilities: { canApproveLoanRequests: true, canRejectLoanRequests: true },
+      liveRequestKeys: ['prestamo:100', 'practica:200'],
+      successMessage: '',
+      errorMessage: '',
+      csrfToken: 'test-token',
+      cspNonce: 'test-nonce',
+    },
+    { filename: templatePath }
+  );
 
   assert.match(html, /id="filtroFechaSolicitud"/);
   assert.match(html, /id="filtroCodigoEstudiante"/);
@@ -123,6 +128,11 @@ test('loan management renders pending requests as a list with date and student-c
   assert.match(html, /js-open-reject-modal/);
   assert.match(html, /Ver detalle/);
   assert.match(html, /Detalle de solicitud #102/);
+  assert.match(
+    html,
+    /Solicitudes recientes pendientes \(máx\. 100 por tipo\): 1 préstamo y 1 práctica/
+  );
+  assert.match(html, /new EventSource/);
   assert.match(html, /Docente Demo/);
   assert.doesNotMatch(html, /\/reglamento-pdf|\/formato-pdf|js-assign-queue-last-minute/);
   assert.match(html, /No hay solicitudes pendientes que coincidan con los filtros/);

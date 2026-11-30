@@ -5,17 +5,43 @@ const request = require('supertest');
 
 const { buildApp, resolveRepoPath } = require('./helpers/build-test-app');
 const { createSessionHarness, createUser } = require('./helpers/session-fixtures');
+const { subscribeIncomingRequestEvents } = require(
+  resolveRepoPath('src/libs/live-request-events.js')
+);
 
 const routePath = resolveRepoPath('src/routes/api/prestamos.js');
 const authPath = resolveRepoPath('src/routes/middlewares/auth.js');
 const dbPath = resolveRepoPath('src/libs/db.js');
 const permissionsPath = resolveRepoPath('src/libs/permissions.js');
+const oatiClientPath = resolveRepoPath('src/libs/oati-client.js');
 const prestamosModuleAccessPath = resolveRepoPath('src/libs/prestamos-module-access.js');
 const operationalRolesPath = resolveRepoPath('src/libs/operational-role-assignments.js');
 const emailNotificationsPath = resolveRepoPath('src/libs/email-notifications.js');
 const certificationValidationPath = resolveRepoPath('src/libs/capacitacion-cert-validation.js');
 
-function loadReservationApp({ queryImpl, transactionClient, user, validateCertificates } = {}) {
+function captureLiveRequestEvents(ualId) {
+  const chunks = [];
+  const unsubscribe = subscribeIncomingRequestEvents(
+    {
+      destroyed: false,
+      writableEnded: false,
+      write(chunk) {
+        chunks.push(chunk);
+        return true;
+      },
+    },
+    { ualIds: [ualId] }
+  );
+  return { chunks, unsubscribe };
+}
+
+function loadReservationApp({
+  queryImpl,
+  transactionClient,
+  user,
+  validateCertificates,
+  requestOati,
+} = {}) {
   const sessionHarness = createSessionHarness({
     user: createUser({
       tipo: 'estudiante',
@@ -97,6 +123,26 @@ function loadReservationApp({ queryImpl, transactionClient, user, validateCertif
       ],
       [emailNotificationsPath, { sendEmailNotification: async () => {} }],
       [
+        oatiClientPath,
+        {
+          getAcademicServicePath: (path) => path,
+          requestOati:
+            requestOati ||
+            (async (path) => {
+              const codigo = String(path).split('/').pop();
+              return {
+                datosEstudianteCollection: {
+                  datosBasicosEstudiante: {
+                    codigo,
+                    nombre: `Estudiante ${codigo}`,
+                    programa: 'Ingenieria',
+                  },
+                },
+              };
+            }),
+        },
+      ],
+      [
         certificationValidationPath,
         {
           getCursosActivosDeEquipo: async () => [],
@@ -147,6 +193,7 @@ function createLoanReservationDatabase({
           rows: [
             {
               id: 5,
+              ual_id: 4,
               codigo: 'EQ-5',
               nombre: 'Microscopio',
               laboratorio: 'Lab. Ciencias',
@@ -1131,6 +1178,7 @@ test('adding free-practice slots ignores inactive schedule rows', async () => {
 
 test('prestamos creates an available equipment reservation transactionally', async () => {
   const database = createLoanReservationDatabase();
+  const liveEvents = captureLiveRequestEvents(4);
   const loaded = loadReservationApp(database);
 
   try {
@@ -1160,8 +1208,10 @@ test('prestamos creates an available equipment reservation transactionally', asy
     assert.equal(database.transactionCalls.at(-1).sql, 'COMMIT');
     assert.equal(database.isReleased(), true);
     assert.ok(database.poolCalls.some((sql) => sql.includes('FROM horario_equipo')));
+    assert.match(liveEvents.chunks[0], /"key":"prestamo:901"/);
   } finally {
     loaded.restore();
+    liveEvents.unsubscribe();
   }
 });
 
@@ -2489,6 +2539,8 @@ function createPracticeReservationDatabase({
   cancelableReservation = null,
   roomOverlapCount = 0,
   updateReservationSucceeded = true,
+  bancos = { tiene_bancos: false, cantidad_bancos: 0, capacidad_por_banco: 0 },
+  occupiedBanks = [],
 } = {}) {
   const poolCalls = [];
   const transactionCalls = [];
@@ -2507,12 +2559,26 @@ function createPracticeReservationDatabase({
             {
               id: 22,
               documento: '20241001',
+              codigo: '1001',
               nombre: 'Estudiante Demo',
               correo: 'estudiante@udistrital.edu.co',
               roles: ['estudiante'],
             },
           ],
         };
+      }
+      if (sql.includes('FROM equipo e')) {
+        return {
+          rows: (params[0] || []).map((id) => ({
+            id: Number(id),
+            codigo: `EQ-${id}`,
+            nombre: `Equipo ${id}`,
+            tipo: 'oficial',
+          })),
+        };
+      }
+      if (sql.includes('FROM prestamo_ual_configuracion')) {
+        return { rows: [bancos] };
       }
       if (sql.includes('FROM reserva_practica rp') && sql.includes('JOIN usuario u')) {
         return { rows: managedReservation ? [managedReservation] : [] };
@@ -2531,22 +2597,47 @@ function createPracticeReservationDatabase({
       }
       if (sql.includes('FROM sala s')) {
         return {
+          rows: [
+            {
+              id: 8,
+              ual_id: 10,
+              nombre: 'Sala 8',
+              tipo_espacio: 'laboratorio',
+              capacidad: 5,
+              permite_practica_libre: true,
+              permite_practica_docente: true,
+              formato_practica_libre: 'PL_REGLAMENTO_GENERAL',
+              formato_practica_docente: 'DOC_PRACTICA_DOCENTE',
+              modalidad_libre: 'uno_a_uno',
+              total_reservas: 0,
+            },
+          ],
+        };
+      }
+      if (sql.includes('FROM horario_sala hs')) {
+        return {
+          rows: [
+            {
+              hora_inicio: '10:00',
+              hora_fin: '11:00',
+              tipo_practica: 'libre',
+              modalidad_libre: 'uno_a_uno',
+            },
+          ],
+        };
+      }
+      if (sql.includes('FROM reserva_practica rp') && sql.includes('rp.fecha_inicio::time')) {
+        return {
           rows: roomAvailable
-            ? [
+            ? []
+            : [
                 {
-                  id: 8,
-                  nombre: 'Sala 8',
-                  tipo_espacio: 'laboratorio',
-                  capacidad: 5,
-                  permite_practica_libre: true,
-                  permite_practica_docente: true,
-                  formato_practica_libre: 'PL_REGLAMENTO_GENERAL',
-                  formato_practica_docente: 'DOC_PRACTICA_DOCENTE',
-                  modalidad_libre: 'uno_a_uno',
-                  total_reservas: 0,
+                  hora_inicio: '10:00',
+                  hora_fin: '11:00',
+                  tipo_practica: 'libre',
+                  total_participantes: 5,
                 },
-              ]
-            : [],
+              ],
         };
       }
       if (sql.includes('FROM dependencia_facultad f')) {
@@ -2583,6 +2674,11 @@ function createPracticeReservationDatabase({
       async query(sql, params = []) {
         transactionCalls.push({ sql, params });
 
+        if (sql.includes('banco_numero')) {
+          return {
+            rows: occupiedBanks.map((numero) => ({ banco_numero: String(numero) })),
+          };
+        }
         if (sql.includes('INSERT INTO reserva_practica')) {
           if (failOnInsert) throw new Error('Practice reservation insert failed');
           return { rows: [{ id: 901 }] };
@@ -2591,6 +2687,11 @@ function createPracticeReservationDatabase({
           return { rows: cancelableReservation ? [cancelableReservation] : [] };
         }
         if (sql.includes("SET estado = 'aprobada'")) {
+          return {
+            rows: updateReservationSucceeded ? [{ id: managedReservation?.id || 901 }] : [],
+          };
+        }
+        if (sql.includes('SET estado = $2') && sql.includes('detalle_practica_json')) {
           return {
             rows: updateReservationSucceeded ? [{ id: managedReservation?.id || 901 }] : [],
           };
@@ -2606,17 +2707,29 @@ function createPracticeReservationDatabase({
 }
 
 function buildPracticeReservationPayload(overrides = {}) {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const requestDate = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'America/Bogota',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(tomorrow);
   return {
     facultad: 'Facultad de Ciencias',
     laboratorio: 'Lab. Ciencias',
     sala_id: '8',
-    fecha_inicio: '2999-12-31T10:00',
-    fecha_fin: '2999-12-31T11:00',
+    fecha_inicio: `${requestDate}T10:00`,
+    fecha_fin: `${requestDate}T11:00`,
     tipo_practica: 'libre',
     categoria_practica: 'otra',
     justificacion: 'Practica libre para evaluar instrumentos',
     firma_digital: 'Acepto el reglamento',
     modalidad_libre: 'uno_a_uno',
+    modalidad_solicitud: 'uno_a_uno',
+    codigos_companeros: [],
+    equipos_solicitados: [{ tipo: 'oficial', id: '31' }],
+    acepta_reglamento: true,
     ...overrides,
   };
 }
@@ -2633,8 +2746,10 @@ function buildManagedPracticeReservation(overrides = {}) {
     tipo_practica: 'libre',
     categoria_practica: 'otra',
     estado: 'pendiente',
+    ual_id: 10,
     sala_nombre: 'Sala 8',
     sala_capacidad: 5,
+    detalle_practica_json: {},
     usuario_nombre: 'Estudiante Demo',
     usuario_correo: 'estudiante@udistrital.edu.co',
     ...overrides,
@@ -2645,8 +2760,100 @@ function buildCancelablePracticeReservation(overrides = {}) {
   return buildManagedPracticeReservation(overrides);
 }
 
+test('laboratorista stores the optional UAL regulation PDF in its configuration row', async () => {
+  const database = createPracticeReservationDatabase();
+  const loaded = loadReservationApp({
+    queryImpl: database.queryImpl,
+    user: { tipo: 'admin', roles: ['admin'], id: 1, documento: 'admin-1' },
+  });
+  const pdf = Buffer.from('%PDF-1.7\nUAL regulation');
+
+  try {
+    const response = await request(loaded.app)
+      .post('/salas?mode=ual_info&ual_id=10')
+      .field('modo_ual_info', 'true')
+      .field('ual_id', '10')
+      .field('facultad', 'Facultad de Ciencias')
+      .field('laboratorio', 'Lab. Ciencias')
+      .field('tipo_espacio', 'Laboratorio')
+      .field('capacidad', '10')
+      .attach('reglamento_pdf', pdf, {
+        filename: 'reglamento.pdf',
+        contentType: 'application/pdf',
+      });
+
+    assert.equal(response.status, 200, response.body.message);
+    const configurationUpsert = database.poolCalls.find(({ sql }) =>
+      sql.includes('INSERT INTO prestamo_ual_configuracion')
+    );
+    assert.ok(configurationUpsert);
+    assert.deepEqual(configurationUpsert.params[9], pdf);
+    assert.equal(configurationUpsert.params[10], true);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('laboratorista cannot upload a non-PDF file as the UAL regulation', async () => {
+  const loaded = loadReservationApp({
+    queryImpl: createPracticeReservationDatabase().queryImpl,
+    user: { tipo: 'admin', roles: ['admin'], id: 1, documento: 'admin-1' },
+  });
+
+  try {
+    const response = await request(loaded.app)
+      .post('/salas?mode=ual_info&ual_id=10')
+      .field('modo_ual_info', 'true')
+      .field('ual_id', '10')
+      .field('facultad', 'Facultad de Ciencias')
+      .field('laboratorio', 'Lab. Ciencias')
+      .field('tipo_espacio', 'Laboratorio')
+      .field('capacidad', '10')
+      .attach('reglamento_pdf', Buffer.from('not a PDF'), {
+        filename: 'reglamento.pdf',
+        contentType: 'application/pdf',
+      });
+
+    assert.equal(response.status, 400);
+    assert.match(response.body.message, /no contiene un PDF valido/i);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('student loan requests receive the configured UAL regulation PDF', async () => {
+  const database = createPracticeReservationDatabase();
+  const pdf = Buffer.from('%PDF-1.7\nUAL regulation');
+  const loaded = loadReservationApp({
+    queryImpl: async (sql, params) => {
+      if (sql.includes('SELECT reglamento_pdf')) {
+        return { rows: [{ reglamento_pdf: pdf }] };
+      }
+      return database.queryImpl(sql, params);
+    },
+  });
+
+  try {
+    const response = await request(loaded.app)
+      .get('/api/reglamento/descargar?ual_id=10')
+      .buffer(true)
+      .parse((res, callback) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => callback(null, Buffer.concat(chunks)));
+      });
+
+    assert.equal(response.status, 200);
+    assert.match(response.headers['content-type'], /application\/pdf/);
+    assert.deepEqual(response.body, pdf);
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('prestamos registers an available free practice reservation transactionally', async () => {
   const database = createPracticeReservationDatabase();
+  const liveEvents = captureLiveRequestEvents(10);
   const loaded = loadReservationApp(database);
 
   try {
@@ -2671,6 +2878,182 @@ test('prestamos registers an available free practice reservation transactionally
     assert.equal(database.transactionCalls[0].sql, 'BEGIN');
     assert.equal(database.transactionCalls.at(-1).sql, 'COMMIT');
     assert.equal(database.getReleaseCount(), 1);
+    assert.match(liveEvents.chunks[0], /"key":"practica:901"/);
+  } finally {
+    loaded.restore();
+    liveEvents.unsubscribe();
+  }
+});
+
+test('one student can request multiple practice equipments without adding participants', async () => {
+  const database = createPracticeReservationDatabase();
+  const loaded = loadReservationApp({
+    queryImpl: database.queryImpl,
+    transactionClient: database.transactionClient,
+  });
+
+  try {
+    const response = await request(loaded.app)
+      .post('/practicas/reservar')
+      .send(
+        buildPracticeReservationPayload({
+          modalidad_solicitud: 'uno_a_varios',
+          equipos_solicitados: [
+            { tipo: 'oficial', id: '31' },
+            { tipo: 'oficial', id: '32' },
+          ],
+        })
+      );
+
+    assert.equal(response.status, 200, response.body.message);
+    const insert = database.transactionCalls.find(({ sql }) =>
+      sql.includes('INSERT INTO reserva_practica')
+    );
+    assert.equal(insert.params[8], 'uno_a_varios');
+    assert.equal(insert.params[18].solicitud_libre.estudiantes.length, 1);
+    assert.equal(insert.params[18].solicitud_libre.equipos.length, 2);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('student free-practice groups resolve peers through OATI and defer bank assignment to approval', async () => {
+  const database = createPracticeReservationDatabase({
+    bancos: { tiene_bancos: true, cantidad_bancos: 2, capacidad_por_banco: 3 },
+  });
+  const loaded = loadReservationApp({
+    queryImpl: database.queryImpl,
+    transactionClient: database.transactionClient,
+  });
+
+  try {
+    const lookup = await request(loaded.app).get('/practicas/api/estudiantes/2002');
+    assert.equal(lookup.status, 200);
+    assert.equal(lookup.body.estudiante.nombre, 'Estudiante 2002');
+
+    const response = await request(loaded.app)
+      .post('/practicas/reservar')
+      .send(
+        buildPracticeReservationPayload({
+          modalidad_solicitud: 'varios_a_varios',
+          codigos_companeros: ['2002', '2003'],
+          equipos_solicitados: [
+            { tipo: 'oficial', id: '31' },
+            { tipo: 'oficial', id: '32' },
+          ],
+        })
+      );
+
+    assert.equal(response.status, 200, response.body.message);
+    assert.match(response.body.message, /laboratorista asignara el banco/i);
+    const insert = database.transactionCalls.find(({ sql }) =>
+      sql.includes('INSERT INTO reserva_practica')
+    );
+    const requestDetails = insert.params[18].solicitud_libre;
+    assert.equal(requestDetails.modalidad, 'varios_a_varios');
+    assert.equal(requestDetails.estudiantes.length, 3);
+    assert.deepEqual(
+      requestDetails.equipos.map((equipment) => equipment.id),
+      [31, 32]
+    );
+    assert.equal(requestDetails.banco, null);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('student group free-practice request is allowed when the UAL has no banks', async () => {
+  const database = createPracticeReservationDatabase({
+    bancos: { tiene_bancos: false, cantidad_bancos: 0, capacidad_por_banco: 0 },
+  });
+  const loaded = loadReservationApp({
+    queryImpl: database.queryImpl,
+    transactionClient: database.transactionClient,
+  });
+
+  try {
+    const response = await request(loaded.app)
+      .post('/practicas/reservar')
+      .send(
+        buildPracticeReservationPayload({
+          modalidad_solicitud: 'varios_a_varios',
+          codigos_companeros: ['2002'],
+          equipos_solicitados: [
+            { tipo: 'oficial', id: '31' },
+            { tipo: 'oficial', id: '32' },
+          ],
+        })
+      );
+
+    assert.equal(response.status, 200, response.body.message);
+    assert.match(response.body.message, /no tiene bancos configurados/i);
+    const insert = database.transactionCalls.find(({ sql }) =>
+      sql.includes('INSERT INTO reserva_practica')
+    );
+    assert.equal(insert.params[18].solicitud_libre.banco, null);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('student free-practice group cannot exceed the configured bank capacity', async () => {
+  const database = createPracticeReservationDatabase({
+    bancos: { tiene_bancos: true, cantidad_bancos: 2, capacidad_por_banco: 2 },
+  });
+  const loaded = loadReservationApp({
+    queryImpl: database.queryImpl,
+    transactionClient: database.transactionClient,
+  });
+
+  try {
+    const response = await request(loaded.app)
+      .post('/practicas/reservar')
+      .send(
+        buildPracticeReservationPayload({
+          modalidad_solicitud: 'varios_a_varios',
+          codigos_companeros: ['2002', '2003'],
+          equipos_solicitados: [
+            { tipo: 'oficial', id: '31' },
+            { tipo: 'oficial', id: '32' },
+          ],
+        })
+      );
+
+    assert.equal(response.status, 400);
+    assert.match(response.body.message, /cada banco admite hasta 2 estudiante/i);
+    assert.equal(database.transactionCalls.length, 0);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('laboratorista cannot assign a bank already in use at that time', async () => {
+  const database = createPracticeReservationDatabase({
+    bancos: { tiene_bancos: true, cantidad_bancos: 2, capacidad_por_banco: 3 },
+    managedReservation: buildManagedPracticeReservation(),
+    occupiedBanks: [1],
+  });
+  const loaded = loadReservationApp({
+    queryImpl: database.queryImpl,
+    transactionClient: database.transactionClient,
+    user: { tipo: 'admin', roles: ['admin'], id: 1, documento: 'admin-1' },
+  });
+
+  try {
+    const response = await request(loaded.app)
+      .post('/practicas/901/aprobar')
+      .send({ banco_numero: '1' });
+
+    assert.equal(response.status, 409);
+    assert.match(response.body.message, /banco 1 ya esta asignado/i);
+    assert.ok(
+      database.transactionCalls.some(({ sql }) => sql === 'ROLLBACK'),
+      'the bank allocation transaction is rolled back when no bank is available'
+    );
+    assert.equal(
+      database.transactionCalls.some(({ sql }) => sql.includes("SET estado = 'aprobada'")),
+      false
+    );
   } finally {
     loaded.restore();
   }
@@ -2760,6 +3143,40 @@ test('prestamos rolls back and releases a failed free practice reservation', asy
 
 test('prestamos approves a pending practice reservation transactionally', async () => {
   const database = createPracticeReservationDatabase({
+    bancos: { tiene_bancos: true, cantidad_bancos: 2, capacidad_por_banco: 3 },
+    managedReservation: buildManagedPracticeReservation(),
+  });
+  const loaded = loadReservationApp({
+    queryImpl: database.queryImpl,
+    transactionClient: database.transactionClient,
+    user: { tipo: 'admin', roles: ['admin'], id: 1, documento: 'admin-1' },
+  });
+
+  try {
+    const response = await request(loaded.app)
+      .post('/practicas/901/aprobar')
+      .send({ banco_numero: '2' });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.success, true);
+    assert.match(response.body.message, /Banco 2 asignado/i);
+    const update = database.transactionCalls.find(({ sql }) =>
+      sql.includes("SET estado = 'aprobada'")
+    );
+    assert.ok(update);
+    assert.equal(update.params[0], 901);
+    assert.deepEqual(JSON.parse(update.params[1]).gestion_practica.banco, { numero: 2 });
+    assert.equal(database.transactionCalls[0].sql, 'BEGIN');
+    assert.equal(database.transactionCalls.at(-1).sql, 'COMMIT');
+    assert.equal(database.getReleaseCount(), 1);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('prestamos requires a bank selection when the UAL has configured banks', async () => {
+  const database = createPracticeReservationDatabase({
+    bancos: { tiene_bancos: true, cantidad_bancos: 2, capacidad_por_banco: 3 },
     managedReservation: buildManagedPracticeReservation(),
   });
   const loaded = loadReservationApp({
@@ -2771,16 +3188,81 @@ test('prestamos approves a pending practice reservation transactionally', async 
   try {
     const response = await request(loaded.app).post('/practicas/901/aprobar').send({});
 
-    assert.equal(response.status, 200);
-    assert.equal(response.body.success, true);
-    const update = database.transactionCalls.find(({ sql }) =>
-      sql.includes("SET estado = 'aprobada'")
+    assert.equal(response.status, 400);
+    assert.match(response.body.message, /selecciona un banco/i);
+    assert.equal(database.transactionCalls.length, 0);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('prestamos records attendance and only the equipment actually delivered', async () => {
+  const database = createPracticeReservationDatabase({
+    managedReservation: buildManagedPracticeReservation({
+      estado: 'aprobada',
+      detalle_practica_json: {
+        solicitud_libre: {
+          equipos: [
+            { tipo: 'oficial', id: 31, nombre: 'Microscopio' },
+            { tipo: 'complementario', id: 42, nombre: 'Cable de prueba' },
+          ],
+        },
+      },
+    }),
+  });
+  const loaded = loadReservationApp({
+    queryImpl: database.queryImpl,
+    transactionClient: database.transactionClient,
+    user: { tipo: 'admin', roles: ['admin'], id: 1, documento: 'admin-1' },
+  });
+
+  try {
+    const response = await request(loaded.app)
+      .post('/practicas/901/iniciar')
+      .send({ equipos_entregados: ['oficial:31'] });
+
+    assert.equal(response.status, 200, response.body.message);
+    assert.match(response.body.message, /Se entregaron 1 equipo/i);
+    const update = database.transactionCalls.find(
+      ({ sql }) => sql.includes('SET estado = $2') && sql.includes('detalle_practica_json')
     );
-    assert.ok(update);
-    assert.deepEqual(update.params, [901]);
-    assert.equal(database.transactionCalls[0].sql, 'BEGIN');
+    assert.equal(update.params[1], 'activa');
+    const details = JSON.parse(update.params[2]);
+    assert.deepEqual(
+      details.gestion_practica.asistencia.equipos_entregados.map((equipment) => equipment.key),
+      ['oficial:31']
+    );
     assert.equal(database.transactionCalls.at(-1).sql, 'COMMIT');
-    assert.equal(database.getReleaseCount(), 1);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('prestamos rejects attendance equipment that was not requested', async () => {
+  const database = createPracticeReservationDatabase({
+    managedReservation: buildManagedPracticeReservation({
+      estado: 'aprobada',
+      detalle_practica_json: {
+        solicitud_libre: {
+          equipos: [{ tipo: 'oficial', id: 31, nombre: 'Microscopio' }],
+        },
+      },
+    }),
+  });
+  const loaded = loadReservationApp({
+    queryImpl: database.queryImpl,
+    transactionClient: database.transactionClient,
+    user: { tipo: 'admin', roles: ['admin'], id: 1, documento: 'admin-1' },
+  });
+
+  try {
+    const response = await request(loaded.app)
+      .post('/practicas/901/iniciar')
+      .send({ equipos_entregados: ['oficial:99'] });
+
+    assert.equal(response.status, 400);
+    assert.match(response.body.message, /solo equipos incluidos en la solicitud/i);
+    assert.equal(database.transactionCalls.length, 0);
   } finally {
     loaded.restore();
   }

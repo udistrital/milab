@@ -16,6 +16,8 @@
     <% } %>
   </div>
 
+  <%- include('../partials/live-request-notice'); -%>
+
   <%
     const reservasDiaRaw = Array.isArray(reservasDia) ? reservasDia : [];
     const reservasDelDia = Array.isArray(reservasDiaEstudiante)
@@ -78,7 +80,16 @@
         <div class="tab-pane fade show active" id="gestion-reservas-pane" role="tabpanel" aria-labelledby="gestion-reservas-tab" tabindex="0">
           <% if (reservasDelDia.length > 0) { %>
             <div class="row g-3">
-              <% reservasDelDia.forEach(function(item) { %>
+              <% reservasDelDia.forEach(function(item) {
+                const solicitudLibre = item.detalle_practica_json && item.detalle_practica_json.solicitud_libre;
+                const modalidadLibre = solicitudLibre && solicitudLibre.modalidad;
+                const modalidadLibreLabel = {
+                  uno_a_uno: 'Uno a uno',
+                  uno_a_varios: 'Uno a varios',
+                  varios_a_varios: 'Varios a varios',
+                }[modalidadLibre] || item.modalidad_libre;
+                const bancoPractica = (item.detalle_practica_json && item.detalle_practica_json.gestion_practica && item.detalle_practica_json.gestion_practica.banco) || (solicitudLibre && solicitudLibre.banco);
+              %>
                 <div class="col-xl-4 col-lg-6">
                   <article class="card h-100 bg-transparent border-light-subtle">
                     <div class="card-body d-flex flex-column gap-3">
@@ -121,11 +132,27 @@
                         </div>
                       <% } %>
 
-                      <% if (item.modalidad_libre) { %>
+                      <% if (modalidadLibre) { %>
                         <div>
                           <div class="small text-light-emphasis mb-1">Modalidad libre</div>
-                          <div class="text-capitalize"><%= String(item.modalidad_libre || '').replaceAll('_', ' ') %></div>
+                          <div class="text-capitalize"><%= String(modalidadLibreLabel || '').replaceAll('_', ' ') %></div>
                         </div>
+                      <% } %>
+                      <% if (solicitudLibre) { %>
+                        <div>
+                          <div class="small text-light-emphasis mb-1">Estudiantes</div>
+                          <div><%= (solicitudLibre.estudiantes || []).map(function(student) { return student.nombre + (student.codigo ? ' (' + student.codigo + ')' : ''); }).join(', ') || '-' %></div>
+                        </div>
+                        <div>
+                          <div class="small text-light-emphasis mb-1">Equipos solicitados</div>
+                          <div><%= (solicitudLibre.equipos || []).map(function(equipment) { return equipment.nombre; }).join(', ') || '-' %></div>
+                        </div>
+                        <% if (bancoPractica && bancoPractica.numero) { %>
+                          <div>
+                            <div class="small text-light-emphasis mb-1">Banco asignado</div>
+                            <div>Banco <%= bancoPractica.numero %></div>
+                          </div>
+                        <% } %>
                       <% } %>
 
                       <div>
@@ -145,7 +172,7 @@
 
                       <div class="d-flex gap-2 mt-auto flex-wrap">
                         <% if (item.estado === 'pendiente' || item.estado === 'por_aprobacion') { %>
-                          <button type="button" class="btn btn-success btn-sm flex-fill js-approve-practice" data-reservation-id="<%= item.id %>" data-submit-lock="true">
+                          <button type="button" class="btn btn-success btn-sm flex-fill js-approve-practice" data-reservation-id="<%= item.id %>" data-banco-count="<%= item.ual_tiene_bancos ? item.ual_cantidad_bancos : 0 %>" data-banco-actual="<%= (item.detalle_practica_json && item.detalle_practica_json.gestion_practica && item.detalle_practica_json.gestion_practica.banco && item.detalle_practica_json.gestion_practica.banco.numero) || (solicitudLibre && solicitudLibre.banco && solicitudLibre.banco.numero) || '' %>" data-submit-lock="true">
                             <i class="bi bi-check-circle"></i>
                             <span>Aprobar</span>
                           </button>
@@ -175,9 +202,9 @@
                           <span>Reasignar sala</span>
                         </button>
                         <% if (item.estado === 'aprobada') { %>
-                          <button type="button" class="btn btn-info btn-sm flex-fill js-start-practice" data-reservation-id="<%= item.id %>" data-submit-lock="true">
+                          <button type="button" class="btn btn-info btn-sm flex-fill js-start-practice" data-reservation-id="<%= item.id %>" data-equipment-list="<%= JSON.stringify(item.attendanceEquipments || []) %>" data-submit-lock="true">
                             <i class="bi bi-play-circle"></i>
-                            <span>Iniciar</span>
+                            <span>Registrar asistencia</span>
                           </button>
                           <% if (item.habilitarUltimaHora) { %>
                             <button type="button" class="btn btn-outline-secondary btn-sm flex-fill js-open-practice-last-minute-modal" data-reservation-id="<%= item.id %>" data-practice="<%= item.tipo_practica || 'Practica' %>" data-location="<%= [item.laboratorio || '', item.sala_nombre || ''].filter(Boolean).join(' - ') %>">
@@ -259,7 +286,7 @@
 
                       <div class="d-flex gap-2 mt-auto flex-wrap">
                         <% if (item.estado === 'pendiente' || item.estado === 'por_aprobacion') { %>
-                          <button type="button" class="btn btn-success btn-sm flex-fill js-approve-practice" data-reservation-id="<%= item.id %>" data-submit-lock="true">
+                          <button type="button" class="btn btn-success btn-sm flex-fill js-approve-practice" data-reservation-id="<%= item.id %>" data-banco-count="<%= item.ual_tiene_bancos ? item.ual_cantidad_bancos : 0 %>" data-banco-actual="<%= (item.detalle_practica_json && item.detalle_practica_json.gestion_practica && item.detalle_practica_json.gestion_practica.banco && item.detalle_practica_json.gestion_practica.banco.numero) || '' %>" data-submit-lock="true">
                             <i class="bi bi-check-circle"></i>
                             <span>Aprobar</span>
                           </button>
@@ -289,9 +316,9 @@
                           <span>Reasignar sala</span>
                         </button>
                         <% if (item.estado === 'aprobada') { %>
-                          <button type="button" class="btn btn-info btn-sm flex-fill js-start-practice" data-reservation-id="<%= item.id %>" data-submit-lock="true">
+                          <button type="button" class="btn btn-info btn-sm flex-fill js-start-practice" data-reservation-id="<%= item.id %>" data-equipment-list="<%= JSON.stringify(item.attendanceEquipments || []) %>" data-submit-lock="true">
                             <i class="bi bi-play-circle"></i>
-                            <span>Iniciar</span>
+                            <span>Registrar asistencia</span>
                           </button>
                           <% if (item.habilitarUltimaHora) { %>
                             <button type="button" class="btn btn-outline-secondary btn-sm flex-fill js-open-practice-last-minute-modal" data-reservation-id="<%= item.id %>" data-practice="<%= item.tipo_practica || 'Practica' %>" data-location="<%= [item.laboratorio || '', item.sala_nombre || ''].filter(Boolean).join(' - ') %>">
@@ -318,7 +345,11 @@
         <div class="tab-pane fade" id="gestion-activas-pane" role="tabpanel" aria-labelledby="gestion-activas-tab" tabindex="0">
           <% if (practicasEnCurso.length > 0) { %>
             <div class="row g-3">
-              <% practicasEnCurso.forEach(function(item) { %>
+              <% practicasEnCurso.forEach(function(item) {
+                const solicitudLibre = item.detalle_practica_json && item.detalle_practica_json.solicitud_libre;
+                const gestionPractica = item.detalle_practica_json && item.detalle_practica_json.gestion_practica;
+                const bancoPractica = (gestionPractica && gestionPractica.banco) || (solicitudLibre && solicitudLibre.banco);
+              %>
                 <div class="col-xl-4 col-lg-6">
                   <article class="card h-100 bg-transparent border-light-subtle">
                     <div class="card-body d-flex flex-column gap-3">
@@ -337,6 +368,28 @@
                         <div class="small"><%= item.usuario_documento || '-' %></div>
                         <div class="small"><%= item.usuario_correo || '-' %></div>
                       </div>
+                      <% if (solicitudLibre) { %>
+                        <div>
+                          <div class="small text-light-emphasis mb-1">Estudiantes</div>
+                          <div><%= (solicitudLibre.estudiantes || []).map(function(student) { return student.nombre + (student.codigo ? ' (' + student.codigo + ')' : ''); }).join(', ') || '-' %></div>
+                        </div>
+                        <div>
+                          <div class="small text-light-emphasis mb-1">Equipos solicitados</div>
+                          <div><%= (solicitudLibre.equipos || []).map(function(equipment) { return equipment.nombre; }).join(', ') || '-' %></div>
+                        </div>
+                      <% } %>
+                      <% if (bancoPractica && bancoPractica.numero) { %>
+                        <div>
+                          <div class="small text-light-emphasis mb-1">Banco de trabajo</div>
+                          <div>Banco <%= bancoPractica.numero %></div>
+                        </div>
+                      <% } %>
+                      <% if (gestionPractica && gestionPractica.asistencia) { %>
+                        <div>
+                          <div class="small text-light-emphasis mb-1">Equipos entregados al registrar asistencia</div>
+                          <div><%= (gestionPractica.asistencia.equipos_entregados || []).map(function(equipment) { return equipment.nombre; }).join(', ') || 'No se entregaron equipos' %></div>
+                        </div>
+                      <% } %>
 
                       <div>
                         <div class="small text-light-emphasis mb-1">Horario</div>
@@ -521,6 +574,59 @@
     </div>
   </section>
 </main>
+
+<div class="modal fade" id="aprobarPracticaModal" tabindex="-1" aria-labelledby="aprobarPracticaModalLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form id="aprobarPracticaForm" novalidate>
+        <div class="modal-header">
+          <h5 class="modal-title" id="aprobarPracticaModalLabel">Aprobar practica</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+        </div>
+        <div class="modal-body">
+          <input type="hidden" id="aprobarPracticaId">
+          <div class="mb-3" id="aprobarPracticaBancoGroup">
+            <label for="aprobarPracticaBanco" class="form-label">Banco de trabajo *</label>
+            <select class="form-select" id="aprobarPracticaBanco" required>
+              <option value="">Selecciona un banco...</option>
+            </select>
+            <div class="form-text" id="aprobarPracticaBancoInfo"></div>
+          </div>
+          <div class="alert alert-info mb-0 d-none" id="aprobarPracticaSinBancos">
+            Este laboratorio no tiene bancos configurados. La practica se aprobara sin asignacion de banco.
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+          <button type="submit" class="btn btn-success" id="aprobarPracticaSubmitBtn" data-submit-lock="true">Aprobar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="asistenciaPracticaModal" tabindex="-1" aria-labelledby="asistenciaPracticaModalLabel" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form id="asistenciaPracticaForm" novalidate>
+        <div class="modal-header">
+          <h5 class="modal-title" id="asistenciaPracticaModalLabel">Registrar asistencia y entrega</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+        </div>
+        <div class="modal-body">
+          <input type="hidden" id="asistenciaPracticaId">
+          <p>Marca los equipos que efectivamente se entregan durante la practica.</p>
+          <div id="asistenciaPracticaEquipos" class="d-grid gap-2"></div>
+          <div class="form-text mt-2">Puedes registrar asistencia sin equipos si no se entrega ninguno.</div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+          <button type="submit" class="btn btn-info" id="asistenciaPracticaSubmitBtn" data-submit-lock="true">Registrar asistencia</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
 
 <div class="modal fade" id="rechazoPracticaModal" tabindex="-1" aria-labelledby="rechazoPracticaModalLabel" aria-hidden="true">
   <div class="modal-dialog">
@@ -731,6 +837,19 @@
 <script nonce="<%= cspNonce %>">
   (function() {
     var alertsContainer = document.getElementById('gestionPracticasAlerts');
+    var approveModalElement = document.getElementById('aprobarPracticaModal');
+    var approveForm = document.getElementById('aprobarPracticaForm');
+    var approveIdInput = document.getElementById('aprobarPracticaId');
+    var approveBankGroup = document.getElementById('aprobarPracticaBancoGroup');
+    var approveBankSelect = document.getElementById('aprobarPracticaBanco');
+    var approveBankInfo = document.getElementById('aprobarPracticaBancoInfo');
+    var approveNoBanks = document.getElementById('aprobarPracticaSinBancos');
+    var approveSubmitButton = document.getElementById('aprobarPracticaSubmitBtn');
+    var attendanceModalElement = document.getElementById('asistenciaPracticaModal');
+    var attendanceForm = document.getElementById('asistenciaPracticaForm');
+    var attendanceIdInput = document.getElementById('asistenciaPracticaId');
+    var attendanceEquipmentList = document.getElementById('asistenciaPracticaEquipos');
+    var attendanceSubmitButton = document.getElementById('asistenciaPracticaSubmitBtn');
     var rejectModalElement = document.getElementById('rechazoPracticaModal');
     var rejectForm = document.getElementById('rechazoPracticaForm');
     var rejectIdInput = document.getElementById('rechazoPracticaId');
@@ -762,8 +881,10 @@
     var incidenciaSubmitButton = document.getElementById('incidenciaDocenteSubmitBtn');
     var incidenciaTitle = document.getElementById('incidenciaDocenteModalLabel');
 
-    if (!alertsContainer || !rejectModalElement || !rejectForm || !commentModalElement || !commentForm || !reassignModalElement || !reassignForm || !lastMinuteModalElement || !lastMinuteForm || !queueModalElement || !queueForm || !incidenciaModalElement || !incidenciaForm) return;
+    if (!alertsContainer || !approveModalElement || !approveForm || !attendanceModalElement || !attendanceForm || !attendanceEquipmentList || !rejectModalElement || !rejectForm || !commentModalElement || !commentForm || !reassignModalElement || !reassignForm || !lastMinuteModalElement || !lastMinuteForm || !queueModalElement || !queueForm || !incidenciaModalElement || !incidenciaForm) return;
 
+    var approveModal = new bootstrap.Modal(approveModalElement);
+    var attendanceModal = new bootstrap.Modal(attendanceModalElement);
     var rejectModal = new bootstrap.Modal(rejectModalElement);
     var commentModal = new bootstrap.Modal(commentModalElement);
     var reassignModal = new bootstrap.Modal(reassignModalElement);
@@ -824,45 +945,126 @@
     }
 
     document.querySelectorAll('.js-approve-practice').forEach(function(button) {
-      button.addEventListener('click', async function(event) {
+      button.addEventListener('click', function() {
         var reservationId = button.getAttribute('data-reservation-id');
-        var btn = event.currentTarget;
-        if (!reservationId || !(await window.MiLabDialogs.confirm('¿Deseas aprobar esta practica?'))) return;
+        var bankCount = Number(button.getAttribute('data-banco-count') || 0);
+        if (!reservationId) return;
 
-        try {
-          window.MiLabSubmitLock.lock(btn, 'Aprobando reserva...');
-          var result = await postJson('/milab/prestamos/practicas/' + encodeURIComponent(reservationId) + '/aprobar');
-          showAlert('success', result.message || 'Practica aprobada correctamente.');
-          window.setTimeout(function() {
-            window.location.reload();
-          }, 900);
-        } catch (error) {
-          showAlert('danger', error.message || 'No fue posible aprobar la practica.');
-        } finally {
-          window.MiLabSubmitLock.release(btn);
+        approveIdInput.value = reservationId;
+        approveBankSelect.innerHTML = '<option value="">Selecciona un banco...</option>';
+        approveBankGroup.classList.toggle('d-none', bankCount <= 0);
+        approveNoBanks.classList.toggle('d-none', bankCount > 0);
+        approveBankSelect.required = bankCount > 0;
+        approveBankInfo.textContent = bankCount > 0
+          ? 'El sistema verificara que el banco no este asignado a otra practica en el mismo horario.'
+          : '';
+        for (var bankNumber = 1; bankNumber <= bankCount; bankNumber += 1) {
+          var option = document.createElement('option');
+          option.value = String(bankNumber);
+          option.textContent = 'Banco ' + bankNumber;
+          approveBankSelect.appendChild(option);
         }
+        var currentBank = button.getAttribute('data-banco-actual') || '';
+        if (currentBank && Number(currentBank) <= bankCount) {
+          approveBankSelect.value = currentBank;
+        }
+        approveModal.show();
       });
     });
 
-    document.querySelectorAll('.js-start-practice').forEach(function(button) {
-      button.addEventListener('click', async function(event) {
-        var reservationId = button.getAttribute('data-reservation-id');
-        var btn = event.currentTarget;
-        if (!reservationId || !(await window.MiLabDialogs.confirm('¿Deseas iniciar esta practica?'))) return;
+    approveForm.addEventListener('submit', async function(event) {
+      event.preventDefault();
+      var reservationId = String(approveIdInput.value || '').trim();
+      var bankNumber = String(approveBankSelect.value || '').trim();
+      if (!reservationId) return;
+      if (approveBankSelect.required && !bankNumber) {
+        showAlert('danger', 'Selecciona el banco de trabajo para aprobar.');
+        return;
+      }
+      if (!(await window.MiLabDialogs.confirm('¿Deseas aprobar esta practica y asignar el banco seleccionado?'))) return;
 
+      try {
+        window.MiLabSubmitLock.lock(approveSubmitButton, 'Aprobando reserva...');
+        var result = await postJson(
+          '/milab/prestamos/practicas/' + encodeURIComponent(reservationId) + '/aprobar',
+          bankNumber ? { banco_numero: bankNumber } : {}
+        );
+        approveModal.hide();
+        showAlert('success', result.message || 'Practica aprobada correctamente.');
+        window.setTimeout(function() {
+          window.location.reload();
+        }, 900);
+      } catch (error) {
+        showAlert('danger', error.message || 'No fue posible aprobar la practica.');
+      } finally {
+        window.MiLabSubmitLock.release(approveSubmitButton);
+      }
+    });
+
+    document.querySelectorAll('.js-start-practice').forEach(function(button) {
+      button.addEventListener('click', function() {
+        var reservationId = button.getAttribute('data-reservation-id');
+        if (!reservationId) return;
+
+        var equipmentItems;
         try {
-          window.MiLabSubmitLock.lock(btn, 'Iniciando practica...');
-          var result = await postJson('/milab/prestamos/practicas/' + encodeURIComponent(reservationId) + '/iniciar');
-          showAlert('success', result.message || 'Practica iniciada correctamente.');
-          window.setTimeout(function() {
-            window.location.reload();
-          }, 900);
+          equipmentItems = JSON.parse(button.getAttribute('data-equipment-list') || '[]');
         } catch (error) {
-          showAlert('danger', error.message || 'No fue posible iniciar la practica.');
-        } finally {
-          window.MiLabSubmitLock.release(btn);
+          showAlert('danger', 'No fue posible cargar los equipos solicitados para esta practica.');
+          return;
         }
+        attendanceIdInput.value = reservationId;
+        attendanceEquipmentList.replaceChildren();
+        if (equipmentItems.length) {
+          equipmentItems.forEach(function(equipment) {
+            var label = document.createElement('label');
+            label.className = 'form-check border rounded p-2';
+            var checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.className = 'form-check-input me-2';
+            checkbox.value = equipment.key;
+            var text = document.createElement('span');
+            text.textContent = equipment.nombre;
+            label.append(checkbox, text);
+            attendanceEquipmentList.appendChild(label);
+          });
+        } else {
+          var emptyMessage = document.createElement('div');
+          emptyMessage.className = 'text-muted';
+          emptyMessage.textContent = 'Esta practica no tiene equipos solicitados registrados.';
+          attendanceEquipmentList.appendChild(emptyMessage);
+        }
+        attendanceModal.show();
       });
+    });
+
+    attendanceForm.addEventListener('submit', async function(event) {
+      event.preventDefault();
+      var reservationId = String(attendanceIdInput.value || '').trim();
+      if (!reservationId) return;
+      var equipmentKeys = Array.from(
+        attendanceEquipmentList.querySelectorAll('input[type="checkbox"]:checked')
+      ).map(function(input) {
+        return input.value;
+      });
+      if (!(await window.MiLabDialogs.confirm('¿Deseas registrar la asistencia y la entrega de estos equipos?'))) return;
+
+      try {
+        window.MiLabSubmitLock.lock(attendanceSubmitButton, 'Registrando asistencia...');
+        var result = await postJson(
+          '/milab/prestamos/practicas/' + encodeURIComponent(reservationId) + '/iniciar',
+          { equipos_entregados: equipmentKeys }
+        );
+        attendanceModal.hide();
+        showAlert('success', result.message || 'Asistencia y entrega registradas.');
+        window.setTimeout(function() {
+          window.location.reload();
+        }, 900);
+      } catch (error) {
+        showAlert('danger', error.message || 'No fue posible registrar la asistencia.');
+      } finally {
+        window.MiLabSubmitLock.release(attendanceSubmitButton);
+      }
     });
 
     document.querySelectorAll('.js-complete-practice').forEach(function(button) {
