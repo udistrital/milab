@@ -514,6 +514,7 @@
         </form>
       </div>
       <div class="modal-footer">
+        <div class="small text-muted w-100" id="solicitudSubmitRequirements" role="status" aria-live="polite"></div>
         <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
         <button type="button" class="btn btn-perso" id="solicitudSubmitBtn" disabled data-submit-lock="true">Enviar solicitud</button>
       </div>
@@ -541,6 +542,7 @@
     var selectedEquipmentIds = [];
     var selectedComplementaryIds = [];
     var submitButton = document.getElementById('solicitudSubmitBtn');
+    var submitRequirements = document.getElementById('solicitudSubmitRequirements');
     var form = document.getElementById('solicitudForm');
     var tipoPrestamoInput = document.getElementById('solicitudTipoPrestamo');
     var ambitoOptions = document.getElementById('solicitudAmbitoOpciones');
@@ -867,19 +869,28 @@
     }
 
     function getSignatureDataUrl() {
-      if (drawTab && drawTab.classList.contains('active')) {
-        var canvas = document.getElementById('signature-pad-solicitud');
-        if (!hasSignatureCanvasInk(canvas)) {
-          return null;
+      var drawCanvas = document.getElementById('signature-pad-solicitud');
+      if (hasSignatureCanvasInk(drawCanvas)) {
+        return drawCanvas.toDataURL('image/png');
+      }
+
+      if (signatureTextInput && String(signatureTextInput.value || '').trim()) {
+        if (textSignatureCanvas && hasSignatureCanvasInk(textSignatureCanvas)) {
+          return textSignatureCanvas.toDataURL('image/png');
         }
-        return canvas.toDataURL('image/png');
+      }
+
+      if (drawTab && drawTab.classList.contains('active')) {
+        if (signaturePadSolicitud && !signaturePadSolicitud.isEmpty()) {
+          return signaturePadSolicitud.toDataURL('image/png');
+        }
+        return null;
       }
 
       if (typeTab && typeTab.classList.contains('active')) {
-        if (!signatureTextInput || !String(signatureTextInput.value || '').trim()) {
-          return null;
+        if (signatureTextInput && String(signatureTextInput.value || '').trim()) {
+          return textSignatureCanvas ? textSignatureCanvas.toDataURL('image/png') : null;
         }
-        return textSignatureCanvas ? textSignatureCanvas.toDataURL('image/png') : null;
       }
 
       return null;
@@ -918,6 +929,7 @@
       var hasJustificacion = Boolean(justificacionInput && justificacionInput.value.trim().length >= 10);
       var hasReglamento = Boolean(aceptarReglamentoInput && aceptarReglamentoInput.checked);
       var hasFirma = Boolean(getSignatureDataUrl());
+      if (hasFirma) hideSignatureError();
       var hasExternalContact = !isGroupedExternalRequest || Boolean(
         correoPersonalInput &&
         correoPersonalInput.validity.valid &&
@@ -943,6 +955,25 @@
         hasReglamento &&
         hasFirma;
       submitButton.disabled = !canSubmit;
+      if (submitRequirements) {
+        var missingRequirements = [];
+        if (!capacitacionOk) missingRequirements.push('completar la capacitación requerida');
+        if (!hasSchedule) missingRequirements.push('seleccionar un horario');
+        if (!hasEquipmentSelection) missingRequirements.push('seleccionar al menos un equipo oficial');
+        if (!modeAllowsSelectedSchedule) missingRequirements.push('elegir un horario permitido para esta modalidad');
+        if (!hasCategoria) missingRequirements.push('seleccionar una categoría');
+        if (!hasJustificacion) missingRequirements.push('escribir una justificación de al menos 10 caracteres');
+        if (!hasExternalContact) {
+          missingRequirements.push('completar los datos de contacto externo con un correo válido');
+        }
+        if (!hasReglamento) missingRequirements.push('aceptar el reglamento');
+        if (!hasFirma) missingRequirements.push('agregar la firma');
+        submitRequirements.textContent = isSubmittingLoanRequest
+          ? 'Enviando solicitud…'
+          : missingRequirements.length
+            ? 'Para habilitar el envío: ' + missingRequirements.join('; ') + '.'
+            : 'Todos los requisitos están completos.';
+      }
       if (submitButton) {
         if (!capacitacionOk) {
           submitButton.title = capacitacionErrorTecnico
