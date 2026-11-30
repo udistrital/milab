@@ -336,7 +336,14 @@ test('internal equipment loan defers its schedule choice to laboratorista approv
   assert.match(html, /var isGroupedInternalRequest = true/);
   assert.match(html, /var shouldAutoOpenDeferredGroupRequest = true/);
   assert.match(html, /shouldAutoOpenDeferredGroupRequest && openDeferredGroupButton/);
-  assert.match(html, /onEnd: updateSubmitAvailability/);
+  assert.match(html, /onEnd: handleSignatureDrawEnd/);
+  assert.match(html, /function hasSignatureCanvasInk\(canvas\)/);
+  assert.match(html, /return canvas\.toDataURL\('image\/png'\)/);
+  assert.match(html, /if \(isSubmittingLoanRequest\)/);
+  assert.match(
+    html,
+    /!response\.headers\.get\('content-type'\)\?\.includes\('application\/json'\)/
+  );
   assert.match(html, /class="mb-3 d-none">\s*<label class="form-label">Horario \*/);
   assert.match(html, /data-item-kind="complementario"/);
   assert.doesNotMatch(html, /id="solicitudClassCalendar"/);

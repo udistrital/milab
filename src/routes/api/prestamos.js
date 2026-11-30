@@ -10331,6 +10331,8 @@ async function fetchPrestamoEquipos(ualId) {
         ON activacion.ual_id = u.ual_id
        AND activacion.estado_activacion = TRUE
       WHERE e.estado = 'disponible'
+        AND i.activo = TRUE
+        AND i.estado_aprobacion = 'aprobado'
         AND u.activo = TRUE
         AND f.activo = TRUE
         AND (
@@ -10534,7 +10536,28 @@ async function fetchComplementaryLoanReferences(ualId, equipmentInventoryIds = [
           NULLIF(i.serie, '')
         ) AS codigo
       FROM inventario i
-      WHERE i.laboratorio_ual_id = $1
+      JOIN ual u ON u.ual_id = $1
+      JOIN dependencia_facultad f
+        ON f.dependencia_facultad_id = u.facultad_id
+      WHERE (
+        i.laboratorio_ual_id = $1
+        OR (
+          i.laboratorio_ual_id IS NULL
+          AND TRANSLATE(
+            UPPER(BTRIM(COALESCE(i.atributos->>'laboratorioLegacy', ''))),
+            'ÁÉÍÓÚÜÑ',
+            'AEIOUUN'
+          ) = TRANSLATE(UPPER(BTRIM(u.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+          AND (
+            i.atributos->>'facultadLegacy' IS NULL
+            OR TRANSLATE(
+              UPPER(BTRIM(i.atributos->>'facultadLegacy')),
+              'ÁÉÍÓÚÜÑ',
+              'AEIOUUN'
+            ) = TRANSLATE(UPPER(BTRIM(f.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+          )
+        )
+      )
         AND i.tipo_inventario = 'complementario'
         AND i.estado_aprobacion = 'aprobado'
         AND i.activo = TRUE

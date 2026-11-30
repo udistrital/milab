@@ -867,6 +867,82 @@ test('selected internal equipment mode filters the list to equipment usable insi
   }
 });
 
+test('external equipment mode preloads available ARKA equipment and complementary inventory', async () => {
+  const queries = [];
+  const loaded = loadReservationApp({
+    queryImpl: async (sql) => {
+      queries.push(sql);
+      if (sql.includes('SELECT u.ual_id')) return { rows: [{ ual_id: 743 }] };
+      if (sql.includes('FROM prestamo_ual_configuracion')) {
+        return {
+          rows: [
+            {
+              prestamo_equipos_clase: true,
+              prestamo_equipos_interno: true,
+              prestamo_equipos_externo: true,
+            },
+          ],
+        };
+      }
+      if (sql.includes('FROM equipo_catalogo e')) {
+        return {
+          rows: [
+            {
+              id: 8,
+              inventario_id: 108,
+              codigo: 'ARKA-8',
+              nombre: 'Equipo ARKA externo',
+              estado: 'disponible',
+              ubicacion_prestamo: { dentro: true, fuera: true },
+            },
+            {
+              id: 9,
+              inventario_id: 109,
+              codigo: 'ARKA-9',
+              nombre: 'Equipo solo interno',
+              estado: 'disponible',
+              ubicacion_prestamo: { dentro: true, fuera: false },
+            },
+          ],
+        };
+      }
+      if (
+        sql.includes('FROM inventario i') &&
+        sql.includes("i.tipo_inventario = 'complementario'")
+      ) {
+        return { rows: [{ id: 30, nombre: 'Cable HDMI', codigo: 'COMP-30' }] };
+      }
+      return { rows: [] };
+    },
+  });
+
+  try {
+    const response = await request(loaded.app).get(
+      '/solicitar/consultar?facultad=Facultad%20de%20Tecnologia&laboratorio=Laboratorio%20de%20Fisica&tipo_prestamo=libre&ambito_prestamo=externo&origen=by_request'
+    );
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(
+      response.body.locals.equipos.map((item) => item.codigo),
+      ['ARKA-8']
+    );
+    assert.deepEqual(
+      response.body.locals.complementarios.map((item) => item.codigo),
+      ['COMP-30']
+    );
+    assert.match(
+      queries.find((sql) => sql.includes('FROM equipo_catalogo e')),
+      /i\.activo = TRUE/
+    );
+    assert.match(
+      queries.find((sql) => sql.includes("i.tipo_inventario = 'complementario'")),
+      /laboratorioLegacy/
+    );
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('QR loan request identifies the active UAL by its stable alphanumeric code', async () => {
   const lookupQueries = [];
   const loaded = loadReservationApp({
@@ -1254,7 +1330,11 @@ test('class loan request groups equipment and complementary references under one
   }
 });
 
-async function assertGroupedDeferredLoanRequest(ambito, includeExternalContact = true) {
+async function assertGroupedDeferredLoanRequest(
+  ambito,
+  includeExternalContact = true,
+  externalContactEmail = 'estudiante.personal@example.com'
+) {
   const date = '2999-12-31';
   const equipment = (id) => ({
     id,
@@ -1369,7 +1449,7 @@ async function assertGroupedDeferredLoanRequest(ambito, includeExternalContact =
         ...(ambito === 'externo' && includeExternalContact
           ? {
               contacto_externo: {
-                correo_personal: 'estudiante.personal@example.com',
+                correo_personal: externalContactEmail,
                 direccion: 'Calle 10 # 20-30',
                 barrio: 'Centro',
                 celular: '+57 3001234567',
@@ -1378,7 +1458,10 @@ async function assertGroupedDeferredLoanRequest(ambito, includeExternalContact =
           : {}),
       });
 
-    if (ambito === 'externo' && !includeExternalContact) {
+    if (
+      ambito === 'externo' &&
+      (!includeExternalContact || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(externalContactEmail))
+    ) {
       assert.equal(response.status, 400);
       assert.match(response.body.message, /correo personal válido.*dirección.*barrio.*celular/i);
       assert.equal(transactionCalls.length, 0);
@@ -1426,6 +1509,10 @@ test('external equipment loan groups selected items under one pending reservatio
 
 test('external equipment loan requires personal contact details', async () => {
   await assertGroupedDeferredLoanRequest('externo', false);
+});
+
+test('external equipment loan rejects an invalid personal email', async () => {
+  await assertGroupedDeferredLoanRequest('externo', true, 'not-an-email');
 });
 
 async function assertDeferredScheduleApproval(ambito) {

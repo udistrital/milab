@@ -76,6 +76,17 @@
     <div class="alert alert-danger" role="alert"><%= errorMessage %></div>
   <% } %>
 
+  <% if (isGroupedExternalRequest && !equipos?.length) { %>
+    <div class="alert alert-warning" role="status">
+      No hay equipos oficiales activos y habilitados para préstamo fuera de la universidad en este laboratorio. El laboratorista debe habilitar esa ubicación en los equipos que corresponda.
+    </div>
+  <% } %>
+  <% if (isGroupedExternalRequest && !complementarios?.length) { %>
+    <div class="alert alert-info" role="status">
+      No hay elementos complementarios aprobados disponibles para este laboratorio.
+    </div>
+  <% } %>
+
   <% if (tipoPrestamoInicial) { %>
     <div class="alert alert-info" role="status">
       Modalidad seleccionada: <strong><%= tipoPrestamoInicial === 'clase' ? 'Préstamo de equipos en clase' : isGroupedInternalRequest ? 'Préstamo de equipos interno' : isGroupedExternalRequest ? 'Préstamo de equipos externo' : 'Préstamo regular de equipos' %><%= ambitoPrestamoInicial === 'externo' ? ' · Fuera de la universidad' : '' %></strong>
@@ -557,6 +568,7 @@
     var textSignatureCanvas = document.getElementById('solicitudTextSignatureCanvas');
     var clearSignatureButton = document.getElementById('btnLimpiarFirmaSolicitud');
     var signaturePadSolicitud = null;
+    var isSubmittingLoanRequest = false;
     var resizeSignaturePadSolicitud = null;
     var hasBoundSignaturePadResize = false;
     var selectedScheduleKey = '';
@@ -761,6 +773,24 @@
       ctx.fillRect(0, 0, canvas.width, canvas.height);
     }
 
+    function hasSignatureCanvasInk(canvas) {
+      if (!canvas) return false;
+      var context = canvas.getContext('2d');
+      if (!context) return false;
+      var pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      for (var index = 0; index < pixels.length; index += 4) {
+        if (pixels[index] < 245 || pixels[index + 1] < 245 || pixels[index + 2] < 245) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function handleSignatureDrawEnd() {
+      hideSignatureError();
+      updateSubmitAvailability();
+    }
+
     function initSignaturePadSolicitud() {
       var canvas = document.getElementById('signature-pad-solicitud');
       if (!canvas) return;
@@ -784,8 +814,11 @@
         signaturePadSolicitud = new SignaturePad(canvas, {
           backgroundColor: 'rgb(255,255,255)',
           penColor: 'rgb(0,0,0)',
-          onEnd: updateSubmitAvailability
+          onEnd: handleSignatureDrawEnd
         });
+        canvas.addEventListener('pointerup', handleSignatureDrawEnd);
+        canvas.addEventListener('mouseup', handleSignatureDrawEnd);
+        canvas.addEventListener('touchend', handleSignatureDrawEnd);
       }
 
       if (!hasBoundSignaturePadResize) {
@@ -835,10 +868,11 @@
 
     function getSignatureDataUrl() {
       if (drawTab && drawTab.classList.contains('active')) {
-        if (!signaturePadSolicitud || signaturePadSolicitud.isEmpty()) {
+        var canvas = document.getElementById('signature-pad-solicitud');
+        if (!hasSignatureCanvasInk(canvas)) {
           return null;
         }
-        return signaturePadSolicitud.toDataURL('image/png');
+        return canvas.toDataURL('image/png');
       }
 
       if (typeTab && typeTab.classList.contains('active')) {
@@ -897,6 +931,7 @@
         celularInput.value.trim()
       );
       var canSubmit =
+        !isSubmittingLoanRequest &&
         capacitacionOk &&
         hasSchedule &&
         hasEquipmentSelection &&
@@ -1400,6 +1435,10 @@
     }
 
     submitButton.addEventListener('click', async function() {
+      if (isSubmittingLoanRequest) {
+        submitButton.disabled = true;
+        return;
+      }
       var missingSchedule = !isDeferredScheduleGroupRequest && !selectedScheduleKey;
       if (!form.checkValidity() || missingSchedule) {
         form.classList.add('was-validated');
@@ -1418,6 +1457,8 @@
       hideSignatureError();
 
       try {
+        isSubmittingLoanRequest = true;
+        updateSubmitAvailability();
         window.MiLabSubmitLock.lock(submitButton, 'Enviando solicitud de prestamo...');
         var isClassRequest = tipoPrestamoInput && tipoPrestamoInput.value === 'clase';
         var isGroupedMode = isClassRequest || isDeferredScheduleGroupRequest;
@@ -1452,6 +1493,12 @@
           }),
         });
 
+        if (!response.headers.get('content-type')?.includes('application/json')) {
+          throw new Error(
+            'No se pudo validar la sesión o los permisos. Actualiza la página e inicia sesión nuevamente si es necesario.'
+          );
+        }
+
         var data = await response.json();
 
         if (!response.ok || !data.success) {
@@ -1468,6 +1515,8 @@
         statusElement.textContent = error.message || 'No fue posible registrar la solicitud.';
       } finally {
         window.MiLabSubmitLock.release(submitButton);
+        isSubmittingLoanRequest = false;
+        updateSubmitAvailability();
       }
     });
 
