@@ -33,7 +33,6 @@ async function settleReceiptForSanction(db, row) {
   return { deudaId: row.sga_deuda_id, updated: updateResult.rowCount > 0 };
 }
 
-
 async function settleSgaDebtForMultaId(db, multaId) {
   const rowResult = await db.query(
     `
