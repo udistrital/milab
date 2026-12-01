@@ -33,7 +33,7 @@
       <dd><span class="badge rounded-pill text-bg-<%= stateStyle %> app-sanction-state"><%= state || 'Sin estado' %></span></dd>
     </div>
     <% if (sanction.sga_deuda_id) { %>
-      <% const sgaSaldada = String(sanction.sga_deuda_estado || '') === '3'; %>
+      <% const sgaSaldada = String(sanction.sga_deuda_estado || '') === '4'; %>
     <div>
       <dt>Bloqueo de recibo</dt>
       <dd>
