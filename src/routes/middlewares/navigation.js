@@ -147,44 +147,16 @@ function ensureCoordinatorSignatureAccountLink(navigation, roles) {
   };
 }
 
-// Agrega el enlace de monitoreo de hojas de vida y mantenimientos a la sección
-// de monitoreo para los roles con acceso al dashboard.
-function ensureHojasVidaMonitoringLink(navigation, roles) {
-  const normalizedRoles = normalizeRoles(roles);
-  const allowed = normalizedRoles.some((role) =>
-    [
-      'admin',
-      'administrador',
-      'coordinador_general',
-      'coordinador',
-      'laboratorista',
-      'gestor_laboratorio',
-    ].includes(role)
-  );
-  if (!allowed) {
-    return navigation;
-  }
-
-  const targetHref = '/milab/api/dashboard/hojas-vida';
-  const primaryLinks = Array.isArray(navigation.primaryLinks) ? [...navigation.primaryLinks] : [];
-  if (primaryLinks.some((item) => item?.href === targetHref)) {
-    return { ...navigation, primaryLinks };
-  }
-
-  const item = createLink('Monitoreo de hojas de vida', targetHref, 'bi-journal-medical');
-  const monitoringIndex = primaryLinks.findIndex((link) => link?.href === '/milab/api/dashboard');
-  if (monitoringIndex >= 0) {
-    primaryLinks.splice(monitoringIndex + 1, 0, item);
-  } else {
-    primaryLinks.push(item);
-  }
-
-  return { ...navigation, primaryLinks };
+// El monitoreo de hojas de vida y mantenimientos ahora es una pestaña dentro del
+// módulo de Monitoreo (/milab/api/dashboard#hojas-vida), por lo que ya no se
+// agrega un enlace separado en el menú principal.
+function ensureHojasVidaMonitoringLink(navigation) {
+  return navigation;
 }
 
 function ensureDashboardMonitoringLink(navigation, roles) {
   if (!normalizeRoles(roles).includes('gestor_laboratorio')) {
-    return ensureHojasVidaMonitoringLink(navigation, roles);
+    return ensureHojasVidaMonitoringLink(navigation);
   }
 
   const primaryLinks = Array.isArray(navigation.primaryLinks) ? [...navigation.primaryLinks] : [];
@@ -193,7 +165,7 @@ function ensureDashboardMonitoringLink(navigation, roles) {
     primaryLinks.push(createLink('Monitoreo', dashboardHref, 'bi-activity'));
   }
 
-  return ensureHojasVidaMonitoringLink({ ...navigation, primaryLinks }, roles);
+  return ensureHojasVidaMonitoringLink({ ...navigation, primaryLinks });
 }
 
 function ensureInventoryHojasVidaLink(navigation, roles) {

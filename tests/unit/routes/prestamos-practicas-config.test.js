@@ -1151,9 +1151,19 @@ test('prestamos guarda asignatura y docente del horario solo cuando la tabla los
     migrated.restore();
   }
 });
+function fechaInstitucionalFutura(diasAdelante = 10) {
+  const base = new Date(Date.now() + diasAdelante * 24 * 60 * 60 * 1000);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Bogota',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(base);
+}
 
 test('prestamos permite editar un horario desde la sala y limpia modalidad docente', async () => {
   let updateParameters = null;
+  const fechaHorario = fechaInstitucionalFutura();
   const loaded = loadRoute({
     dbQuery: async (query, parameters) => {
       if (query.includes('FROM sala s')) {
@@ -1165,7 +1175,7 @@ test('prestamos permite editar un horario desde la sala y limpia modalidad docen
             {
               id: 50,
               sala_id: 10,
-              fecha: '2026-11-30',
+              fecha: fechaHorario,
               dia_semana: null,
               hora_inicio: '08:00',
               hora_fin: '09:00',
@@ -1188,7 +1198,7 @@ test('prestamos permite editar un horario desde la sala y limpia modalidad docen
     const response = await request(buildApp(loaded.route, { roles: ['admin'] }))
       .put('/salas/10/horarios/50')
       .send({
-        fecha: '2026-11-30',
+        fecha: fechaHorario,
         hora_inicio: '09:00',
         hora_fin: '10:00',
         tipo_practica: 'docente',
