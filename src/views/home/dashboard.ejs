@@ -96,6 +96,10 @@
           <span>Inventarios</span>
         </button>
       <% } %>
+      <button type="button" class="dashboard-section-tab" id="dashboardTabHv" role="tab" aria-selected="false" aria-controls="dashboardSectionHv" data-dashboard-section="hojas-vida" tabindex="-1">
+        <i class="bi bi-journal-medical" aria-hidden="true"></i>
+        <span>Hojas de vida</span>
+      </button>
     </div>
   </nav>
 
@@ -578,6 +582,19 @@
       </div>
     </div>
   <% } %>
+  <div
+    id="dashboardSectionHv"
+    class="dashboard-section-panel"
+    role="tabpanel"
+    aria-labelledby="dashboardTabHv"
+    data-dashboard-hv-panel
+    data-dashboard-hv-url="<%= hvDashboardUrl || '/milab/api/dashboard/hojas-vida?fragment=1' %>"
+    hidden
+  >
+    <div class="alert alert-info mb-0" role="status">
+      El dashboard de hojas de vida y mantenimientos se cargará al abrir esta pestaña.
+    </div>
+  </div>
 </main>
 
 <div class="modal fade" id="dashboardEmailEditorModal" tabindex="-1" aria-hidden="true">
@@ -2588,6 +2605,50 @@
     }
   }
 
+  function executePanelScripts(panel) {
+    const scripts = panel.querySelectorAll('script');
+    scripts.forEach((oldScript) => {
+      const newScript = document.createElement('script');
+      if (oldScript.src) {
+        newScript.src = oldScript.src;
+      } else {
+        newScript.textContent = oldScript.textContent;
+      }
+      if (oldScript.nonce) newScript.nonce = oldScript.nonce;
+      oldScript.parentNode.replaceChild(newScript, oldScript);
+    });
+  }
+
+  async function loadDashboardHvPanel() {
+    const panel = document.getElementById('dashboardSectionHv');
+    if (!panel || panel.dataset.loaded === 'true' || panel.dataset.loading === 'true') return;
+
+    panel.dataset.loading = 'true';
+    panel.innerHTML = '<div class="alert alert-info mb-0" role="status"><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Cargando dashboard de hojas de vida y mantenimientos...</div>';
+    try {
+      const response = await fetch(panel.dataset.dashboardHvUrl, {
+        headers: { Accept: 'text/html' },
+      });
+      if (!response.ok) {
+        throw new Error(`La solicitud respondió ${response.status}.`);
+      }
+
+      panel.innerHTML = await response.text();
+      executePanelScripts(panel);
+      panel.dataset.loaded = 'true';
+    } catch (error) {
+      console.error('No fue posible cargar el dashboard de hojas de vida:', error);
+      panel.innerHTML = '<div class="alert alert-danger mb-0" role="alert">No fue posible cargar el dashboard de hojas de vida. Intenta nuevamente. <button type="button" class="btn btn-sm btn-outline-danger ms-2" data-dashboard-hv-retry>Reintentar</button></div>';
+      panel
+        .querySelector('[data-dashboard-hv-retry]')
+        ?.addEventListener('click', () => {
+          void loadDashboardHvPanel();
+        });
+    } finally {
+      panel.dataset.loading = 'false';
+    }
+  }
+
   function preserveDashboardSectionOnSubmit(form) {
     const activeSection = document.querySelector('[data-dashboard-section].is-active')
       ?.dataset.dashboardSection;
@@ -2657,6 +2718,9 @@
       if (target.dataset.dashboardSection === 'inventarios') {
         void loadDashboardInventoryPanel();
         dashboardInventoryCharts.forEach((chart) => chart.resize());
+      }
+      if (target.dataset.dashboardSection === 'hojas-vida') {
+        void loadDashboardHvPanel();
       }
     }
 

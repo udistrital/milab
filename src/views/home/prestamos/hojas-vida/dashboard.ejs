@@ -1,6 +1,12 @@
+<%
+  var esFragmento = typeof fragment !== 'undefined' && fragment === true;
+%>
+<% if (!esFragmento) { %>
 <%- include('../../../partials/header'); -%>
+<% } %>
 
 <main class="container app-page-shell" data-testid="dashboard-hojas-vida">
+  <% if (!esFragmento) { %>
   <section class="app-page-header">
     <div class="d-flex align-items-center gap-2 mb-2">
       <a href="/milab/inventarios/hojas-vida" class="btn btn-outline-secondary btn-sm">
@@ -12,6 +18,7 @@
       Consulta el estado de las hojas de vida y el semaforo de mantenimientos segun el alcance de tu rol.
     </p>
   </section>
+  <% } %>
 
   <% if (successMessage) { %>
     <div class="alert alert-success" role="alert"><%= successMessage %></div>
@@ -760,4 +767,6 @@
   })();
 </script>
 
+<% if (!esFragmento) { %>
 <%- include('../../../partials/footer'); -%>
+<% } %>
