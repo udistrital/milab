@@ -3512,7 +3512,17 @@ body.app-shell .dashboard-section-panel[data-dashboard-inventory-panel] {
   min-width: 0;
 }
 
+body.app-shell .dashboard-section-panel[data-dashboard-hv-panel] {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
 body.app-shell .dashboard-inventory-content {
+  min-width: 0;
+  max-width: 100%;
+}
+
+body.app-shell .dashboard-hv-content {
   min-width: 0;
   max-width: 100%;
 }

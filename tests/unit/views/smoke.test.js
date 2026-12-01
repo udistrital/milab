@@ -1214,15 +1214,23 @@ test('hojas-vida dashboard view renders filters, KPIs and charts', async () => {
       estadosMantenimiento: ESTADOS_MANTENIMIENTO,
       successMessage: null,
       errorMessage: null,
+      scopeFacultadId: '5',
+      scopeUalId: '12',
     })
   );
   assert.match(html, /data-testid="dashboard-hojas-vida"/);
   assert.match(html, /id="hvdb-filtros"/);
-  assert.match(html, /data-testid="hvdb-facultad"/);
-  assert.match(html, /data-testid="hvdb-dependencia"/);
-  assert.match(html, /Todas las facultades de mi alcance/);
-  assert.match(html, /Todas las dependencias de mi alcance/);
-  assert.match(html, /dashboard\/opciones/);
+  assert.match(
+    html,
+    /<input[^>]+type="hidden"[^>]+name="facultad_id"[^>]+value="5"[^>]+data-testid="hvdb-facultad"/
+  );
+  assert.match(
+    html,
+    /<input[^>]+type="hidden"[^>]+name="ual_id"[^>]+value="12"[^>]+data-testid="hvdb-dependencia"/
+  );
+  assert.doesNotMatch(html, /Todas las facultades de mi alcance/);
+  assert.doesNotMatch(html, /Todas las dependencias de mi alcance/);
+  assert.doesNotMatch(html, /dashboard\/opciones/);
   assert.doesNotMatch(html, /<input[^>]+name="facultad"/);
   assert.doesNotMatch(html, /<input[^>]+name="laboratorio"/);
   assert.match(html, /data-testid="hvdb-kpi-equipos"/);
@@ -1234,7 +1242,8 @@ test('hojas-vida dashboard view renders filters, KPIs and charts', async () => {
   assert.doesNotMatch(html, /data-testid="hvdb-kpi-alertas"/);
   assert.match(html, /data-hvdb-chart="estado"/);
   assert.match(html, /data-hvdb-chart="periodo"/);
-  assert.match(html, /class="dashboard-pys-cards mb-4 d-none"/);
+  assert.match(html, /class="dashboard-hv-content dashboard-pys"/);
+  assert.match(html, /class="dashboard-pys-cards d-none"/);
   assert.match(html, /class="dashboard-pys-panels d-none"/);
   assert.match(html, /function getChartTheme\(\)/);
   assert.match(html, /--app-text-main/);
