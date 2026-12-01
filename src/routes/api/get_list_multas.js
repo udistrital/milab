@@ -49,9 +49,9 @@ const requireReceiptBlockAccess = requireJsonRoles(['admin', 'laboratorista', 'c
 
 const MAX_BULK_RECEIPT_BLOCK = 100;
 
-// Estados de la deuda en SGA: 1 = activa (bloqueo vigente), 3 = saldada (bloqueo retirado).
+// Estados de la deuda en SGA: 1 = activa (bloqueo vigente), 4 = saldada (bloqueo retirado).
 const SGA_DEBT_ACTIVE_STATE = '1';
-const SGA_DEBT_SETTLED_STATE = '3';
+const SGA_DEBT_SETTLED_STATE = '4';
 
 function getSessionDocument(req) {
   return req.session?.user?.documento_real || req.session?.user?.documento || null;
@@ -567,6 +567,36 @@ async function settleReceiptForSanction(client, row) {
   );
 
   return { deudaId: row.sga_deuda_id, updated: updateResult.rowCount > 0 };
+}
+
+// Consulta los campos de SGA de una sanción y, si tiene deuda activa, la salda en SGA.
+// Devuelve null si no hay deuda activa que saldar.
+async function settleSgaDebtForMultaId(client, multaId) {
+  const rowResult = await client.query(
+    `
+      SELECT id,
+             sga_deuda_id,
+             sga_deuda_estado,
+             periodo,
+             tipo_sancionado,
+             codigo_sancionado,
+             TO_CHAR(fecha_multa, 'YYYY-MM-DD') AS fecha_multa_formateada
+        FROM multa
+       WHERE id = $1
+    `,
+    [multaId]
+  );
+  const row = rowResult.rows[0];
+  if (!row) return null;
+
+  const tieneDeudaActiva =
+    Boolean(row.sga_deuda_id) &&
+    String(row.sga_deuda_estado || '') !== SGA_DEBT_SETTLED_STATE &&
+    row.tipo_sancionado === 'estudiante';
+
+  if (!tieneDeudaActiva) return null;
+
+  return settleReceiptForSanction(client, row);
 }
 
 async function addLaboratoristaActions(client, rows, req) {
@@ -1414,5 +1444,7 @@ module.exports.listingHelpers = {
   buildMultasQueryContext,
   normalizeListSuccessFeedback,
   queryMultasRows,
+  settleReceiptForSanction,
+  settleSgaDebtForMultaId,
   validateFineEditDate,
 };

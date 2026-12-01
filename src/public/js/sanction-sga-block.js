@@ -3,13 +3,12 @@
 (function () {
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
   const bulkButton = document.querySelector('[data-sga-block-bulk]');
-  const unbulkButton = document.querySelector('[data-sga-unblock-bulk]');
   const selectionCount = document.querySelector('[data-sga-block-selection-count]');
   const selectAll = document.querySelector('.app-sga-block-select-all');
   const selects = Array.from(document.querySelectorAll('.app-sga-block-select'));
   const toggles = Array.from(document.querySelectorAll('.app-sga-block-toggle:not([disabled])'));
 
-  if (!selects.length && !toggles.length && !bulkButton && !unbulkButton) return;
+  if (!selects.length && !toggles.length && !bulkButton) return;
 
   const BASE = '/milab/api/get_list_multas';
   const dialogs = window.MiLabDialogs || {};
@@ -65,11 +64,6 @@
         (checkbox) => checkbox.dataset.sgaBlockEligible === 'true'
       );
     }
-    if (unbulkButton) {
-      unbulkButton.disabled = !checked.some(
-        (checkbox) => checkbox.dataset.sgaUnblockEligible === 'true'
-      );
-    }
     if (selectAll) {
       const available = selects.filter((checkbox) => !checkbox.disabled);
       selectAll.checked = available.length > 0 && checked.length === available.length;
@@ -121,29 +115,15 @@
         return;
       }
 
-      const accepted = await confirmAction(
-        '¿Saldar la deuda en SGA y desbloquear el recibo de pago? Esta acción no se puede revertir.'
+      // Al apagar el switch no se salda directamente en SGA: hay que usar
+      // "Saldar sanción" en el detalle. Se revierte el switch, se avisa y se
+      // abre el detalle de la sanción para que el usuario la salde desde allí.
+      toggle.checked = true;
+      await notify(
+        'Para saldar la deuda en SGA debes entrar al detalle de la sanción y usar "Saldar sanción". Allí se actualiza el estado en SGA.'
       );
-      if (!accepted) {
-        toggle.checked = true;
-        return;
-      }
-
-      toggle.disabled = true;
-      const { ok, payload } = await postJson(
-        `${BASE}/${encodeURIComponent(multaId)}/desbloquear-recibo`,
-        {}
-      );
-
-      if (!ok) {
-        toggle.checked = true;
-        toggle.disabled = false;
-        await notify(payload?.message || 'No fue posible desbloquear el recibo de pago en SGA.');
-        return;
-      }
-
-      await notify('Deuda saldada en SGA; el recibo de pago quedó desbloqueado.');
-      window.location.reload();
+      const detailButton = toggle.closest('tr')?.querySelector('.app-detail-button');
+      if (detailButton) detailButton.click();
     });
   });
 
@@ -189,35 +169,6 @@
       }
 
       await notify(bulkMessage(payload, ids, 'generó el bloqueo en'));
-      window.location.reload();
-    });
-  }
-
-  if (unbulkButton) {
-    unbulkButton.addEventListener('click', async function () {
-      const ids = selectedIds('sgaUnblockEligible');
-      if (!ids.length) {
-        await notify('No hay sanciones seleccionadas que se puedan desbloquear.');
-        return;
-      }
-
-      const accepted = await confirmAction(
-        `¿Saldar en SGA la deuda de ${ids.length} sanción(es)? Esta acción no se puede revertir.`
-      );
-      if (!accepted) return;
-
-      unbulkButton.disabled = true;
-      const { ok, payload } = await postJson(`${BASE}/desbloquear-recibo-masivo`, {
-        multa_ids: ids,
-      });
-
-      if (!ok) {
-        unbulkButton.disabled = false;
-        await notify(payload?.message || 'No fue posible desbloquear los recibos de pago en SGA.');
-        return;
-      }
-
-      await notify(bulkMessage(payload, ids, 'desbloqueó'));
       window.location.reload();
     });
   }
