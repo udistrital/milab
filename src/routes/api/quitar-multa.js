@@ -8,7 +8,7 @@ const { requireRoles } = require('../middlewares/auth');
 const { renderModuleError } = require('../middlewares/error-handler');
 const { buildSanctionPersonReturnPath } = require('../../libs/sanction-person-lookup');
 const { buildSanctionListReturnPath } = require('../../libs/sanction-list-navigation');
-const { listingHelpers } = require('./get_list_multas');
+const { settleSgaDebtForMultaId } = require('../../libs/sga-receipt-settlement');
 
 const router = express.Router();
 
@@ -176,12 +176,9 @@ router.post('/', requireFineRemovalAccess, async (req, res) => {
     const referenciaSancionado = usuarioSancionado?.documento || 'desconocido';
 
     // Si la sanción tiene deuda activa en SGA, la saldamos antes de marcarla en MILAB.
-    let sgaClient;
     try {
-      sgaClient = await pool.connect();
-      await listingHelpers.settleSgaDebtForMultaId(sgaClient, conId);
+      await settleSgaDebtForMultaId(pool, conId);
     } catch (error) {
-      if (sgaClient) sgaClient.release();
       if (error?.code === 'OATI_UNAVAILABLE') {
         return res.render('home/message_error', {
           message: 'No se pudo saldar en SGA.',
@@ -195,11 +192,6 @@ router.post('/', requireFineRemovalAccess, async (req, res) => {
         message2: error?.message || 'Verifica que la sanción tenga período académico válido.',
         limit: null,
       });
-    } finally {
-      if (sgaClient) {
-        sgaClient.release();
-        sgaClient = null;
-      }
     }
 
     // Actualizamos el estado de la multa
