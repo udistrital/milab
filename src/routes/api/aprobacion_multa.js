@@ -23,7 +23,7 @@ const {
   resolveStudentContactByUsuarioId,
   sendSanctionActivationEmail,
 } = require('../../libs/sanction-email');
-const { listingHelpers } = require('./get_list_multas');
+const { settleSgaDebtForMultaId } = require('../../libs/sga-receipt-settlement');
 
 const router = express.Router();
 
@@ -607,12 +607,9 @@ router.post('/saldar', requireDirectStateChange, async function (req, res) {
 
     const scopeFilter = buildMultaScopeFilter(scope, 2);
 
-    let client;
     try {
-      client = await pool.connect();
-      await listingHelpers.settleSgaDebtForMultaId(client, multa_id);
+      await settleSgaDebtForMultaId(pool, multa_id);
     } catch (error) {
-      if (client) client.release();
       if (error?.code === 'OATI_UNAVAILABLE') {
         return res.render('home/message_error', {
           message: 'No se pudo saldar en SGA.',
@@ -626,11 +623,6 @@ router.post('/saldar', requireDirectStateChange, async function (req, res) {
         message2: error?.message || 'Verifica que la sanción tenga período académico válido.',
         limit: null,
       });
-    } finally {
-      if (client) {
-        client.release();
-        client = null;
-      }
     }
 
     const result = await pool.query(

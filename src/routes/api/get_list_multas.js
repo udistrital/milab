@@ -12,6 +12,10 @@ const { fetchSanctionClaimHistory } = require('../../libs/sanction-claims');
 const { resolveOatiName } = require('../../libs/oati-name');
 const { SANCTION_TYPES } = require('../../libs/multa-config');
 const { sgaDebtService } = require('../../libs/oati-debts');
+const {
+  SGA_DEBT_SETTLED_STATE,
+  settleReceiptForSanction,
+} = require('../../libs/sga-receipt-settlement');
 const { buildSanctionPersonReturnPath } = require('../../libs/sanction-person-lookup');
 const { buildSanctionListReturnPath } = require('../../libs/sanction-list-navigation');
 const {
@@ -51,7 +55,6 @@ const MAX_BULK_RECEIPT_BLOCK = 100;
 
 // Estados de la deuda en SGA: 1 = activa (bloqueo vigente), 4 = saldada (bloqueo retirado).
 const SGA_DEBT_ACTIVE_STATE = '1';
-const SGA_DEBT_SETTLED_STATE = '4';
 
 function getSessionDocument(req) {
   return req.session?.user?.documento_real || req.session?.user?.documento || null;
@@ -539,64 +542,6 @@ async function blockReceiptForSanction(client, row) {
   );
 
   return { deudaId, linked: updateResult.rowCount > 0 };
-}
-
-// Salda (desbloquea) la deuda de la sanción en SGA y marca el retiro en la tabla local.
-async function settleReceiptForSanction(client, row) {
-  const periodo = Number(row?.periodo);
-  if (![1, 2, 3].includes(periodo)) {
-    throw new Error('La sanción no tiene un período académico válido para SGA.');
-  }
-  await sgaDebtService.settleStudentDebt({
-    deudaId: row.sga_deuda_id,
-    codigo: row.codigo_sancionado,
-    fechaSancion: row.fecha_multa_formateada,
-    periodo,
-    fechaPago: todayInBogota(),
-  });
-  const updateResult = await client.query(
-    `
-      UPDATE multa
-         SET sga_deuda_estado = $1,
-             fecha_modificacion = CURRENT_TIMESTAMP
-       WHERE id = $2
-         AND sga_deuda_id = $3
-         AND sga_deuda_estado IS DISTINCT FROM $1
-    `,
-    [SGA_DEBT_SETTLED_STATE, row.id, row.sga_deuda_id]
-  );
-
-  return { deudaId: row.sga_deuda_id, updated: updateResult.rowCount > 0 };
-}
-
-// Consulta los campos de SGA de una sanción y, si tiene deuda activa, la salda en SGA.
-// Devuelve null si no hay deuda activa que saldar.
-async function settleSgaDebtForMultaId(client, multaId) {
-  const rowResult = await client.query(
-    `
-      SELECT id,
-             sga_deuda_id,
-             sga_deuda_estado,
-             periodo,
-             tipo_sancionado,
-             codigo_sancionado,
-             TO_CHAR(fecha_multa, 'YYYY-MM-DD') AS fecha_multa_formateada
-        FROM multa
-       WHERE id = $1
-    `,
-    [multaId]
-  );
-  const row = rowResult.rows[0];
-  if (!row) return null;
-
-  const tieneDeudaActiva =
-    Boolean(row.sga_deuda_id) &&
-    String(row.sga_deuda_estado || '') !== SGA_DEBT_SETTLED_STATE &&
-    row.tipo_sancionado === 'estudiante';
-
-  if (!tieneDeudaActiva) return null;
-
-  return settleReceiptForSanction(client, row);
 }
 
 async function addLaboratoristaActions(client, rows, req) {
@@ -1445,6 +1390,5 @@ module.exports.listingHelpers = {
   normalizeListSuccessFeedback,
   queryMultasRows,
   settleReceiptForSanction,
-  settleSgaDebtForMultaId,
   validateFineEditDate,
 };
