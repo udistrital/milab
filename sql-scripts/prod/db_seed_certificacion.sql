@@ -4,7 +4,7 @@ SET TIME ZONE 'America/Bogota';
 
 BEGIN;
 
-INSERT INTO cursos (
+INSERT INTO curso (
     codigo_curso,
     id_facultad,
     nombre_curso,
@@ -39,39 +39,39 @@ SET id_facultad = EXCLUDED.id_facultad,
     fecha_modificacion = CURRENT_TIMESTAMP;
 
 INSERT INTO curso_laboratorio (
-    codigo_curso,
-    id_laboratorio,
+    curso_id,
+    ual_id,
     activo
 )
 SELECT
-    cursos.codigo_curso,
+    curso.id,
     laboratorio.ual_id,
     TRUE
-FROM cursos
+FROM curso
 CROSS JOIN LATERAL (
     SELECT ual_id
     FROM ual
     WHERE activo = TRUE
-      AND facultad_id = cursos.id_facultad
+      AND facultad_id = curso.id_facultad
     ORDER BY ual_id
     LIMIT 1
 ) AS laboratorio
-WHERE cursos.codigo_curso LIKE 'MOCK-COURSE-%'
-ON CONFLICT (codigo_curso, id_laboratorio) DO UPDATE
+WHERE curso.codigo_curso LIKE 'MOCK-COURSE-%'
+ON CONFLICT (curso_id, ual_id) DO UPDATE
 SET activo = TRUE,
     fecha_modificacion = CURRENT_TIMESTAMP;
 
 -- Se traslada a db_seed_inventarios.sql para desplegar en la version 4.0.0.
 -- INSERT INTO equipo_especializado (
---     codigo_curso,
---     id_equipo,
+--     curso_id,
+--     equipo_id,
 --     activo
 -- )
 -- SELECT
---     cursos.codigo_curso,
+--     curso.id,
 --     equipo.id,
 --     TRUE
--- FROM cursos
+-- FROM curso
 -- CROSS JOIN LATERAL (
 --     SELECT id
 --     FROM equipo_catalogo
@@ -79,8 +79,8 @@ SET activo = TRUE,
 --     ORDER BY id
 --     LIMIT 1
 -- ) AS equipo
--- WHERE cursos.codigo_curso LIKE 'MOCK-COURSE-%'
--- ON CONFLICT (codigo_curso, id_equipo) DO UPDATE
+-- WHERE curso.codigo_curso LIKE 'MOCK-COURSE-%'
+-- ON CONFLICT (curso_id, equipo_id) DO UPDATE
 -- SET activo = TRUE,
 --     fecha_modificacion = CURRENT_TIMESTAMP;
 

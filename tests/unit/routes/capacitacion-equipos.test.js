@@ -96,8 +96,8 @@ test('equipment association add mode deduplicates ids without deactivating other
   const client = {
     async query(sql, params) {
       calls.push({ sql, params });
-      if (sql.includes('SELECT codigo_curso, nombre_curso FROM cursos')) {
-        return { rows: [{ codigo_curso: 'COURSE-1', nombre_curso: 'Curso uno' }] };
+      if (sql.includes('SELECT id, codigo_curso, nombre_curso FROM curso')) {
+        return { rows: [{ id: 1, codigo_curso: 'COURSE-1', nombre_curso: 'Curso uno' }] };
       }
       if (sql.includes('INSERT INTO equipo_especializado')) {
         associationInsert += 1;
@@ -143,8 +143,8 @@ test('equipment replacement deactivates removed mappings and saves the requested
   const client = {
     async query(sql, params) {
       calls.push({ sql, params });
-      if (sql.includes('SELECT codigo_curso, nombre_curso FROM cursos')) {
-        return { rows: [{ codigo_curso: 'COURSE-1', nombre_curso: 'Curso uno' }] };
+      if (sql.includes('SELECT id, codigo_curso, nombre_curso FROM curso')) {
+        return { rows: [{ id: 1, codigo_curso: 'COURSE-1', nombre_curso: 'Curso uno' }] };
       }
       if (sql.includes('INSERT INTO equipo_especializado')) {
         return { rows: [{ is_new: true }] };
@@ -168,7 +168,7 @@ test('equipment replacement deactivates removed mappings and saves the requested
     assert.equal(response.body.modo, 'reemplazar');
     assert.deepEqual(response.body.id_equipos, [5, 6]);
     const deactivation = calls.find(({ sql }) => sql.includes('UPDATE equipo_especializado'));
-    assert.deepEqual(deactivation.params, ['COURSE-1', [5, 6]]);
+    assert.deepEqual(deactivation.params, [1, [5, 6]]);
     assert.equal(
       calls.filter(({ sql }) => sql.includes('INSERT INTO equipo_especializado')).length,
       2
@@ -192,7 +192,7 @@ test('equipment association rejects a course outside a laboratorista scope', asy
   const loaded = loadRoute({
     connect: async () => client,
     query: async (sql) => {
-      assert.match(sql, /FROM cursos c/);
+      assert.match(sql, /FROM curso c/);
       return { rows: [] };
     },
     scope: {
@@ -228,8 +228,8 @@ test('equipment removal deactivates associations instead of deleting their histo
   const client = {
     async query(sql) {
       calls.push(sql);
-      if (sql.includes('SELECT codigo_curso, nombre_curso FROM cursos')) {
-        return { rows: [{ codigo_curso: 'COURSE-1', nombre_curso: 'Curso uno' }] };
+      if (sql.includes('SELECT id, codigo_curso, nombre_curso FROM curso')) {
+        return { rows: [{ id: 1, codigo_curso: 'COURSE-1', nombre_curso: 'Curso uno' }] };
       }
       if (sql.includes('UPDATE equipo_especializado')) {
         return { rows: [{ codigo_curso: 'COURSE-1', id_equipo: 4 }] };

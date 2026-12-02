@@ -12,8 +12,8 @@ router.use(express.urlencoded({ extended: false, limit: '256kb' }));
 
 const CAPACITACION_SCHEMA_MISSING_MESSAGE =
   'Falta aplicar la migración del módulo de Capacitación en la base de datos. ' +
-  'Ejecutar el script sql-scripts/prod/db_structure_certificacion.sql para crear ' +
-  'las tablas cursos, curso_laboratorio y equipo_especializado.';
+  'Aplicar los scripts de estructura de Certificación e Inventarios en el orden indicado ' +
+  'en sql-scripts/DBA_INSTALL.md.';
 
 function isCapacitacionSchemaMissingError(error) {
   if (!error) return false;
@@ -22,7 +22,7 @@ function isCapacitacionSchemaMissingError(error) {
     return (
       msg.includes('equipo_especializado') ||
       msg.includes('curso_laboratorio') ||
-      msg.includes('cursos') ||
+      msg.includes('curso') ||
       msg.includes('laboratorista_ual')
     );
   }
@@ -91,16 +91,16 @@ async function assertCursoInScope(codigoCurso, scope) {
   }
   const check = await pool.query(
     `SELECT 1 AS ok
-     FROM cursos c
+     FROM curso c
      WHERE c.codigo_curso = $1
        AND c.activo = TRUE
        AND c.id_facultad = ANY($2::int[])
        AND EXISTS (
          SELECT 1
          FROM curso_laboratorio cl
-         WHERE cl.codigo_curso = c.codigo_curso
+         WHERE cl.curso_id = c.id
            AND cl.activo = TRUE
-           AND cl.id_laboratorio = ANY($3::int[])
+           AND cl.ual_id = ANY($3::int[])
        )
      LIMIT 1`,
     [codigoCurso, scope.facultyIds, scope.ualIds]
@@ -141,19 +141,19 @@ async function getScopedCursos(scope) {
               c.url_edx,
               c.activo,
               COALESCE(lab.nombres, '[]') AS laboratorios_nombres
-       FROM cursos c
+       FROM curso c
        JOIN dependencia_facultad f ON f.dependencia_facultad_id = c.id_facultad
        LEFT JOIN (
-           SELECT cl.codigo_curso,
+           SELECT cl.curso_id,
                   json_agg(json_build_object(
                     'id_laboratorio', u.ual_id,
                     'nombre', u.nombre
                   ) ORDER BY u.nombre) AS nombres
            FROM curso_laboratorio cl
-           JOIN ual u ON u.ual_id = cl.id_laboratorio
+           JOIN ual u ON u.ual_id = cl.ual_id
            WHERE cl.activo = TRUE
-           GROUP BY cl.codigo_curso
-       ) lab ON lab.codigo_curso = c.codigo_curso
+           GROUP BY cl.curso_id
+       ) lab ON lab.curso_id = c.id
        WHERE c.activo = TRUE
        ORDER BY c.fecha_creacion DESC`
     );
@@ -168,27 +168,27 @@ async function getScopedCursos(scope) {
             c.url_edx,
             c.activo,
             COALESCE(lab.nombres, '[]') AS laboratorios_nombres
-     FROM cursos c
+     FROM curso c
      JOIN dependencia_facultad f ON f.dependencia_facultad_id = c.id_facultad
      LEFT JOIN (
-         SELECT cl.codigo_curso,
+         SELECT cl.curso_id,
                 json_agg(json_build_object(
                   'id_laboratorio', u.ual_id,
                   'nombre', u.nombre
                 ) ORDER BY u.nombre) AS nombres
          FROM curso_laboratorio cl
-         JOIN ual u ON u.ual_id = cl.id_laboratorio
+         JOIN ual u ON u.ual_id = cl.ual_id
          WHERE cl.activo = TRUE
-         GROUP BY cl.codigo_curso
-     ) lab ON lab.codigo_curso = c.codigo_curso
+         GROUP BY cl.curso_id
+     ) lab ON lab.curso_id = c.id
      WHERE c.activo = TRUE
        AND c.id_facultad = ANY($1::int[])
        AND EXISTS (
          SELECT 1
          FROM curso_laboratorio cl2
-         WHERE cl2.codigo_curso = c.codigo_curso
+         WHERE cl2.curso_id = c.id
            AND cl2.activo = TRUE
-           AND cl2.id_laboratorio = ANY($2::int[])
+           AND cl2.ual_id = ANY($2::int[])
        )
      ORDER BY c.fecha_creacion DESC`,
     [scope.facultyIds, scope.ualIds]
@@ -270,8 +270,8 @@ router.get('/list', requireEquiposAccess, async function (req, res) {
 
     const asociadosQ = codigosPermitidos.length
       ? await pool.query(
-          `SELECT ee.codigo_curso,
-                  ee.id_equipo,
+          `SELECT c.codigo_curso,
+                  ee.equipo_id AS id_equipo,
                   ee.activo,
                   e.codigo AS equipo_codigo,
                   e.nombre AS equipo_nombre,
@@ -279,10 +279,11 @@ router.get('/list', requireEquiposAccess, async function (req, res) {
                   e.laboratorio AS equipo_laboratorio,
                   e.estado AS equipo_estado
            FROM equipo_especializado ee
-           JOIN equipo_catalogo e ON e.id = ee.id_equipo
+           JOIN curso c ON c.id = ee.curso_id
+           JOIN equipo_catalogo e ON e.id = ee.equipo_id
            WHERE ee.activo = TRUE
-             AND ee.codigo_curso = ANY($1::varchar(100)[])
-           ORDER BY ee.codigo_curso ASC, e.nombre ASC`,
+             AND c.codigo_curso = ANY($1::varchar(100)[])
+           ORDER BY c.codigo_curso ASC, e.nombre ASC`,
           [codigosPermitidos]
         )
       : { rows: [] };
@@ -336,7 +337,7 @@ router.post('/asociar', requireEquiposAccess, async function (req, res) {
     }
 
     const existCurso = await client.query(
-      'SELECT codigo_curso, nombre_curso FROM cursos WHERE codigo_curso = $1',
+      'SELECT id, codigo_curso, nombre_curso FROM curso WHERE codigo_curso = $1',
       [codigoCurso]
     );
     if (existCurso.rows.length === 0) {
@@ -353,22 +354,22 @@ router.post('/asociar', requireEquiposAccess, async function (req, res) {
         `UPDATE equipo_especializado
          SET activo = FALSE,
              fecha_modificacion = CURRENT_TIMESTAMP
-         WHERE codigo_curso = $1
-           AND id_equipo != ALL($2::int[])
+         WHERE curso_id = $1
+           AND equipo_id != ALL($2::int[])
            AND activo = TRUE`,
-        [codigoCurso, idsSet.length ? idsSet : [0]]
+        [existCurso.rows[0].id, idsSet.length ? idsSet : [0]]
       );
     }
 
     for (const idEquipo of idsSet) {
       const rs = await client.query(
-        `INSERT INTO equipo_especializado (codigo_curso, id_equipo, activo)
+        `INSERT INTO equipo_especializado (curso_id, equipo_id, activo)
          VALUES ($1, $2, TRUE)
-         ON CONFLICT (codigo_curso, id_equipo) DO UPDATE
+         ON CONFLICT (curso_id, equipo_id) DO UPDATE
            SET activo = TRUE,
                fecha_modificacion = CURRENT_TIMESTAMP
          RETURNING (xmax = 0) AS is_new`,
-        [codigoCurso, idEquipo]
+        [existCurso.rows[0].id, idEquipo]
       );
       if (rs.rows.length) {
         if (rs.rows[0].is_new) insertados += 1;
@@ -468,7 +469,7 @@ router.post('/retirar', requireEquiposAccess, async function (req, res) {
     }
 
     const curso = await client.query(
-      'SELECT codigo_curso, nombre_curso FROM cursos WHERE codigo_curso = $1',
+      'SELECT id, codigo_curso, nombre_curso FROM curso WHERE codigo_curso = $1',
       [codigoCurso]
     );
     if (curso.rows.length === 0) {
@@ -481,11 +482,11 @@ router.post('/retirar', requireEquiposAccess, async function (req, res) {
       `UPDATE equipo_especializado
        SET activo = FALSE,
            fecha_modificacion = CURRENT_TIMESTAMP
-       WHERE codigo_curso = $1
-         AND id_equipo = ANY($2::int[])
+       WHERE curso_id = $1
+         AND equipo_id = ANY($2::int[])
          AND activo = TRUE
-       RETURNING codigo_curso, id_equipo`,
-      [codigoCurso, idsSet]
+       RETURNING curso_id, equipo_id`,
+      [curso.rows[0].id, idsSet]
     );
     const retirados = retiradosQ.rows.length;
 

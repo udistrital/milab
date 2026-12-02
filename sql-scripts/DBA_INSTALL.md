@@ -30,11 +30,11 @@ Ejecutar en este orden:
 1. `prod/db_structure.sql`
 2. `prod/db_structure_prestamos.sql`
 3. `prod/db_structure_certificacion.sql`
-4. `prod/db_seed_system.sql`
-5. `prod/db_seed_prestamos.sql`
-6. `prod/db_seed_certificacion.sql`
-7. `preprod/db_structure_inventarios.sql`
-8. `preprod/db_structure_hojas_vida.sql`
+4. `preprod/db_structure_inventarios.sql`
+5. `preprod/db_structure_hojas_vida.sql`
+6. `prod/db_seed_system.sql`
+7. `prod/db_seed_prestamos.sql`
+8. `prod/db_seed_certificacion.sql`
 9. `preprod/db_seed_inventarios.sql`
 10. `preprod/db_seed_hojas_vida.sql`
 11. `preprod/db_seed_pruebas_ofuscado.sql` (solo al reconstruir el ambiente de pruebas)
@@ -46,19 +46,16 @@ Reemplazar variables de conexion segun el ambiente.
 1. Estructura base y permisos:
 
 psql -h <host> -p <port> -U <user> -d <db> -f prod/db_structure.sql
+psql -h <host> -p <port> -U <user> -d <db> -f prod/db_structure_prestamos.sql
+psql -h <host> -p <port> -U <user> -d <db> -f prod/db_structure_certificacion.sql
+psql -h <host> -p <port> -U <user> -d <db> -f preprod/db_structure_inventarios.sql
+psql -h <host> -p <port> -U <user> -d <db> -f preprod/db_structure_hojas_vida.sql
 
 2. Catalogos y RBAC:
 
 psql -h <host> -p <port> -U <user> -d <db> -f prod/db_seed_system.sql
-
-3. Modulos:
-
-psql -h <host> -p <port> -U <user> -d <db> -f prod/db_structure_prestamos.sql
-psql -h <host> -p <port> -U <user> -d <db> -f prod/db_structure_certificacion.sql
 psql -h <host> -p <port> -U <user> -d <db> -f prod/db_seed_prestamos.sql
 psql -h <host> -p <port> -U <user> -d <db> -f prod/db_seed_certificacion.sql
-psql -h <host> -p <port> -U <user> -d <db> -f preprod/db_structure_inventarios.sql
-psql -h <host> -p <port> -U <user> -d <db> -f preprod/db_structure_hojas_vida.sql
 psql -h <host> -p <port> -U <user> -d <db> -f preprod/db_seed_inventarios.sql
 psql -h <host> -p <port> -U <user> -d <db> -f preprod/db_seed_hojas_vida.sql
 psql -v ON_ERROR_STOP=1 -h <host> -p <port> -U <user> -d <db> -f preprod/db_seed_pruebas_ofuscado.sql
@@ -142,10 +139,28 @@ asignaciones oficiales. No crea UALs nuevos.
 - Respete el orden indicado: cada seed se ejecuta despues de su estructura y el seed
   de inventarios necesita los roles y menus base creados por db_seed_system.sql.
 - db_structure_inventarios.sql migra los campos descriptivos antiguos de equipo a
-  inventario y crea equipo_catalogo. Debe ejecutarse antes de db_seed_certificacion.sql.
+  inventario y crea equipo_catalogo. Debe ejecutarse antes de los seeds de Certificacion
+  e Inventarios.
+- Para una instalacion nueva, conserve el orden de ejecucion anterior. En una base existente
+  que aun tenga cursos y relaciones por codigo, detenga la aplicacion y ejecute primero
+  preprod/db_structure_inventarios.sql; despues ejecute prod/db_structure_certificacion.sql.
+  Ejecute ambos seeds y despliegue la aplicacion nueva antes de reanudar el servicio. El DDL
+  de Certificacion aborta explicitamente si detecta la estructura antigua sin migrar.
 - En la fase OATI, db_structure_inventarios.sql agrega y completa metadatos estándar donde
   faltan, conserva fecha_ultima_modificacion de config_facultad_multas como equivalente
   existente y mantiene fecha_modificacion en las entidades modificables mediante triggers.
+- La fase 2 usa curso.id como clave primaria, conserva codigo_curso como clave única y
+  renombra cursos a curso. Las relaciones internas usan curso_id; curso_laboratorio usa
+  ual_id y equipo_especializado usa equipo_id. Las solicitudes conservan codigo_curso
+  como snapshot histórico, además de su FK curso_id.
+- El seed conserva ON CONFLICT (codigo_curso) en curso, pero inserta las relaciones por
+  ID. db_structure_inventarios.sql migra en sitio los datos existentes y
+  db_structure_certificacion.sql define o valida el esquema final. Aplique ambos scripts
+  en el orden correspondiente al tipo de despliegue descrito arriba.
+- En las tablas de Inventarios, las referencias a inventario_carga se llaman
+  inventario_carga_id; en Conciliaciones ARKA, las referencias a la corrida se llaman
+  arka_conciliacion_corrida_id. El script renombra esas columnas en sitio y la aplicación
+  conserva los nombres anteriores sólo en las respuestas públicas que ya los exponen.
 - db_seed_inventarios.sql amplía valor_compra y costo a NUMERIC(20,7); ejecútelo después de
   db_structure_hojas_vida.sql, conforme al orden indicado.
 - db_seed_inventarios.sql se ejecuta despues de db_seed_certificacion.sql porque
@@ -155,8 +170,10 @@ asignaciones oficiales. No crea UALs nuevos.
   opcion administrativa desde `db_seed_system.sql`.
 - equipo conserva su id y solo los datos operativos; consultas descriptivas deben usar
   la vista equipo_catalogo, que proyecta la informacion canonica de inventario.
-- En una base existente, detenga la aplicacion antes de ejecutar db_structure_inventarios.sql;
-  el script conserva los ids y migrará los equipos sin vínculo a registros tipo legado.
+- En una base existente, detenga la aplicacion antes de ejecutar la migracion y despliegue la
+  versión de aplicación correspondiente antes de reanudarla; la fase 2 cambia nombres de
+  columnas en sitio y no contempla coexistencia entre versiones. El script conserva los ids y
+  migrará los equipos sin vínculo a registros tipo legado.
 - Este mismo script crea coordinador_ual_encargado, requerido por inventarios, facultades,
   coordinadores registrados y dashboard. Recupera el encargado de la primera carga aprobada
   de cada UAL (fecha de resolucion e ID), conserva relaciones existentes y dirige las cargas

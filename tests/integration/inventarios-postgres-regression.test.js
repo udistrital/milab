@@ -44,7 +44,7 @@ async function initializeInventoryApprovalSchema(db) {
     CREATE TABLE coordinador_ual_encargado (
       ual_id INT PRIMARY KEY REFERENCES ual(ual_id),
       coordinador_documento VARCHAR(50) NOT NULL REFERENCES coordinador(documento),
-      carga_id INT REFERENCES inventario_carga(id)
+      inventario_carga_id INT REFERENCES inventario_carga(id)
     );
     CREATE TABLE inventario (
       id INT PRIMARY KEY,
@@ -53,7 +53,7 @@ async function initializeInventoryApprovalSchema(db) {
       nombre_bien TEXT,
       atributos JSONB NOT NULL DEFAULT '{}'::jsonb,
       espacio_fisico TEXT,
-      carga_id INT REFERENCES inventario_carga(id),
+      inventario_carga_id INT REFERENCES inventario_carga(id),
       estado_aprobacion TEXT NOT NULL DEFAULT 'pendiente',
       disponible_prestamo BOOLEAN NOT NULL DEFAULT FALSE,
       fecha_modificacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -64,7 +64,7 @@ async function initializeInventoryApprovalSchema(db) {
     ALTER TABLE equipo ADD COLUMN estado TEXT NOT NULL DEFAULT 'disponible';
     CREATE TABLE inventario_carga_fila (
       id INT PRIMARY KEY,
-      carga_id INT NOT NULL REFERENCES inventario_carga(id),
+      inventario_carga_id INT NOT NULL REFERENCES inventario_carga(id),
       numero_fila INT NOT NULL,
       inventario_id INT REFERENCES inventario(id),
       estado TEXT NOT NULL
@@ -74,7 +74,7 @@ async function initializeInventoryApprovalSchema(db) {
       tipo_inventario TEXT NOT NULL,
       estado TEXT NOT NULL,
       sin_inventario BOOLEAN NOT NULL DEFAULT FALSE,
-      carga_id INT REFERENCES inventario_carga(id),
+      inventario_carga_id INT REFERENCES inventario_carga(id),
       aprobado_por_documento VARCHAR(50) REFERENCES coordinador(documento),
       fecha_aprobacion TIMESTAMPTZ,
       fecha_modificacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -82,7 +82,7 @@ async function initializeInventoryApprovalSchema(db) {
     );
     CREATE TABLE inventario_auditoria (
       id BIGSERIAL PRIMARY KEY,
-      carga_id INT REFERENCES inventario_carga(id),
+      inventario_carga_id INT REFERENCES inventario_carga(id),
       inventario_id INT REFERENCES inventario(id),
       ual_id INT REFERENCES ual(ual_id),
       actor_documento TEXT,
@@ -98,12 +98,14 @@ async function initializeInventoryApprovalSchema(db) {
       id, ual_id, tipo_inventario, estado, coordinador_documento, facultad_id, creada_por_documento
     ) VALUES (8, 11, 'equipo_arka', 'pendiente_aprobacion', 'coord-1', 1, 'lab-1');
     INSERT INTO inventario (
-      id, tipo_inventario, placa, nombre_bien, atributos, espacio_fisico, carga_id
+      id, tipo_inventario, placa, nombre_bien, atributos, espacio_fisico, inventario_carga_id
     ) VALUES (
       41, 'equipo_arka', 'ARKA-001', 'Microscopio', '{"marca":"Marca","modelo":"Modelo"}',
       'Laboratorio uno', 8
     );
-    INSERT INTO inventario_carga_fila (id, carga_id, numero_fila, inventario_id, estado)
+    INSERT INTO inventario_carga_fila (
+      id, inventario_carga_id, numero_fila, inventario_id, estado
+    )
     VALUES (31, 8, 2, 41, 'pendiente_aprobacion');
   `);
 }

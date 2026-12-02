@@ -235,7 +235,7 @@ router.post('/solicitar', requireEstudianteODocente, async function (req, res) {
     if (!codigoCurso) return badRequest(res, 'El campo codigo_curso es obligatorio.');
 
     const cursoCheck = await pool.query(
-      `SELECT codigo_curso, nombre_curso, id_facultad FROM cursos WHERE codigo_curso = $1 AND activo = TRUE LIMIT 1`,
+      `SELECT id, codigo_curso, nombre_curso, id_facultad FROM curso WHERE codigo_curso = $1 AND activo = TRUE LIMIT 1`,
       [codigoCurso]
     );
     if (cursoCheck.rows.length === 0) {
@@ -246,10 +246,10 @@ router.post('/solicitar', requireEstudianteODocente, async function (req, res) {
     const pendienteCheck = await pool.query(
       `SELECT 1 AS ok FROM solicitud_capacitacion
         WHERE solicitante_documento = $1
-          AND codigo_curso = $2
+          AND curso_id = $2
           AND estado = 'pendiente'
         LIMIT 1`,
-      [doc, codigoCurso]
+      [doc, curso.id]
     );
     if (pendienteCheck.rows.length > 0) {
       return res.status(409).json({
@@ -262,6 +262,7 @@ router.post('/solicitar', requireEstudianteODocente, async function (req, res) {
     const insert = await pool.query(
       `
       INSERT INTO solicitud_capacitacion (
+        curso_id,
         solicitante_documento,
         solicitante_usuario_id,
         solicitante_nombre,
@@ -272,11 +273,12 @@ router.post('/solicitar', requireEstudianteODocente, async function (req, res) {
         motivo,
         mensaje_solicitante,
         estado
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pendiente')
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pendiente')
       RETURNING id, codigo_curso, nombre_curso_snapshot, estado, fecha_creacion,
                 ual_id AS ual_id_solicitud
       `,
       [
+        curso.id,
         doc,
         uid,
         getSessionUserNombre(req),
@@ -458,7 +460,7 @@ router.post('/gestion/sesiones/programar', requireLaboratoristaOAdmin, async fun
     if (cupo > 5000) return badRequest(res, 'cupo no puede exceder 5000.');
 
     const curso = await pool.query(
-      `SELECT codigo_curso, nombre_curso, id_facultad FROM cursos WHERE codigo_curso = $1 AND activo = TRUE LIMIT 1`,
+      `SELECT id, codigo_curso, nombre_curso, id_facultad FROM curso WHERE codigo_curso = $1 AND activo = TRUE LIMIT 1`,
       [cursoCodigo]
     );
     if (curso.rows.length === 0) {
@@ -552,11 +554,11 @@ router.post('/gestion/sesiones/programar', requireLaboratoristaOAdmin, async fun
            fecha_notificacion_programacion = CURRENT_TIMESTAMP,
            fecha_modificacion = CURRENT_TIMESTAMP
          WHERE solicitante_documento IN (
-           SELECT solicitante_documento FROM solicitud_capacitacion WHERE codigo_curso = $2 AND estado = 'pendiente' LIMIT 200
-         ) AND codigo_curso = $2 AND estado = 'pendiente'`,
+           SELECT solicitante_documento FROM solicitud_capacitacion WHERE curso_id = $2 AND estado = 'pendiente' LIMIT 200
+         ) AND curso_id = $2 AND estado = 'pendiente'`,
         [
           '; Notificación automática: nueva sesión programada id=' + sesionNueva.id + '. ',
-          cursoCodigo,
+          cursoRow.id,
           sesionNueva.id,
         ]
       );
@@ -587,7 +589,7 @@ router.post('/gestion/sesiones/programar', requireLaboratoristaOAdmin, async fun
                   SELECT solicitante_documento AS documento,
                          COALESCE(solicitante_nombre, '') AS nombre_snapshot
                   FROM solicitud_capacitacion
-                  WHERE codigo_curso = $1
+                  WHERE curso_id = $1
                     AND estado IN ('pendiente','notificado','notificado_programada')
                     AND activo = TRUE
                   UNION
@@ -607,7 +609,7 @@ router.post('/gestion/sesiones/programar', requireLaboratoristaOAdmin, async fun
                 WHERE u.correo IS NOT NULL AND BTRIM(u.correo) <> ''
                 LIMIT 250
               `,
-              [sesionNueva.codigo_curso, sesionNueva.id]
+              [cursoRow.id, sesionNueva.id]
             );
 
             const destinatarios = (rsDest.rows || []).filter(function (r) {
@@ -1092,7 +1094,7 @@ router.get('/mis-certificaciones', requireEstudianteODocente, async function (re
         LEFT JOIN sesion_capacitacion s ON s.id = c.sesion_capacitacion_id
         LEFT JOIN ual u ON u.ual_id = c.ual_id
         LEFT JOIN dependencia_facultad f ON f.dependencia_facultad_id = c.facultad_id
-        LEFT JOIN cursos cur ON cur.codigo_curso = c.codigo_curso
+        LEFT JOIN curso cur ON cur.codigo_curso = c.codigo_curso
        WHERE c.usuario_documento = $1
        ORDER BY CASE WHEN c.activo = TRUE AND c.fecha_vencimiento > CURRENT_TIMESTAMP THEN 0 ELSE 1 END,
                 c.fecha_vencimiento DESC, c.id DESC
@@ -1976,7 +1978,7 @@ function buildReporteAggregateSql(clauses, params, extraLimit) {
            s.fecha_creacion,
            s.fecha_modificacion
       FROM sesion_capacitacion s
-      LEFT JOIN cursos c ON c.codigo_curso = s.codigo_curso
+      LEFT JOIN curso c ON c.codigo_curso = s.codigo_curso
       LEFT JOIN ual u    ON u.ual_id = s.ual_id
       LEFT JOIN dependencia_facultad f ON f.dependencia_facultad_id = s.facultad_id
     ${where}

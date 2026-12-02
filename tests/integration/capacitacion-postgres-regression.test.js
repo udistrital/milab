@@ -490,41 +490,43 @@ test(
 
       await assert.rejects(
         fixture.db.query(
-          `INSERT INTO curso_laboratorio (codigo_curso, id_laboratorio)
-           VALUES ('COURSE-1', 12)`
+          `INSERT INTO curso_laboratorio (curso_id, ual_id)
+           SELECT id, 12 FROM curso WHERE codigo_curso = 'COURSE-1'`
         ),
         (error) => /no pertenece a la facultad/i.test(error.message)
       );
 
       await fixture.db.query(
-        `INSERT INTO curso_laboratorio (codigo_curso, id_laboratorio)
-         VALUES ('COURSE-2', 12)`
+        `INSERT INTO curso_laboratorio (curso_id, ual_id)
+         SELECT id, 12 FROM curso WHERE codigo_curso = 'COURSE-2'`
       );
       await assert.rejects(
         fixture.db.query(
           `UPDATE curso_laboratorio
-              SET id_laboratorio = 11
-            WHERE codigo_curso = 'COURSE-2' AND id_laboratorio = 12`
+              SET ual_id = 11
+            WHERE curso_id = (SELECT id FROM curso WHERE codigo_curso = 'COURSE-2')
+              AND ual_id = 12`
         ),
         (error) => /no pertenece a la facultad/i.test(error.message)
       );
 
       await fixture.db.query('INSERT INTO equipo (id) VALUES (1)');
       await fixture.db.query(
-        `INSERT INTO equipo_especializado (codigo_curso, id_equipo)
-         VALUES ('COURSE-1', 1)`
+        `INSERT INTO equipo_especializado (curso_id, equipo_id)
+         SELECT id, 1 FROM curso WHERE codigo_curso = 'COURSE-1'`
       );
       assert.deepEqual(
         (await getCursosActivosDeEquipo(fixture.db, 1)).map((course) => course.codigo_curso),
         ['COURSE-1']
       );
-      await fixture.db.query(`UPDATE cursos SET activo = FALSE WHERE codigo_curso = 'COURSE-1'`);
+      await fixture.db.query(`UPDATE curso SET activo = FALSE WHERE codigo_curso = 'COURSE-1'`);
       assert.deepEqual(await getCursosActivosDeEquipo(fixture.db, 1), []);
-      await fixture.db.query(`UPDATE cursos SET activo = TRUE WHERE codigo_curso = 'COURSE-1'`);
+      await fixture.db.query(`UPDATE curso SET activo = TRUE WHERE codigo_curso = 'COURSE-1'`);
       await fixture.db.query(
         `UPDATE equipo_especializado
             SET activo = FALSE
-          WHERE codigo_curso = 'COURSE-1' AND id_equipo = 1`
+          WHERE curso_id = (SELECT id FROM curso WHERE codigo_curso = 'COURSE-1')
+            AND equipo_id = 1`
       );
       assert.deepEqual(await getCursosActivosDeEquipo(fixture.db, 1), []);
     } finally {

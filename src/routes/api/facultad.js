@@ -105,7 +105,8 @@ async function fetchUalsByFacultyId(facultadId) {
     const coordinatorAssignment = includeUalAssignments
       ? `(SELECT json_build_object(
            'documento', c.documento, 'nombre', c.nombre, 'correo', c.correo,
-           'activo', c.activo, 'fecha_asignacion', e.fecha_asignacion, 'carga_id', e.carga_id
+           'activo', c.activo, 'fecha_asignacion', e.fecha_asignacion,
+           'carga_id', e.inventario_carga_id
          )
          FROM coordinador_ual_encargado e
          JOIN coordinador c ON c.documento = e.coordinador_documento

@@ -193,15 +193,15 @@ DO UPDATE SET can_view = TRUE,
               fecha_modificacion = CURRENT_TIMESTAMP;
 
 INSERT INTO equipo_especializado (
-    codigo_curso,
-    id_equipo,
+    curso_id,
+    equipo_id,
     activo
 )
 SELECT
-    cursos.codigo_curso,
+    curso.id,
     equipo.id,
     TRUE
-FROM cursos
+FROM curso
 CROSS JOIN LATERAL (
     SELECT id
     FROM equipo_catalogo
@@ -209,8 +209,8 @@ CROSS JOIN LATERAL (
     ORDER BY id
     LIMIT 1
 ) AS equipo
-WHERE cursos.codigo_curso LIKE 'MOCK-COURSE-%'
-ON CONFLICT (codigo_curso, id_equipo) DO UPDATE
+WHERE curso.codigo_curso LIKE 'MOCK-COURSE-%'
+ON CONFLICT (curso_id, equipo_id) DO UPDATE
 SET activo = TRUE,
     fecha_modificacion = CURRENT_TIMESTAMP;
 

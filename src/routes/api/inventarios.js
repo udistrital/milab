@@ -562,7 +562,7 @@ async function addInventoryAudit(client, req, entry) {
   await client.query(
     `
       INSERT INTO inventario_auditoria (
-        carga_id,
+        inventario_carga_id,
         inventario_id,
         ual_id,
         actor_documento,
@@ -805,7 +805,7 @@ async function assignLaboratoryCoordinator(client, req, batch, current) {
   }
 
   await client.query(
-    `INSERT INTO coordinador_ual_encargado (ual_id, coordinador_documento, carga_id)
+    `INSERT INTO coordinador_ual_encargado (ual_id, coordinador_documento, inventario_carga_id)
      VALUES ($1, $2, $3)`,
     [batch.ual_id, document, batch.id]
   );
@@ -833,14 +833,14 @@ async function flagExistingIdentifiers(client, rows, ualId, options = {}) {
         WHERE placa IS NOT NULL
           AND estado_aprobacion <> 'rechazado'
           AND ($3::integer IS NULL OR id <> $3)
-          AND ($4::integer IS NULL OR carga_id IS DISTINCT FROM $4)
+          AND ($4::integer IS NULL OR inventario_carga_id IS DISTINCT FROM $4)
         UNION
         SELECT UPPER(REGEXP_REPLACE(serie, '\\s', '', 'g')) AS normalized
         FROM inventario
         WHERE serie IS NOT NULL
           AND estado_aprobacion <> 'rechazado'
           AND ($3::integer IS NULL OR id <> $3)
-          AND ($4::integer IS NULL OR carga_id IS DISTINCT FROM $4)
+          AND ($4::integer IS NULL OR inventario_carga_id IS DISTINCT FROM $4)
         UNION
         SELECT valor_normalizado AS normalized
         FROM inventario_identificador ii
@@ -849,7 +849,7 @@ async function flagExistingIdentifiers(client, rows, ualId, options = {}) {
           AND ii.activo = TRUE
           AND i.estado_aprobacion <> 'rechazado'
           AND ($3::integer IS NULL OR i.id <> $3)
-          AND ($4::integer IS NULL OR i.carga_id IS DISTINCT FROM $4)
+          AND ($4::integer IS NULL OR i.inventario_carga_id IS DISTINCT FROM $4)
       ) existentes
       WHERE normalized = ANY($1::text[])
     `,
@@ -1318,7 +1318,8 @@ async function getManagementContext(client, req, selectedUalId) {
       await Promise.all([
         client.query(
           `
-            SELECT ual_id, tipo_inventario, estado, sin_inventario, carga_id
+            SELECT ual_id, tipo_inventario, estado, sin_inventario,
+                   inventario_carga_id AS carga_id
             FROM inventario_estado_laboratorio
             WHERE ual_id = ANY($1::int[])
           `,
@@ -1475,7 +1476,7 @@ async function getManagementContext(client, req, selectedUalId) {
             (
               SELECT auditoria.detalle->>'comentario'
               FROM inventario_auditoria auditoria
-              WHERE auditoria.carga_id = c.id
+              WHERE auditoria.inventario_carga_id = c.id
                 AND auditoria.accion = 'carga_devuelta'
               ORDER BY auditoria.fecha_creacion DESC, auditoria.id DESC
               LIMIT 1
@@ -1483,7 +1484,7 @@ async function getManagementContext(client, req, selectedUalId) {
             (
               SELECT f.datos_originales
               FROM inventario_carga_fila f
-              WHERE f.carga_id = c.id
+              WHERE f.inventario_carga_id = c.id
               ORDER BY f.numero_fila
               LIMIT 1
             ) AS primera_fila_original
@@ -1624,7 +1625,7 @@ async function fetchBatchRows(client, cargaId) {
     `
       SELECT numero_fila, estado, payload, datos_originales, errores
       FROM inventario_carga_fila
-      WHERE carga_id = $1
+      WHERE inventario_carga_id = $1
       ORDER BY numero_fila
     `,
     [cargaId]
@@ -1637,7 +1638,7 @@ async function fetchInventoryReviewHistory(client, cargaId) {
     `
       SELECT accion, actor_documento, actor_rol, detalle, fecha_creacion
       FROM inventario_auditoria
-      WHERE carga_id = $1
+      WHERE inventario_carga_id = $1
         AND accion IN (
           'carga_previsualizada',
           'carga_devuelta',
@@ -2810,13 +2811,13 @@ router.post(
         }
         let savedBatch;
         if (retryLoadId) {
-          await client.query('DELETE FROM inventario_carga_fila WHERE carga_id = $1', [
+          await client.query('DELETE FROM inventario_carga_fila WHERE inventario_carga_id = $1', [
             retryLoadId,
           ]);
           await client.query(
             `
               DELETE FROM inventario
-              WHERE carga_id = $1
+              WHERE inventario_carga_id = $1
                 AND estado_aprobacion = 'pendiente'
             `,
             [retryLoadId]
@@ -2878,7 +2879,7 @@ router.post(
           await client.query(
             `
               INSERT INTO inventario_carga_fila (
-                carga_id, numero_fila, estado, payload, datos_originales, errores
+                inventario_carga_id, numero_fila, estado, payload, datos_originales, errores
               )
               VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb)
             `,
@@ -3351,7 +3352,7 @@ router.post('/individual', requireInventoryAccess, async function (req, res, nex
               estado_aprobacion,
               modo_control,
               atributos,
-              carga_id
+              inventario_carga_id
             )
             VALUES (
               NULLIF($1, ''),
@@ -3931,7 +3932,7 @@ router.post('/cargas/:id/cancelar', requireInventoryEditor, async function (req,
           SELECT EXISTS (
             SELECT 1
             FROM inventario_auditoria
-            WHERE carga_id = $1
+            WHERE inventario_carga_id = $1
               AND accion = 'carga_reemplazada'
           ) AS es_reemplazo
         `,
@@ -4053,7 +4054,7 @@ router.post('/cargas/:id/confirmar', requireInventoryEditor, async function (req
           `
               SELECT *
               FROM inventario_carga_fila
-              WHERE carga_id = $1
+              WHERE inventario_carga_id = $1
               ORDER BY numero_fila
               FOR UPDATE
             `,
@@ -4107,7 +4108,7 @@ router.post('/cargas/:id/confirmar', requireInventoryEditor, async function (req
           `
               SELECT *
               FROM inventario_carga_fila
-              WHERE carga_id = $1
+              WHERE inventario_carga_id = $1
                 AND estado = 'exitosa'
               ORDER BY numero_fila
               FOR UPDATE
@@ -4153,7 +4154,7 @@ router.post('/cargas/:id/confirmar', requireInventoryEditor, async function (req
                 estado_aprobacion,
                 modo_control,
                 atributos,
-                carga_id
+                inventario_carga_id
               )
               VALUES (
                 NULLIF($1, ''),
@@ -4261,7 +4262,7 @@ router.post('/cargas/:id/confirmar', requireInventoryEditor, async function (req
         `
             UPDATE inventario_carga_fila
             SET estado = 'pendiente_aprobacion'
-            WHERE carga_id = $1
+            WHERE inventario_carga_id = $1
               AND estado = 'exitosa'
           `,
         [cargaId]
@@ -4843,7 +4844,7 @@ router.post(
               i.tipo_inventario
             FROM inventario_carga_fila f
             LEFT JOIN inventario i ON i.id = f.inventario_id
-            WHERE f.carga_id = $1
+            WHERE f.inventario_carga_id = $1
               AND f.estado = 'pendiente_aprobacion'
             ORDER BY f.numero_fila
             FOR UPDATE OF f
@@ -4934,7 +4935,7 @@ router.post(
               UPDATE inventario
               SET estado_aprobacion = 'rechazado',
                   fecha_modificacion = CURRENT_TIMESTAMP
-              WHERE carga_id = $1
+              WHERE inventario_carga_id = $1
                 AND estado_aprobacion = 'pendiente'
             `,
             [cargaId]
@@ -4944,7 +4945,7 @@ router.post(
               UPDATE inventario_identificador
               SET activo = FALSE
               WHERE inventario_id IN (
-                SELECT id FROM inventario WHERE carga_id = $1
+                SELECT id FROM inventario WHERE inventario_carga_id = $1
               )
                 AND activo = TRUE
             `,
@@ -4954,7 +4955,7 @@ router.post(
             `
               UPDATE inventario_carga_fila
               SET estado = 'rechazada'
-              WHERE carga_id = $1
+              WHERE inventario_carga_id = $1
                 AND estado = 'pendiente_aprobacion'
             `,
             [cargaId]
@@ -4991,7 +4992,7 @@ router.post(
               tipo_inventario,
               estado,
               sin_inventario,
-              carga_id,
+              inventario_carga_id,
               aprobado_por_documento,
               fecha_aprobacion
             )
@@ -5009,11 +5010,11 @@ router.post(
                   THEN inventario_estado_laboratorio.sin_inventario
                 ELSE FALSE
               END,
-              carga_id = CASE
+              inventario_carga_id = CASE
                 WHEN EXCLUDED.estado = 'aprobado'
                   OR inventario_estado_laboratorio.estado <> 'aprobado'
-                  THEN EXCLUDED.carga_id
-                ELSE inventario_estado_laboratorio.carga_id
+                  THEN EXCLUDED.inventario_carga_id
+                ELSE inventario_estado_laboratorio.inventario_carga_id
               END,
               aprobado_por_documento = CASE
                 WHEN EXCLUDED.estado = 'aprobado' THEN EXCLUDED.aprobado_por_documento

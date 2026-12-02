@@ -4451,7 +4451,7 @@ function parseCapacitacionEntregaPayload(raw, cursosEquipo = []) {
 async function validarCursosExistenActivos(client, cursosArray) {
   const codigos = cursosArray.map((c) => c.codigo_curso);
   const rs = await client.query(
-    `SELECT codigo_curso, nombre_curso, id_facultad FROM cursos WHERE codigo_curso = ANY($1::text[]) AND activo = TRUE`,
+    `SELECT codigo_curso, nombre_curso, id_facultad FROM curso WHERE codigo_curso = ANY($1::text[]) AND activo = TRUE`,
     [codigos]
   );
   const mapa = new Map();
@@ -7335,7 +7335,7 @@ async function fetchCursosActivosParaEquipoForm(normalizedItem) {
     const result = await pool.query(
       `
         SELECT c.codigo_curso, c.nombre_curso, c.id_facultad, f.nombre AS facultad_nombre
-        FROM cursos c
+        FROM curso c
         JOIN dependencia_facultad f ON f.dependencia_facultad_id = c.id_facultad
         ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
         ORDER BY f.nombre ASC, c.nombre_curso ASC
@@ -7356,10 +7356,10 @@ async function fetchCapacitacionAsociadaEquipo(idEquipo) {
       return { requiere_capacitacion: false, codigo_curso_asociado: '' };
     const result = await pool.query(
       `
-        SELECT e.codigo_curso, c.nombre_curso
+        SELECT c.codigo_curso, c.nombre_curso
         FROM equipo_especializado e
-        LEFT JOIN cursos c ON c.codigo_curso = e.codigo_curso
-        WHERE e.id_equipo = $1 AND e.activo = TRUE
+        JOIN curso c ON c.id = e.curso_id
+        WHERE e.equipo_id = $1 AND e.activo = TRUE
         LIMIT 1
       `,
       [id]
@@ -7379,20 +7379,27 @@ async function replaceEquipoCapacitacionAsociada(client, idEquipo, payload) {
   if (!client || !idEquipo) return null;
   const id = Number(idEquipo);
   if (!Number.isInteger(id) || id <= 0) return null;
-  await client.query('DELETE FROM equipo_especializado WHERE id_equipo = $1', [id]);
+  await client.query('DELETE FROM equipo_especializado WHERE equipo_id = $1', [id]);
   const requiere = Boolean(payload?.requiere_capacitacion);
   const codigoCurso = sanitizeText(payload?.codigo_curso_asociado);
   if (requiere && codigoCurso) {
-    await client.query(
+    const result = await client.query(
       `
-        INSERT INTO equipo_especializado (codigo_curso, id_equipo, activo, fecha_creacion, fecha_modificacion)
-        VALUES ($1, $2, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-        ON CONFLICT (codigo_curso, id_equipo) DO UPDATE
+        INSERT INTO equipo_especializado (
+          curso_id, equipo_id, activo, fecha_creacion, fecha_modificacion
+        )
+        SELECT c.id, $2, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+        FROM curso c
+        WHERE c.codigo_curso = $1
+        ON CONFLICT (curso_id, equipo_id) DO UPDATE
           SET activo = EXCLUDED.activo,
               fecha_modificacion = CURRENT_TIMESTAMP
       `,
       [codigoCurso, id]
     );
+    if (result.rowCount !== 1) {
+      throw new Error(`El curso "${codigoCurso}" no existe.`);
+    }
   }
   return { requiere_capacitacion: requiere, codigo_curso_asociado: codigoCurso };
 }

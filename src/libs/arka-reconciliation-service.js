@@ -255,7 +255,7 @@ function createArkaReconciliationService({
 
   async function insertDetails(client, runId, details) {
     const columnNames = [
-      'corrida_id',
+      'arka_conciliacion_corrida_id',
       'indice_arka',
       'arka_id',
       'arka_elemento_acta_id',
@@ -315,7 +315,7 @@ function createArkaReconciliationService({
     await client.query(
       `
         INSERT INTO arka_conciliacion_ual (
-          corrida_id, ual_id, total_milab, total_coincidencias, total_no_coincidentes
+          arka_conciliacion_corrida_id, ual_id, total_milab, total_coincidencias, total_no_coincidentes
         )
         ${query.text}
       `,
@@ -362,7 +362,7 @@ function createArkaReconciliationService({
       await databaseClient.query(
         `
           INSERT INTO arka_conciliacion_alerta (
-            coordinador_documento, clave_alerta, corrida_id, ual_id, estado,
+            coordinador_documento, clave_alerta, arka_conciliacion_corrida_id, ual_id, estado,
             primera_aparicion, ultima_aparicion
           )
           SELECT DISTINCT ON (detalle.clave_alerta)
@@ -374,12 +374,12 @@ function createArkaReconciliationService({
             CURRENT_TIMESTAMP,
             CURRENT_TIMESTAMP
           FROM arka_conciliacion_detalle detalle
-          WHERE detalle.corrida_id = $2
+          WHERE detalle.arka_conciliacion_corrida_id = $2
             AND detalle.clave_alerta IS NOT NULL
           ORDER BY detalle.clave_alerta, detalle.id
           ON CONFLICT (coordinador_documento, clave_alerta)
           DO UPDATE SET
-            corrida_id = EXCLUDED.corrida_id,
+            arka_conciliacion_corrida_id = EXCLUDED.arka_conciliacion_corrida_id,
             ual_id = EXCLUDED.ual_id,
             estado = 'activa',
             ultima_aparicion = CURRENT_TIMESTAMP,

@@ -100,9 +100,9 @@ test('a duplicate pending request returns a conflict without inserting another r
     query: async (sql) => {
       queries.push(sql);
       if (sql.includes('FROM multa')) return { rows: [{ total: 0 }] };
-      if (sql.includes('FROM cursos')) {
+      if (sql.includes('FROM curso')) {
         return {
-          rows: [{ codigo_curso: 'COURSE-1', nombre_curso: 'Curso uno', id_facultad: 2 }],
+          rows: [{ id: 1, codigo_curso: 'COURSE-1', nombre_curso: 'Curso uno', id_facultad: 2 }],
         };
       }
       if (sql.includes('FROM solicitud_capacitacion')) return { rows: [{ ok: 1 }] };
@@ -470,9 +470,9 @@ test('a laboratorista cannot schedule a course in an unassigned UAL', async () =
   const loaded = loadRoute({
     query: async (sql, params) => {
       queries.push({ sql, params });
-      if (sql.includes('FROM cursos')) {
+      if (sql.includes('FROM curso')) {
         return {
-          rows: [{ codigo_curso: 'COURSE-1', nombre_curso: 'Curso uno', id_facultad: 2 }],
+          rows: [{ id: 1, codigo_curso: 'COURSE-1', nombre_curso: 'Curso uno', id_facultad: 2 }],
         };
       }
       if (sql.includes('FROM ual')) {

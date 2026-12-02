@@ -128,7 +128,7 @@ async function createPostgresFixture(
       INSERT INTO usuario (id, documento, tipo)
       SELECT n, 'student-' || (n - 54), 'estudiante'
         FROM generate_series(55, 60) AS n;
-      INSERT INTO cursos (codigo_curso, id_facultad, nombre_curso, url_edx)
+      INSERT INTO curso (codigo_curso, id_facultad, nombre_curso, url_edx)
       VALUES
         ('COURSE-1', 1, 'Curso uno', 'https://edx.test/course-1'),
         ('COURSE-2', 2, 'Curso dos', 'https://edx.test/course-2');
