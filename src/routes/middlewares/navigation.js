@@ -6,6 +6,7 @@ const {
 } = require('../../libs/prestamos-module-access');
 const { formatRoleLabel, getPrimaryRole, normalizeRoles } = require('../../libs/roles');
 const { getMenuForRoles } = require('../../libs/menu');
+const { normalizeRoleListForMatch } = require('./auth');
 
 function createLink(label, href, icon) {
   return { label, href, icon };
@@ -146,44 +147,16 @@ function ensureCoordinatorSignatureAccountLink(navigation, roles) {
   };
 }
 
-// Agrega el enlace de monitoreo de hojas de vida y mantenimientos a la sección
-// de monitoreo para los roles con acceso al dashboard.
-function ensureHojasVidaMonitoringLink(navigation, roles) {
-  const normalizedRoles = normalizeRoles(roles);
-  const allowed = normalizedRoles.some((role) =>
-    [
-      'admin',
-      'administrador',
-      'coordinador_general',
-      'coordinador',
-      'laboratorista',
-      'gestor_laboratorio',
-    ].includes(role)
-  );
-  if (!allowed) {
-    return navigation;
-  }
-
-  const targetHref = '/milab/api/dashboard/hojas-vida';
-  const primaryLinks = Array.isArray(navigation.primaryLinks) ? [...navigation.primaryLinks] : [];
-  if (primaryLinks.some((item) => item?.href === targetHref)) {
-    return { ...navigation, primaryLinks };
-  }
-
-  const item = createLink('Monitoreo de hojas de vida', targetHref, 'bi-journal-medical');
-  const monitoringIndex = primaryLinks.findIndex((link) => link?.href === '/milab/api/dashboard');
-  if (monitoringIndex >= 0) {
-    primaryLinks.splice(monitoringIndex + 1, 0, item);
-  } else {
-    primaryLinks.push(item);
-  }
-
-  return { ...navigation, primaryLinks };
+// El monitoreo de hojas de vida y mantenimientos ahora es una pestaña dentro del
+// módulo de Monitoreo (/milab/api/dashboard#hojas-vida), por lo que ya no se
+// agrega un enlace separado en el menú principal.
+function ensureHojasVidaMonitoringLink(navigation) {
+  return navigation;
 }
 
 function ensureDashboardMonitoringLink(navigation, roles) {
   if (!normalizeRoles(roles).includes('gestor_laboratorio')) {
-    return ensureHojasVidaMonitoringLink(navigation, roles);
+    return ensureHojasVidaMonitoringLink(navigation);
   }
 
   const primaryLinks = Array.isArray(navigation.primaryLinks) ? [...navigation.primaryLinks] : [];
@@ -192,7 +165,7 @@ function ensureDashboardMonitoringLink(navigation, roles) {
     primaryLinks.push(createLink('Monitoreo', dashboardHref, 'bi-activity'));
   }
 
-  return ensureHojasVidaMonitoringLink({ ...navigation, primaryLinks }, roles);
+  return ensureHojasVidaMonitoringLink({ ...navigation, primaryLinks });
 }
 
 function ensureInventoryHojasVidaLink(navigation, roles) {
@@ -279,6 +252,8 @@ function buildStaticNavigation(user) {
           '/milab/api/admin/ventana-mantenimiento',
           'bi-cone-striped'
         ),
+        createLink('Festivos colombianos', '/milab/api/admin/festivos', 'bi-calendar2-week'),
+        createLink('Período académico', '/milab/api/admin/periodo', 'bi-calendar3'),
       ])
     );
     primaryLinks.push(createLink('Monitoreo', '/milab/api/dashboard', 'bi-activity'));
@@ -594,61 +569,6 @@ async function getHojasVidaAlertsCount(user) {
   }
 }
 
-async function getActiveSanctionsSummary(user, role) {
-  if (!user || !['estudiante', 'docente'].includes(role)) {
-    return {
-      enabled: false,
-      count: 0,
-      items: [],
-    };
-  }
-
-  const userId = Number(user.id);
-  if (!Number.isInteger(userId) || userId <= 0) {
-    return {
-      enabled: true,
-      count: 0,
-      items: [],
-    };
-  }
-
-  const result = await pool.query(
-    `
-      SELECT
-        m.id,
-        m.cat_multa,
-        m.tipo_sancion,
-        m.fecha_multa,
-        m.con_estado_multa,
-        u.nombre AS ual,
-        COUNT(*) OVER()::int AS total_activas
-      FROM multa m
-      LEFT JOIN ual u ON u.ual_id = m.ual_id
-      WHERE m.usuario_sancionado_id = $1
-        AND m.con_estado_multa = 'ACTIVA'
-      ORDER BY m.fecha_multa DESC NULLS LAST, m.id DESC
-      LIMIT 6
-    `,
-    [userId]
-  );
-
-  const rows = result.rows || [];
-  const totalActivas = rows[0]?.total_activas || 0;
-
-  return {
-    enabled: true,
-    count: totalActivas,
-    items: rows.map((row) => ({
-      id: row.id,
-      categoria: row.cat_multa || 'Sin categoría',
-      tipo: row.tipo_sancion || 'Por definir',
-      estado: row.con_estado_multa || 'ACTIVA',
-      fecha: row.fecha_multa || null,
-      ual: row.ual || 'UAL no disponible',
-    })),
-  };
-}
-
 async function buildNavigation(user) {
   const roles = normalizeRoles(user?.roles || user?.tipo);
   const isAuthenticated = roles.length > 0;
@@ -747,8 +667,10 @@ async function navigationMiddleware(req, res, next) {
     // const pendingSanctionsCount = await getPendingSanctionsCount(sessionUser, primaryRole);
     const pendingInventoryApprovalsCount = await getPendingInventoryApprovalsCount(sessionUser);
     const hojasVidaAlertsCount = await getHojasVidaAlertsCount(sessionUser);
+    const periodChangeAlert = normalizeRoleListForMatch(roles).includes('laboratorista')
+      ? await getPeriodChangeAlert()
+      : null;
     const studentUsageSummary = await getStudentMonthlyUsageSummary(sessionUser);
-    const activeSanctionsSummary = await getActiveSanctionsSummary(sessionUser, primaryRole);
     // Un contador del menú no debe impedir cargar la página.
     const claimNotifications = await getClaimNotifications(sessionUser, primaryRole).catch(
       (error) => {
@@ -772,8 +694,8 @@ async function navigationMiddleware(req, res, next) {
     // res.locals.pendingSanctionsCount = pendingSanctionsCount;
     res.locals.pendingInventoryApprovalsCount = pendingInventoryApprovalsCount;
     res.locals.hojasVidaAlertsCount = hojasVidaAlertsCount;
+    res.locals.periodChangeAlert = periodChangeAlert;
     res.locals.studentUsageSummary = studentUsageSummary;
-    res.locals.activeSanctionsSummary = activeSanctionsSummary;
     res.locals.claimNotifications = claimNotifications;
     res.locals.showOatiLoginWarning = showOatiLoginWarning;
 
@@ -820,6 +742,28 @@ async function navigationMiddleware(req, res, next) {
           ? '/milab/api/sanciones/mis-sanciones'
           : '/milab/api/sanciones/reclamaciones',
     };
+  }
+
+  async function getPeriodChangeAlert() {
+    try {
+      const result = await pool.query(
+        `
+          SELECT periodo_anterior, codigo_periodo,
+                 TO_CHAR(fecha_activacion AT TIME ZONE 'America/Bogota', 'YYYY-MM-DD HH24:MI') AS fecha_activacion
+          FROM periodo_academico_historial
+          WHERE activo = TRUE
+            AND periodo_anterior IS NOT NULL
+          LIMIT 1
+        `
+      );
+      return result.rows[0] || null;
+    } catch (error) {
+      console.warn(
+        'Navegación: no fue posible consultar la alerta de cambio de período:',
+        error.message
+      );
+      return null;
+    }
   }
 }
 

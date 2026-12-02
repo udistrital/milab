@@ -1,10 +1,5 @@
 <%- include('../../../partials/header'); -%>
 
-<%
-  const facultadActual = selectedFacultyName || 'Sin facultad asignada';
-  const laboratorioActual = selectedLaboratoryName || 'Sin laboratorio seleccionado';
-%>
-
 <style>
   .practice-config-card {
     color: #212529;
@@ -40,8 +35,8 @@
 
 <main class="container app-page-shell">
   <section class="app-page-header">
-    <h1 class="app-page-title">Configuracion De Practicas</h1>
-    <p class="app-page-subtitle"><%= typeof pageRoleHint === 'string' && pageRoleHint ? pageRoleHint : 'Administra reglas de reserva, define el esquema dinamico por laboratorio y crea practicas academicas asociadas a asignaturas.' %></p>
+    <h1 class="app-page-title">Configuración de prácticas</h1>
+    <p class="app-page-subtitle"><%= typeof pageRoleHint === 'string' && pageRoleHint ? pageRoleHint : 'Administra reglas de reserva, define el esquema dinámico por laboratorio y crea prácticas académicas asociadas a asignaturas.' %></p>
   </section>
 
   <div id="configPracticasAlerts">
@@ -53,74 +48,28 @@
     <% } %>
   </div>
 
-  <% if ((typeof canEditReservationRules !== 'undefined' && canEditReservationRules) || (typeof canEditSchemaAndCatalog !== 'undefined' && canEditSchemaAndCatalog)) { %>
-  <section class="card app-form-panel text-light mb-4 practice-config-card">
-    <div class="card-header">
-      <h5 class="mb-0">Contexto De Trabajo</h5>
-    </div>
-    <div class="card-body">
-      <form class="row g-3" method="get" action="/milab/prestamos/coordinador/practicas/config">
-        <% if (typeof canEditReservationRules === 'undefined' || canEditReservationRules) { %>
-        <div class="col-md-5">
-          <label for="facultad_id_filtro" class="form-label">Facultad</label>
-          <select class="form-select" id="facultad_id_filtro" name="facultad_id" <%= facultades && facultades.length ? '' : 'disabled' %>>
-            <% if (facultades && facultades.length) { %>
+  <div class="row g-4">
+    <% if (typeof canEditReservationRules === 'undefined' || canEditReservationRules) { %>
+    <div class="col-xl-5">
+      <section class="card app-form-panel text-light h-100 practice-config-card">
+        <div class="card-header d-flex justify-content-between align-items-center gap-3 flex-wrap">
+          <h5 class="mb-0">Reglas de reserva</h5>
+          <% if (facultades && facultades.length) { %>
+          <form class="d-flex align-items-center gap-2" method="get" action="/milab/prestamos/coordinador/practicas/config">
+            <% if (selectedUalId) { %>
+            <input type="hidden" name="laboratorio" value="<%= selectedUalId %>">
+            <% } %>
+            <label for="facultad_id_filtro" class="visually-hidden">Facultad para reglas de reserva</label>
+            <select class="form-select form-select-sm" id="facultad_id_filtro" name="facultad_id">
               <% facultades.forEach(function(item) { %>
                 <option value="<%= item.facultad_id %>" <%= Number(selectedFacultyId) === Number(item.facultad_id) ? 'selected' : '' %>>
                   <%= item.nombre %>
                 </option>
               <% }) %>
-            <% } else { %>
-              <option value="">No hay facultades disponibles</option>
-            <% } %>
-          </select>
-        </div>
-        <% } %>
-        <% if (typeof canEditSchemaAndCatalog === 'undefined' || canEditSchemaAndCatalog) { %>
-        <div class="col-md-5">
-          <label for="ual_id_filtro" class="form-label">Laboratorio</label>
-          <select class="form-select" id="ual_id_filtro" name="ual_id" <%= laboratorios && laboratorios.length ? '' : 'disabled' %>>
-            <% if (laboratorios && laboratorios.length) { %>
-              <% laboratorios.forEach(function(item) { %>
-                <option value="<%= item.ual_id %>" <%= Number(selectedUalId) === Number(item.ual_id) ? 'selected' : '' %>>
-                  <%= item.nombre %>
-                </option>
-              <% }) %>
-            <% } else { %>
-              <option value="">No hay laboratorios disponibles</option>
-            <% } %>
-          </select>
-        </div>
-        <% } %>
-        <div class="col-md-2 d-flex align-items-end">
-          <button class="btn btn-outline-primary w-100" type="submit" data-read-only-lock="true" <%= ((typeof canEditReservationRules === 'undefined' || canEditReservationRules) && facultades && facultades.length) || ((typeof canEditSchemaAndCatalog === 'undefined' || canEditSchemaAndCatalog) && laboratorios && laboratorios.length) ? '' : 'disabled' %>>Cargar</button>
-        </div>
-      </form>
-
-      <div class="row g-3 mt-1">
-        <% if (typeof canEditReservationRules === 'undefined' || canEditReservationRules) { %>
-        <div class="col-md-6">
-          <div class="small text-light-emphasis">Facultad activa</div>
-          <div class="fw-semibold"><%= facultadActual %></div>
-        </div>
-        <% } %>
-        <% if (typeof canEditSchemaAndCatalog === 'undefined' || canEditSchemaAndCatalog) { %>
-        <div class="col-md-6">
-          <div class="small text-light-emphasis">Laboratorio activo</div>
-          <div class="fw-semibold"><%= laboratorioActual %></div>
-        </div>
-        <% } %>
-      </div>
-    </div>
-  </section>
-  <% } %>
-
-  <div class="row g-4">
-    <% if (typeof canEditReservationRules === 'undefined' || canEditReservationRules) { %>
-    <div class="col-xl-5">
-      <section class="card app-form-panel text-light h-100 practice-config-card">
-        <div class="card-header">
-          <h5 class="mb-0">Reglas De Reserva</h5>
+            </select>
+            <button class="btn btn-outline-primary btn-sm flex-shrink-0" type="submit" data-read-only-lock="true">Cargar</button>
+          </form>
+          <% } %>
         </div>
         <div class="card-body">
           <form class="row g-3" method="post" action="/milab/prestamos/coordinador/practicas/config">
@@ -129,29 +78,29 @@
             <input type="hidden" name="ual_id" value="<%= selectedUalId || '' %>">
 
             <div class="col-md-6">
-              <label for="min_reserva_hours" class="form-label">Anticipacion minima para reservar</label>
+              <label for="min_reserva_hours" class="form-label">Anticipación mínima para reservar</label>
               <input type="number" class="form-control" id="min_reserva_hours" name="min_reserva_hours" min="2" step="1" required value="<%= Number(config && config.min_reserva_hours || 2) %>">
-              <div class="form-text text-light-emphasis">Minimo permitido: 2 horas.</div>
+              <div class="form-text text-light-emphasis">Mínimo permitido: 2 horas.</div>
             </div>
 
             <div class="col-md-6">
-              <label for="min_cancel_hours" class="form-label">Anticipacion minima para cancelar</label>
+              <label for="min_cancel_hours" class="form-label">Anticipación mínima para cancelar</label>
               <input type="number" class="form-control" id="min_cancel_hours" name="min_cancel_hours" min="1" step="1" required value="<%= Number(config && config.min_cancel_hours || 1) %>">
-              <div class="form-text text-light-emphasis">Minimo permitido: 1 hora.</div>
+              <div class="form-text text-light-emphasis">Mínimo permitido: 1 hora.</div>
             </div>
 
             <div class="col-md-6">
-              <label for="min_docente_reserva_days" class="form-label">Dias minimos para practica docente</label>
+              <label for="min_docente_reserva_days" class="form-label">Días mínimos para práctica docente</label>
               <input type="number" class="form-control" id="min_docente_reserva_days" name="min_docente_reserva_days" min="0" step="1" required value="<%= Number(config && config.min_docente_reserva_days || 0) %>">
             </div>
 
             <div class="col-md-6">
-              <label for="max_activas_estudiante" class="form-label">Maximo de activas por estudiante</label>
+              <label for="max_activas_estudiante" class="form-label">Máximo de activas por estudiante</label>
               <input type="number" class="form-control" id="max_activas_estudiante" name="max_activas_estudiante" min="1" step="1" required value="<%= Number(config && config.max_activas_estudiante || 2) %>">
             </div>
 
             <div class="col-md-6">
-              <label for="dias_sancion_no_asistencia" class="form-label">Dias de sancion por inasistencia</label>
+              <label for="dias_sancion_no_asistencia" class="form-label">Días de sanción por inasistencia</label>
               <input type="number" class="form-control" id="dias_sancion_no_asistencia" name="dias_sancion_no_asistencia" min="0" step="1" required value="<%= Number(config && config.dias_sancion_no_asistencia || 1) %>">
             </div>
 
@@ -170,8 +119,8 @@
       <section class="card app-form-panel text-light h-100 practice-config-card">
         <div class="card-header d-flex justify-content-between align-items-center gap-2 flex-wrap">
           <div>
-            <h5 class="mb-0">Esquema Dinamico Del Laboratorio</h5>
-            <div class="small text-light-emphasis">Aqui defines la informacion adicional que se pedira en cada practica de este laboratorio.</div>
+            <h5 class="mb-0">Esquema dinámico del laboratorio</h5>
+            <div class="small text-light-emphasis">Aquí defines la información adicional que se pedirá en cada práctica de este laboratorio.</div>
           </div>
           <button type="button" class="btn btn-primary btn-sm" id="saveDynamicSchemaBtn" data-submit-lock="true" <%= selectedUalId ? '' : 'disabled' %>>Guardar esquema</button>
         </div>
@@ -186,16 +135,16 @@
               <select class="form-select" id="schemaFieldType">
                 <option value="text">Texto</option>
                 <option value="textarea">Texto largo</option>
-                <option value="number">Numero</option>
-                <option value="select">Seleccion</option>
-                <option value="checkbox">Si/No</option>
+                <option value="number">Número</option>
+                <option value="select">Selección</option>
+                <option value="checkbox">Sí/No</option>
                 <option value="date">Fecha</option>
                 <option value="url">URL</option>
               </select>
             </div>
             <div class="col-md-3">
               <label for="schemaFieldOptions" class="form-label">Opciones</label>
-              <input type="text" class="form-control" id="schemaFieldOptions" maxlength="2000" placeholder="Opcion 1, Opcion 2">
+              <input type="text" class="form-control" id="schemaFieldOptions" maxlength="2000" placeholder="Opción 1, Opción 2">
             </div>
             <div class="col-md-2">
               <label class="form-label d-block">Obligatorio</label>
@@ -209,7 +158,7 @@
             </div>
             <div class="col-md-6">
               <label for="schemaFieldHelp" class="form-label">Ayuda</label>
-              <input type="text" class="form-control" id="schemaFieldHelp" maxlength="2000" placeholder="Instruccion corta para el usuario">
+              <input type="text" class="form-control" id="schemaFieldHelp" maxlength="2000" placeholder="Instrucción corta para el usuario">
             </div>
             <div class="col-12 d-flex justify-content-end">
               <button type="button" class="btn btn-outline-info" id="addSchemaFieldBtn" <%= selectedUalId ? '' : 'disabled' %>>Agregar campo</button>
@@ -230,14 +179,14 @@
               </thead>
               <tbody id="dynamicSchemaTableBody">
                 <tr>
-                  <td colspan="6" class="text-center text-muted">No hay campos dinamicos configurados.</td>
+                  <td colspan="6" class="text-center text-muted">No hay campos dinámicos configurados.</td>
                 </tr>
               </tbody>
             </table>
           </div>
 
           <div>
-            <label for="dynamicSchemaPreview" class="form-label">Resumen de la configuracion</label>
+            <label for="dynamicSchemaPreview" class="form-label">Resumen de la configuración</label>
             <textarea class="form-control font-monospace" id="dynamicSchemaPreview" maxlength="2000" rows="10" readonly></textarea>
           </div>
         </div>
@@ -251,8 +200,8 @@
       <section class="card app-form-panel text-light practice-config-card">
         <div class="card-header d-flex justify-content-between align-items-center gap-2 flex-wrap">
           <div>
-            <h5 class="mb-0">Catalogo De Practicas Academicas</h5>
-            <div class="small text-light-emphasis">Cada practica usa esta configuracion del laboratorio y guarda la informacion que el docente necesitara seleccionar despues.</div>
+            <h5 class="mb-0">Catálogo de prácticas académicas</h5>
+            <div class="small text-light-emphasis">Cada práctica usa esta configuración del laboratorio y guarda la información que el docente necesitará seleccionar después.</div>
           </div>
           <button type="button" class="btn btn-outline-secondary btn-sm" id="resetPracticeFormBtn">Limpiar formulario</button>
         </div>
@@ -262,11 +211,11 @@
             <input type="hidden" id="practiceUalIdInput" value="<%= selectedUalId || '' %>">
 
             <div class="col-md-4">
-              <label for="practiceNameInput" class="form-label">Nombre de la practica *</label>
+              <label for="practiceNameInput" class="form-label">Nombre de la práctica *</label>
               <input type="text" class="form-control" id="practiceNameInput" maxlength="255" required <%= selectedUalId ? '' : 'disabled' %>>
             </div>
             <div class="col-md-4">
-              <label for="practiceTypeInput" class="form-label">Tipo de practica *</label>
+              <label for="practiceTypeInput" class="form-label">Tipo de práctica *</label>
               <input type="text" class="form-control" id="practiceTypeInput" maxlength="120" placeholder="Ej. Experimental, demostrativa" required <%= selectedUalId ? '' : 'disabled' %>>
             </div>
             <div class="col-md-4">
@@ -279,12 +228,12 @@
             </div>
 
             <div class="col-12">
-              <label for="practiceDescriptionInput" class="form-label">Descripcion</label>
+              <label for="practiceDescriptionInput" class="form-label">Descripción</label>
               <textarea class="form-control" id="practiceDescriptionInput" maxlength="2000" rows="3" <%= selectedUalId ? '' : 'disabled' %>></textarea>
             </div>
 
             <div class="col-md-4">
-              <label for="practiceDurationInput" class="form-label">Duracion (minutos)</label>
+              <label for="practiceDurationInput" class="form-label">Duración (minutos)</label>
               <input type="number" class="form-control" id="practiceDurationInput" min="1" step="1" <%= selectedUalId ? '' : 'disabled' %>>
             </div>
             <div class="col-md-4">
@@ -319,7 +268,7 @@
               <textarea class="form-control" id="practiceSecurityInput" maxlength="2000" rows="3" placeholder="Una por linea" <%= selectedUalId ? '' : 'disabled' %>></textarea>
             </div>
             <div class="col-md-6">
-              <label for="practiceEvaluationInput" class="form-label">Parametros especificos de evaluacion</label>
+              <label for="practiceEvaluationInput" class="form-label">Parámetros específicos de evaluación</label>
               <textarea class="form-control" id="practiceEvaluationInput" maxlength="2000" rows="3" placeholder="Uno por linea" <%= selectedUalId ? '' : 'disabled' %>></textarea>
             </div>
 
@@ -337,16 +286,16 @@
                 <button type="button" class="btn btn-outline-primary btn-sm" id="addDocumentBtn" <%= selectedUalId ? '' : 'disabled' %>>Agregar documento</button>
               </div>
               <div id="practiceDocumentsContainer" class="d-grid gap-2"></div>
-              <div class="form-text text-light-emphasis">Solo se almacena la URL del documento. El sistema valida automaticamente si el enlace responde.</div>
+              <div class="form-text text-light-emphasis">Solo se almacena la URL del documento. El sistema valida automáticamente si el enlace responde.</div>
             </div>
 
             <div class="col-12">
-              <label class="form-label">Configuracion dinamica segun esquema del laboratorio</label>
+              <label class="form-label">Configuración dinámica según el esquema del laboratorio</label>
               <div id="practiceDynamicFieldsContainer" class="row g-3"></div>
             </div>
 
             <div class="col-12 d-flex justify-content-end">
-              <button type="submit" class="btn btn-perso" id="savePracticeBtn" data-submit-lock="true" <%= selectedUalId ? '' : 'disabled' %>>Guardar practica academica</button>
+              <button type="submit" class="btn btn-perso" id="savePracticeBtn" data-submit-lock="true" <%= selectedUalId ? '' : 'disabled' %>>Guardar práctica académica</button>
             </div>
           </form>
         </div>
@@ -356,7 +305,7 @@
     <div class="col-12">
       <section class="card app-table-panel text-light practice-config-card">
         <div class="card-header">
-          <h5 class="mb-0">Practicas Registradas En El Laboratorio</h5>
+          <h5 class="mb-0">Prácticas registradas en el laboratorio</h5>
         </div>
         <div class="card-body">
           <% if (academicPractices && academicPractices.length) { %>
@@ -375,7 +324,7 @@
                         </span>
                       </div>
 
-                      <div class="small"><%= item.descripcion || 'Sin descripcion.' %></div>
+                      <div class="small"><%= item.descripcion || 'Sin descripción.' %></div>
 
                       <div>
                         <div class="small text-light-emphasis mb-1">Asignaturas</div>
@@ -413,7 +362,7 @@
               <% }) %>
             </div>
           <% } else { %>
-            <div class="alert alert-info mb-0">No hay practicas academicas registradas para el laboratorio seleccionado.</div>
+            <div class="alert alert-info mb-0">No hay prácticas académicas registradas para el laboratorio seleccionado.</div>
           <% } %>
         </div>
       </section>
@@ -425,9 +374,9 @@
 <script nonce="<%= cspNonce %>">
   (function() {
     var alertsContainer = document.getElementById('configPracticasAlerts');
-    var selectedUalId = <%- JSON.stringify(selectedUalId || null) %>;
-    var schemaState = <%- JSON.stringify(dynamicPracticeSchema || { campos_adicionales: [] }) %>;
-    var practices = <%- JSON.stringify(academicPractices || []) %>;
+    var selectedUalId = <%- JSON.stringify(selectedUalId || null).replace(/</g, '\\u003c') %>;
+    var schemaState = <%- JSON.stringify(dynamicPracticeSchema || { campos_adicionales: [] }).replace(/</g, '\\u003c') %>;
+    var practices = <%- JSON.stringify(academicPractices || []).replace(/</g, '\\u003c') %>;
     var addSchemaFieldBtn = document.getElementById('addSchemaFieldBtn');
     var saveDynamicSchemaBtn = document.getElementById('saveDynamicSchemaBtn');
     var dynamicSchemaTableBody = document.getElementById('dynamicSchemaTableBody');
@@ -458,9 +407,13 @@
       var alert = document.createElement('div');
       alert.className = 'alert alert-' + type + ' alert-dismissible fade show';
       alert.setAttribute('role', 'alert');
-      alert.innerHTML =
-        message +
-        '<button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></button>';
+      alert.appendChild(document.createTextNode(String(message ?? '')));
+      var closeButton = document.createElement('button');
+      closeButton.type = 'button';
+      closeButton.className = 'btn-close';
+      closeButton.setAttribute('data-bs-dismiss', 'alert');
+      closeButton.setAttribute('aria-label', 'Cerrar');
+      alert.appendChild(closeButton);
       alertsContainer.prepend(alert);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -468,7 +421,7 @@
     function postJson(url, payload) {
       return fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': <%- JSON.stringify(csrfToken || '') %> },
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': <%- JSON.stringify(csrfToken || '').replace(/</g, '\\u003c') %> },
         body: JSON.stringify(payload || {})
       }).then(async function(response) {
         var data = await response.json().catch(function() {
@@ -502,7 +455,7 @@
       row.className = 'row g-2 align-items-end practice-subject-row';
       row.innerHTML =
         '<div class="col-md-4">' +
-          '<label class="form-label">Codigo *</label>' +
+          '<label class="form-label">Código *</label>' +
           '<input type="text" class="form-control js-subject-code" maxlength="80">' +
         '</div>' +
         '<div class="col-md-7">' +
@@ -544,18 +497,41 @@
 
       if (!fields.length) {
         dynamicSchemaTableBody.innerHTML =
-          '<tr><td colspan="6" class="text-center text-light-emphasis">No hay campos dinamicos configurados.</td></tr>';
+          '<tr><td colspan="6" class="text-center text-light-emphasis">No hay campos dinámicos configurados.</td></tr>';
       } else {
         dynamicSchemaTableBody.innerHTML = '';
         fields.forEach(function(field, index) {
           var row = document.createElement('tr');
-          row.innerHTML =
-            '<td>' + field.nombre + '</td>' +
-            '<td class="font-monospace">' + field.key + '</td>' +
-            '<td>' + field.tipo + '</td>' +
-            '<td>' + (Array.isArray(field.valores) ? field.valores.join(', ') : '') + '</td>' +
-            '<td>' + (field.obligatorio ? 'Si' : 'No') + '</td>' +
-            '<td class="text-end"><button type="button" class="btn btn-outline-danger btn-sm js-remove-schema-field" data-index="' + index + '">Eliminar</button></td>';
+          var nameCell = document.createElement('td');
+          nameCell.textContent = field.nombre || '';
+          row.appendChild(nameCell);
+
+          var keyCell = document.createElement('td');
+          keyCell.className = 'font-monospace';
+          keyCell.textContent = field.key || '';
+          row.appendChild(keyCell);
+
+          var typeCell = document.createElement('td');
+          typeCell.textContent = field.tipo || '';
+          row.appendChild(typeCell);
+
+          var valuesCell = document.createElement('td');
+          valuesCell.textContent = Array.isArray(field.valores) ? field.valores.join(', ') : '';
+          row.appendChild(valuesCell);
+
+          var requiredCell = document.createElement('td');
+          requiredCell.textContent = field.obligatorio ? 'Sí' : 'No';
+          row.appendChild(requiredCell);
+
+          var actionCell = document.createElement('td');
+          actionCell.className = 'text-end';
+          var removeButton = document.createElement('button');
+          removeButton.type = 'button';
+          removeButton.className = 'btn btn-outline-danger btn-sm js-remove-schema-field';
+          removeButton.setAttribute('data-index', String(index));
+          removeButton.textContent = 'Eliminar';
+          actionCell.appendChild(removeButton);
+          row.appendChild(actionCell);
           dynamicSchemaTableBody.appendChild(row);
         });
         dynamicSchemaTableBody.querySelectorAll('.js-remove-schema-field').forEach(function(button) {
@@ -577,39 +553,93 @@
       practiceDynamicFieldsContainer.innerHTML = '';
 
       if (!fields.length) {
-        practiceDynamicFieldsContainer.innerHTML = '<div class="col-12"><div class="alert alert-secondary mb-0">El laboratorio no tiene campos dinamicos definidos.</div></div>';
+        var emptyState = document.createElement('div');
+        emptyState.className = 'col-12';
+        var emptyAlert = document.createElement('div');
+        emptyAlert.className = 'alert alert-secondary mb-0';
+        emptyAlert.textContent = 'El laboratorio no tiene campos dinámicos definidos.';
+        emptyState.appendChild(emptyAlert);
+        practiceDynamicFieldsContainer.appendChild(emptyState);
         return;
       }
 
-      fields.forEach(function(field) {
+      fields.forEach(function(field, index) {
         var wrapper = document.createElement('div');
         wrapper.className = 'col-md-6';
-        var label = '<label class="form-label" for="dynamic_' + field.key + '">' + field.nombre + (field.obligatorio ? ' *' : '') + '</label>';
-        var help = field.ayuda ? '<div class="form-text">' + field.ayuda + '</div>' : '';
+        var inputId = 'dynamic_practice_field_' + index;
+        var label = document.createElement('label');
+        label.className = 'form-label';
+        label.htmlFor = inputId;
+        label.textContent = (field.nombre || '') + (field.obligatorio ? ' *' : '');
         var currentValue = values && values[field.key] !== undefined && values[field.key] !== null ? values[field.key] : '';
-        var inputHtml = '';
+        var control;
 
         if (field.tipo === 'textarea') {
-          inputHtml = '<textarea class="form-control js-dynamic-field" id="dynamic_' + field.key + '" data-key="' + field.key + '" maxlength="2000" rows="3" ' + (field.placeholder ? 'placeholder="' + field.placeholder + '"' : '') + '>' + currentValue + '</textarea>';
+          control = document.createElement('textarea');
+          control.maxLength = 2000;
+          control.rows = 3;
         } else if (field.tipo === 'number') {
-          inputHtml = '<input type="number" class="form-control js-dynamic-field" id="dynamic_' + field.key + '" data-key="' + field.key + '" value="' + currentValue + '"' + (field.placeholder ? ' placeholder="' + field.placeholder + '"' : '') + '>';
+          control = document.createElement('input');
+          control.type = 'number';
         } else if (field.tipo === 'date') {
-          inputHtml = '<input type="date" class="form-control js-dynamic-field" id="dynamic_' + field.key + '" data-key="' + field.key + '" value="' + currentValue + '">';
+          control = document.createElement('input');
+          control.type = 'date';
         } else if (field.tipo === 'url') {
-          inputHtml = '<input type="url" class="form-control js-dynamic-field" id="dynamic_' + field.key + '" data-key="' + field.key + '" maxlength="2000" value="' + currentValue + '"' + (field.placeholder ? ' placeholder="' + field.placeholder + '"' : '') + '>';
+          control = document.createElement('input');
+          control.type = 'url';
+          control.maxLength = 2000;
         } else if (field.tipo === 'select') {
-          inputHtml = '<select class="form-select js-dynamic-field" id="dynamic_' + field.key + '" data-key="' + field.key + '"><option value="">Selecciona...</option>' +
-            (field.valores || []).map(function(option) {
-              return '<option value="' + option + '"' + (String(currentValue) === String(option) ? ' selected' : '') + '>' + option + '</option>';
-            }).join('') +
-          '</select>';
+          control = document.createElement('select');
+          control.className = 'form-select js-dynamic-field';
+          var placeholderOption = document.createElement('option');
+          placeholderOption.value = '';
+          placeholderOption.textContent = 'Selecciona...';
+          placeholderOption.selected = String(currentValue) === '';
+          control.appendChild(placeholderOption);
+          (field.valores || []).forEach(function(optionValue) {
+            var option = document.createElement('option');
+            option.value = String(optionValue);
+            option.textContent = String(optionValue);
+            option.selected = String(currentValue) === String(optionValue);
+            control.appendChild(option);
+          });
         } else if (field.tipo === 'checkbox') {
-          inputHtml = '<div class="form-check form-switch pt-2"><input type="checkbox" class="form-check-input js-dynamic-field" id="dynamic_' + field.key + '" data-key="' + field.key + '"' + (currentValue ? ' checked' : '') + '></div>';
+          control = document.createElement('input');
+          control.type = 'checkbox';
         } else {
-          inputHtml = '<input type="text" class="form-control js-dynamic-field" id="dynamic_' + field.key + '" data-key="' + field.key + '" maxlength="2000" value="' + currentValue + '"' + (field.placeholder ? ' placeholder="' + field.placeholder + '"' : '') + '>';
+          control = document.createElement('input');
+          control.type = 'text';
+          control.maxLength = 2000;
         }
 
-        wrapper.innerHTML = label + inputHtml + help;
+        control.id = inputId;
+        control.dataset.key = field.key || '';
+        if (field.tipo !== 'select' && field.tipo !== 'checkbox' && field.placeholder) {
+          control.placeholder = field.placeholder;
+        }
+        if (field.tipo === 'checkbox') {
+          control.className = 'form-check-input js-dynamic-field';
+          control.checked = Boolean(currentValue);
+          var switchWrapper = document.createElement('div');
+          switchWrapper.className = 'form-check form-switch pt-2';
+          switchWrapper.appendChild(control);
+          wrapper.appendChild(label);
+          wrapper.appendChild(switchWrapper);
+        } else {
+          if (field.tipo !== 'select') {
+            control.className = 'form-control js-dynamic-field';
+            control.value = currentValue === null || currentValue === undefined ? '' : String(currentValue);
+          }
+          wrapper.appendChild(label);
+          wrapper.appendChild(control);
+        }
+
+        if (field.ayuda) {
+          var help = document.createElement('div');
+          help.className = 'form-text';
+          help.textContent = field.ayuda;
+          wrapper.appendChild(help);
+        }
         practiceDynamicFieldsContainer.appendChild(wrapper);
       });
     }
@@ -632,7 +662,7 @@
       practiceDocumentsContainer.innerHTML = '';
       createDefaultRows();
       renderDynamicPracticeFields();
-      savePracticeBtn.textContent = 'Guardar practica academica';
+      savePracticeBtn.textContent = 'Guardar práctica académica';
     }
 
     function createDefaultRows() {
@@ -684,7 +714,7 @@
       }
 
       renderDynamicPracticeFields(config.configuracion_dinamica || {});
-      savePracticeBtn.textContent = 'Actualizar practica academica';
+      savePracticeBtn.textContent = 'Actualizar práctica académica';
       window.scrollTo({ top: practiceForm.offsetTop - 40, behavior: 'smooth' });
     }
 
@@ -698,7 +728,7 @@
         var helpInput = document.getElementById('schemaFieldHelp');
         var fieldName = String(nameInput.value || '').trim();
         if (!fieldName) {
-          showAlert('warning', 'Debes indicar el nombre del campo dinamico.');
+          showAlert('warning', 'Debes indicar el nombre del campo dinámico.');
           return;
         }
 
@@ -733,14 +763,14 @@
         var btn = event.currentTarget;
 
         try {
-          window.MiLabSubmitLock.lock(btn, 'Guardando configuracion de esquema dinamico...');
+          window.MiLabSubmitLock.lock(btn, 'Guardando configuración del esquema dinámico...');
           var result = await postJson('/milab/prestamos/coordinador/practicas/config/schema', {
             ual_id: selectedUalId,
             schema_json: schemaState
           });
-          showAlert('success', result.message || 'Esquema dinamico guardado correctamente.');
+          showAlert('success', result.message || 'Esquema dinámico guardado correctamente.');
         } catch (error) {
-          showAlert('danger', error.message || 'No fue posible guardar el esquema dinamico.');
+          showAlert('danger', error.message || 'No fue posible guardar el esquema dinámico.');
         } finally {
           window.MiLabSubmitLock.release(btn);
         }
@@ -768,7 +798,7 @@
         event.preventDefault();
 
         if (!selectedUalId) {
-          showAlert('warning', 'Selecciona un laboratorio antes de registrar la practica.');
+          showAlert('warning', 'Selecciona un laboratorio antes de registrar la práctica.');
           return;
         }
 
@@ -817,9 +847,9 @@
 
         var btn = savePracticeBtn;
         try {
-          window.MiLabSubmitLock.lock(btn, 'Guardando practica academica...');
+          window.MiLabSubmitLock.lock(btn, 'Guardando práctica académica...');
           var result = await postJson('/milab/prestamos/coordinador/practicas/catalogo', payload);
-          showAlert('success', result.message || 'Practica academica guardada correctamente.');
+          showAlert('success', result.message || 'Práctica académica guardada correctamente.');
           if (Array.isArray(result.warnings) && result.warnings.length) {
             showAlert('warning', result.warnings.join('<br>'));
           }
@@ -827,7 +857,7 @@
             window.location.reload();
           }, 1000);
         } catch (error) {
-          showAlert('danger', error.message || 'No fue posible guardar la practica academica.');
+          showAlert('danger', error.message || 'No fue posible guardar la práctica académica.');
         } finally {
           window.MiLabSubmitLock.release(btn);
         }

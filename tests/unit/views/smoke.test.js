@@ -463,8 +463,43 @@ test('prestamos practicas configuracion view renders with minimal configuration 
     })
   );
 
-  assert.match(html, /Configuracion De Practicas/i);
-  assert.match(html, /Esquema Dinamico Del Laboratorio/i);
+  assert.match(html, /Configuración de prácticas/i);
+  assert.match(html, /Esquema dinámico del laboratorio/i);
+});
+
+test('prestamos practicas configuracion safely embeds dynamic schema values in its script', async () => {
+  const injectedMarkup = '</script><b>contenido controlado</b>';
+  const html = await renderView(
+    'src/views/home/prestamos/practicas/configuracion.ejs',
+    buildBaseViewLocals({
+      selectedFacultyName: 'Facultad 10',
+      selectedLaboratoryName: 'Lab 11',
+      selectedFacultyId: 10,
+      selectedUalId: 11,
+      successMessage: null,
+      errorMessage: null,
+      academicPractices: [],
+      dynamicPracticeSchema: {
+        campos_adicionales: [
+          {
+            key: 'campo',
+            nombre: injectedMarkup,
+            tipo: 'select',
+            obligatorio: false,
+            ayuda: injectedMarkup,
+            placeholder: injectedMarkup,
+            valores: [injectedMarkup],
+          },
+        ],
+      },
+      facultades: [{ facultad_id: 10, nombre: 'Facultad 10' }],
+      laboratorios: [{ ual_id: 11, nombre: 'Lab 11' }],
+      config: {},
+    })
+  );
+
+  assert.equal(html.includes(injectedMarkup), false);
+  assert.ok(html.includes('\\u003c/script>'));
 });
 
 test('capacitacion management view renders scoped report filters and JSON export wiring', async () => {
@@ -953,6 +988,159 @@ test('hojas-vida ver view renders the maintenance summary and history', async ()
   assert.match(html, /Servitec/);
 });
 
+test('hojas-vida ver view shows a loaned asset as blocked until return', async () => {
+  const html = await renderView(
+    'src/views/home/prestamos/hojas-vida/ver.ejs',
+    buildBaseViewLocals({
+      hojaVida: { id: 42, equipo_id: 7, estado: 'ACTIVA' },
+      equipo: {
+        codigo: 'ARKA-77',
+        nombre: 'Proyector',
+        ubicacion: 'Lab 11',
+        estado: 'prestado',
+        disponible_prestamo: true,
+      },
+      secciones: CAMPOS_POR_SECCION,
+      documentos: [],
+      mantenimientos: [],
+      resumen: { dias_alerta_vencimiento: 30, alerta: null, prestamos_total: 1 },
+      baja: null,
+      successMessage: null,
+      errorMessage: null,
+    })
+  );
+
+  assert.match(html, /En préstamo; bloqueado hasta su devolución/);
+});
+
+test('student loan requests render a status filter and per-request detail action', async () => {
+  const html = await renderView(
+    'src/views/home/prestamos/solicitudes/mis-solicitudes.ejs',
+    buildBaseViewLocals({
+      solicitudes: [
+        {
+          id: 303,
+          estado: 'finalizado',
+          fecha_creacion: '2026-11-29T10:00:00Z',
+          fecha_inicio: '2026-12-01T10:00:00Z',
+          fecha_fin: '2026-12-01T12:00:00Z',
+          equipo_nombre: 'Microscopio',
+          equipo_codigo: 'EQ-303',
+          equipo_descripcion: 'Microscopio óptico',
+          laboratorio: 'Laboratorio de Física',
+          facultad: 'Facultad de Ciencias',
+          tipo_prestamo_label: 'Préstamo regular',
+          ambito_prestamo: 'interno',
+          justificacion_academica: 'Práctica de laboratorio',
+          solicitud_grupo: null,
+        },
+      ],
+      ultimaHoraSolicitudes: [],
+      successMessage: '',
+      errorMessage: '',
+    })
+  );
+
+  assert.match(html, /id="filtroEstadoSolicitud"/);
+  assert.match(html, /option value="completado"/);
+  assert.match(html, /data-request-status="completado"/);
+  assert.match(html, /data-bs-target="#detalleMiSolicitud-303"/);
+  assert.match(html, /Detalle de solicitud #303/);
+  assert.match(html, /Microscopio óptico/);
+  assert.match(html, /Práctica de laboratorio/);
+  assert.match(html, /row\.dataset\.requestStatus === selectedStatus/);
+});
+
+test('loan delivery page renders a filterable list and complete request details', async () => {
+  const html = await renderView(
+    'src/views/home/prestamos/solicitudes/entrega-equipos.ejs',
+    buildBaseViewLocals({
+      solicitudes: [
+        {
+          id: 901,
+          estado: 'aprobado',
+          usuario_nombre: 'Estudiante Demo',
+          usuario_codigo: 2026001,
+          usuario_documento: '10001',
+          usuario_correo: 'estudiante@example.edu',
+          equipo_nombre: 'Microscopio',
+          equipo_codigo: 'EQ-901',
+          equipo_descripcion: 'Microscopio óptico',
+          tipo_inventario: 'equipo_arka',
+          laboratorio: 'Laboratorio de Física',
+          facultad: 'Facultad de Ciencias',
+          tipo_prestamo_label: 'Préstamo regular',
+          ambito_prestamo: 'interno',
+          fecha_creacion: '2026-11-29T10:00:00Z',
+          fecha_inicio: '2026-12-01T10:00:00Z',
+          fecha_fin: '2026-12-01T12:00:00Z',
+          reglamento_firmado: true,
+          justificacion_academica: 'Práctica de laboratorio',
+          formato_payload: {},
+          lista_componentes: [],
+        },
+      ],
+      colasPrestamo: [],
+      capabilities: {
+        canDeliverLoanItems: true,
+        canReceiveLoanItems: true,
+        canCreateIncidents: true,
+        canAssignLastMinute: false,
+      },
+      successMessage: '',
+      errorMessage: '',
+    })
+  );
+
+  assert.match(html, /filtroCodigoEstudianteEntrega/);
+  assert.match(html, /filtroEstadoEntrega/);
+  assert.match(html, /option value="aprobado">Aprobado/);
+  assert.match(html, /option value="activo">Activo/);
+  assert.match(html, /data-student-code="2026001 10001"/);
+  assert.match(html, /data-request-status="aprobado"/);
+  assert.match(html, /matchesStudent && matchesStatus/);
+  assert.match(html, /Ver detalle/);
+  assert.match(html, /Detalle de solicitud #901/);
+  assert.match(html, /Código institucional/);
+  assert.match(html, /Microscopio óptico/);
+  assert.match(html, /Práctica de laboratorio/);
+  assert.match(html, /<option value="danio_fisico">Daño físico<\/option>/);
+});
+
+test('loan delivery page allows receiving an active loan before its scheduled return', async () => {
+  const html = await renderView(
+    'src/views/home/prestamos/solicitudes/entrega-equipos.ejs',
+    buildBaseViewLocals({
+      solicitudes: [
+        {
+          id: 902,
+          estado: 'activo',
+          usuario_codigo: 2026002,
+          usuario_documento: '10002',
+          equipo_nombre: 'Proyector',
+          tipo_inventario: 'equipo_arka',
+          equipo_estado: 'prestado',
+          fecha_fin: '2999-12-31T12:00:00Z',
+          formato_payload: {},
+          lista_componentes: [],
+        },
+      ],
+      colasPrestamo: [],
+      capabilities: {
+        canDeliverLoanItems: false,
+        canReceiveLoanItems: true,
+        canCreateIncidents: false,
+        canAssignLastMinute: false,
+      },
+      successMessage: '',
+      errorMessage: '',
+    })
+  );
+
+  assert.match(html, /Registrar devolución/);
+  assert.match(html, /Puedes hacerlo antes de la fecha prevista/);
+});
+
 test('hojas-vida ver view renders the empty maintenance history', async () => {
   const html = await renderView(
     'src/views/home/prestamos/hojas-vida/ver.ejs',
@@ -1051,6 +1239,45 @@ test('hojas-vida reportes views render filters and data panels', async () => {
   assert.match(utilizacion, /data-testid="reportes-utilizacion"/);
   assert.match(utilizacion, /id="ru-filtros"/);
   assert.match(utilizacion, /reportes\/mantenimientos/);
+});
+
+test('prestamos reports page renders scoped PDF report forms', async () => {
+  const html = await renderView(
+    'src/views/home/prestamos/reportes/index.ejs',
+    buildBaseViewLocals({
+      successMessage: null,
+      errorMessage: null,
+      filters: { fecha_inicio: '2025-03-01', fecha_fin: '2025-03-31' },
+      activityFilters: { fecha_inicio: '2025-03-01', fecha_fin: '2025-03-31' },
+      canDownloadStaffReport: true,
+      canSelectStaffActor: false,
+      canViewLaboratoryStatus: true,
+      reportActors: [{ documento: '12345', nombre: 'Laboratorista Prueba' }],
+      reportLaboratories: [{ ual_id: 7, nombre: 'Laboratorio A', facultad: 'Facultad A' }],
+      stats: {
+        equipos: 0,
+        solicitudes_activas: 0,
+        solicitudes_pendientes: 0,
+        practicas_activas: 0,
+        incidencias_abiertas: 0,
+        salas_activas: 0,
+      },
+      solicitudesPorEstado: [],
+      practicasPorEstado: [],
+      incidenciasPorEstado: [],
+      solicitudesPorMes: [],
+      practicasPorMes: [],
+      equiposTop: [],
+      salasTop: [],
+    })
+  );
+
+  assert.match(html, /\/milab\/prestamos\/reportes\/laboratorista\.pdf/);
+  assert.match(html, /\/milab\/prestamos\/reportes\/laboratorio\.pdf/);
+  assert.match(html, /name="todo_historico"/);
+  assert.match(html, /Laboratorista Prueba/);
+  assert.match(html, /Laboratorio A/);
+  assert.doesNotMatch(html, /Exportar .* CSV/);
 });
 
 test('hojas-vida dashboard view renders filters, KPIs and charts', async () => {

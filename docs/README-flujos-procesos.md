@@ -21,6 +21,7 @@ Este documento no cubre los flujos operativos del modulo de Prestamos (solicitud
 - Seguridad y RBAC: docs/architecture/security-rbac.md
 - Modelo de datos: docs/architecture/erd.md
 - Release notes de prestamos 2.0: docs/release-notes-prestamos-2.0.md
+- Reportes actuales del modulo de Prestamos: [docs/reportes-prestamos.md](reportes-prestamos.md)
 
 ## Flujo 1. Login Institucional (Microsoft Entra)
 

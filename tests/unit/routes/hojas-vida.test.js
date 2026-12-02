@@ -340,6 +340,65 @@ test('hojas-vida dashboard aggregates indicators and applies the alert rules', a
   }
 });
 
+test('hojas-vida usage counts include official equipment added during delivery', async () => {
+  const calls = [];
+  const handleQuery = async (sql) => {
+    calls.push(sql);
+    if (sql.includes('FROM equipo_catalogo ec') && sql.includes('AS tiene_hoja_vida')) {
+      return {
+        rows: [
+          {
+            equipo_id: 77,
+            codigo_interno: 'ARKA-77',
+            nombre_equipo: 'Proyector',
+            estado_equipo: 'disponible',
+            tiene_hoja_vida: true,
+          },
+        ],
+      };
+    }
+    if (sql.includes('WITH prestamos_por_equipo')) {
+      return { rows: [{ equipo_id: 77, total: 3 }] };
+    }
+    if (sql.includes('COUNT(sp.id)::int AS prestamos')) {
+      return {
+        rows: [
+          {
+            equipo_id: 77,
+            codigo: 'ARKA-77',
+            nombre: 'Proyector',
+            prestamos: 3,
+          },
+        ],
+      };
+    }
+    if (sql.includes('FROM mantenimiento_config')) {
+      return { rows: [{ dias_alerta_vencimiento: 30 }] };
+    }
+    return { rows: [] };
+  };
+  const loaded = loadRoute({ query: handleQuery });
+
+  try {
+    const equipmentResponse = await request(loaded.app).get('/equipos');
+    assert.equal(equipmentResponse.status, 200);
+    assert.equal(equipmentResponse.body.data[0].prestamos_total, 3);
+    const summaryQuery = calls.find((sql) => sql.includes('WITH prestamos_por_equipo'));
+    assert.match(summaryQuery, /jsonb_array_elements/);
+    assert.match(summaryQuery, /tipo_inventario' = 'equipo_arka'/);
+
+    calls.length = 0;
+    const usageResponse = await request(loaded.app).get('/reportes/utilizacion?equipo_id=77');
+    assert.equal(usageResponse.status, 200);
+    assert.equal(usageResponse.body.data.por_equipo[0].prestamos, 3);
+    const reportQuery = calls.find((sql) => sql.includes('COUNT(sp.id)::int AS prestamos'));
+    assert.match(reportQuery, /entrega_equipos_adicionales/);
+    assert.match(reportQuery, /tipo_inventario' = 'equipo_arka'/);
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('hojas-vida dashboard filter options are limited to the coordinators assigned dependencies', async () => {
   const calls = [];
   const handleQuery = async (sql, params) => {

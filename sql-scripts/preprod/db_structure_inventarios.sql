@@ -2,6 +2,53 @@ SET search_path TO milab;
 
 BEGIN;
 
+-- Encuentros conserva las rutas antiguas y guarda en BYTEA las cargas nuevas.
+ALTER TABLE encuentro_evento
+    ADD COLUMN IF NOT EXISTS plantilla_pdf_data BYTEA,
+    ADD COLUMN IF NOT EXISTS banner_data BYTEA;
+
+ALTER TABLE encuentro_evento
+    ALTER COLUMN plantilla_pdf_path DROP NOT NULL;
+
+ALTER TABLE sala
+    DROP CONSTRAINT IF EXISTS ck_tipo_espacio_sala;
+
+ALTER TABLE sala
+    ADD CONSTRAINT ck_tipo_espacio_sala
+    CHECK (tipo_espacio IN ('Aula', 'Laboratorio', 'Sala', 'Auditorio', 'Sala Multiple', 'Otro'));
+
+ALTER TABLE horario_sala
+    ADD COLUMN IF NOT EXISTS asignatura VARCHAR(255);
+
+ALTER TABLE horario_sala
+    ADD COLUMN IF NOT EXISTS docente VARCHAR(255);
+
+CREATE TABLE IF NOT EXISTS festivo_colombia (
+    fecha DATE PRIMARY KEY,
+    nombre VARCHAR(150) NOT NULL,
+    fuente VARCHAR(20) NOT NULL DEFAULT 'manual'
+        CHECK (fuente IN ('manual', 'Nager.Date')),
+    fecha_creacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    fecha_modificacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS periodo_academico_historial (
+    id BIGSERIAL PRIMARY KEY,
+    codigo_periodo VARCHAR(100) NOT NULL,
+    periodo_anterior VARCHAR(100),
+    activo BOOLEAN NOT NULL DEFAULT TRUE,
+    fecha_activacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    fecha_desactivacion TIMESTAMPTZ,
+    consultado_por_documento VARCHAR(50),
+    CONSTRAINT ck_periodo_academico_historial_fechas
+        CHECK ((activo AND fecha_desactivacion IS NULL)
+            OR (NOT activo AND fecha_desactivacion IS NOT NULL))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_periodo_academico_historial_activo
+    ON periodo_academico_historial (activo)
+    WHERE activo = TRUE;
+
 CREATE TABLE IF NOT EXISTS inventario_carga (
     id BIGSERIAL PRIMARY KEY,
     ual_id INT NOT NULL REFERENCES ual(ual_id) ON DELETE RESTRICT,
@@ -697,5 +744,125 @@ CREATE TABLE IF NOT EXISTS arka_conciliacion_alerta (
 CREATE INDEX IF NOT EXISTS idx_arka_conciliacion_alerta_activa
     ON arka_conciliacion_alerta(coordinador_documento, ual_id, ultima_aparicion DESC)
     WHERE estado = 'activa';
+
+CREATE TABLE IF NOT EXISTS prestamo_ual_configuracion (
+    ual_id INT NOT NULL,
+    tiene_bancos BOOLEAN NOT NULL DEFAULT FALSE,
+    cantidad_bancos INT NOT NULL DEFAULT 0,
+    capacidad_por_banco INT NOT NULL DEFAULT 0,
+    max_minutos_solicitud_despues_inicio INT NOT NULL DEFAULT 15,
+    minutos_antes_fin_segundo_bloque INT NOT NULL DEFAULT 15,
+    prestamo_equipos_clase BOOLEAN NOT NULL DEFAULT TRUE,
+    prestamo_equipos_interno BOOLEAN NOT NULL DEFAULT TRUE,
+    prestamo_equipos_externo BOOLEAN NOT NULL DEFAULT TRUE,
+    reglamento_pdf BYTEA,
+    fecha_creacion TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+    fecha_modificacion TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT pk_prestamo_ual_configuracion PRIMARY KEY (ual_id),
+    CONSTRAINT fk_prestamo_ual_configuracion_ual FOREIGN KEY (ual_id) REFERENCES ual(ual_id) ON DELETE CASCADE,
+    CONSTRAINT ck_prestamo_ual_cantidad_bancos CHECK (cantidad_bancos >= 0),
+    CONSTRAINT ck_prestamo_ual_capacidad_por_banco CHECK (capacidad_por_banco >= 0),
+    CONSTRAINT ck_prestamo_ual_solicitud_despues_inicio_minutos
+        CHECK (max_minutos_solicitud_despues_inicio BETWEEN 1 AND 60),
+    CONSTRAINT ck_prestamo_ual_anticipacion_devolucion_minutos
+        CHECK (minutos_antes_fin_segundo_bloque BETWEEN 1 AND 60),
+    CONSTRAINT ck_prestamo_ual_bancos_consistencia CHECK (
+        (tiene_bancos = FALSE AND cantidad_bancos = 0) OR
+        (tiene_bancos = TRUE AND cantidad_bancos > 0)
+    )
+);
+
+ALTER TABLE prestamo_ual_configuracion
+    ADD COLUMN IF NOT EXISTS capacidad_por_banco INT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS max_minutos_solicitud_despues_inicio INT NOT NULL DEFAULT 15,
+    ADD COLUMN IF NOT EXISTS minutos_antes_fin_segundo_bloque INT NOT NULL DEFAULT 15,
+    ADD COLUMN IF NOT EXISTS prestamo_equipos_clase BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS prestamo_equipos_interno BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS prestamo_equipos_externo BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS reglamento_pdf BYTEA;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conname = 'ck_prestamo_ual_capacidad_por_banco'
+          AND conrelid = 'prestamo_ual_configuracion'::regclass
+    ) THEN
+        ALTER TABLE prestamo_ual_configuracion
+            ADD CONSTRAINT ck_prestamo_ual_capacidad_por_banco
+            CHECK (capacidad_por_banco >= 0);
+    END IF;
+END $$;
+
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_name = 'prestamo_ual_configuracion'
+          AND column_name = 'prestamo_equipos_ambito'
+    ) THEN
+        ALTER TABLE prestamo_ual_configuracion
+            DROP CONSTRAINT IF EXISTS ck_prestamo_ual_equipos_ambito;
+        EXECUTE '
+            UPDATE prestamo_ual_configuracion
+            SET prestamo_equipos_interno = prestamo_equipos_ambito IN (''interno'', ''ambos''),
+                prestamo_equipos_externo = prestamo_equipos_ambito IN (''externo'', ''ambos'')
+        ';
+        ALTER TABLE prestamo_ual_configuracion DROP COLUMN prestamo_equipos_ambito;
+    END IF;
+END $$;
+
+DO $$
+BEGIN
+    IF to_regclass('solicitud_prestamo') IS NOT NULL THEN
+        ALTER TABLE solicitud_prestamo
+            ALTER COLUMN equipo_id DROP NOT NULL;
+
+        ALTER TABLE solicitud_prestamo
+            ADD COLUMN IF NOT EXISTS ambito_prestamo VARCHAR(10) NOT NULL DEFAULT 'interno';
+
+        IF NOT EXISTS (
+            SELECT 1
+            FROM pg_constraint
+            WHERE conname = 'ck_solicitud_prestamo_ambito'
+              AND conrelid = 'solicitud_prestamo'::regclass
+        ) THEN
+            ALTER TABLE solicitud_prestamo
+                ADD CONSTRAINT ck_solicitud_prestamo_ambito
+                CHECK (ambito_prestamo IN ('interno', 'externo'));
+        END IF;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conname = 'ck_prestamo_ual_solicitud_despues_inicio_minutos'
+          AND conrelid = 'prestamo_ual_configuracion'::regclass
+    ) THEN
+        ALTER TABLE prestamo_ual_configuracion
+            ADD CONSTRAINT ck_prestamo_ual_solicitud_despues_inicio_minutos
+            CHECK (max_minutos_solicitud_despues_inicio BETWEEN 1 AND 60);
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conname = 'ck_prestamo_ual_anticipacion_devolucion_minutos'
+          AND conrelid = 'prestamo_ual_configuracion'::regclass
+    ) THEN
+        ALTER TABLE prestamo_ual_configuracion
+            ADD CONSTRAINT ck_prestamo_ual_anticipacion_devolucion_minutos
+            CHECK (minutos_antes_fin_segundo_bloque BETWEEN 1 AND 60);
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS prestamo_laboratorista_medalla (
+    usuario_id BIGINT NOT NULL REFERENCES usuario(id) ON DELETE CASCADE,
+    ual_id INT NOT NULL REFERENCES ual(ual_id) ON DELETE CASCADE,
+    fecha_obtencion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT pk_prestamo_laboratorista_medalla PRIMARY KEY (usuario_id, ual_id)
+);
 
 COMMIT;

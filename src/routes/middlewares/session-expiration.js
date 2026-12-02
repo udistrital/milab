@@ -1,6 +1,51 @@
 const { getSessionPolicy, startSessionLifetime } = require('../../libs/session-policy');
 
 const SESSION_HOME = '/milab/';
+const LOAN_REQUEST_PATH = '/milab/prestamos/solicitar';
+const LOAN_HOME_PATH = '/milab/prestamos';
+
+function resolveByRequestLoanReturnTo(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+
+  let url;
+  try {
+    url = new URL(raw, 'https://milab.invalid');
+  } catch {
+    return '';
+  }
+
+  const isLegacyLoanRequest = url.pathname === LOAN_REQUEST_PATH;
+  const isLoanHomeRequest = url.pathname === LOAN_HOME_PATH;
+  if (
+    url.origin !== 'https://milab.invalid' ||
+    (!isLegacyLoanRequest && !isLoanHomeRequest) ||
+    url.searchParams.get('origen') !== 'by_request' ||
+    (isLegacyLoanRequest && url.searchParams.get('auto_consultar') !== '1')
+  ) {
+    return '';
+  }
+
+  const facultad = String(url.searchParams.get('facultad') || '').trim();
+  const laboratorio = String(url.searchParams.get('laboratorio') || '').trim();
+  const ualCode = String(url.searchParams.get('ual') || '')
+    .trim()
+    .toUpperCase();
+  if (ualCode ? !/^UAL-[0-9A-Z]+$/.test(ualCode) : !facultad || !laboratorio) return '';
+
+  const params = new URLSearchParams();
+  if (ualCode) {
+    params.set('ual', ualCode);
+  } else {
+    params.set('facultad', facultad);
+    params.set('laboratorio', laboratorio);
+  }
+  if (isLegacyLoanRequest) {
+    params.set('auto_consultar', '1');
+  }
+  params.set('origen', 'by_request');
+  return `${url.pathname}?${params.toString()}`;
+}
 
 function wantsSessionJson(req) {
   if (req.xhr) return true;
@@ -11,6 +56,14 @@ function wantsSessionJson(req) {
 
 function expireSession(req, res, next, reason = 'missing') {
   const finish = () => {
+    const loanRequestReturnTo =
+      String(req.method || '').toUpperCase() === 'GET'
+        ? resolveByRequestLoanReturnTo(req.originalUrl)
+        : '';
+    const loginRedirect = loanRequestReturnTo
+      ? `/milab/auth/microsoft?returnTo=${encodeURIComponent(loanRequestReturnTo)}`
+      : SESSION_HOME;
+
     res.clearCookie('connect.sid', {
       path: '/',
       secure: req.sessionCookieSecure || false,
@@ -25,10 +78,10 @@ function expireSession(req, res, next, reason = 'missing') {
         ok: false,
         code: 'SESSION_EXPIRED',
         message: 'Tu sesión finalizó. Inicia sesión nuevamente para continuar.',
-        redirect: SESSION_HOME,
+        redirect: loginRedirect,
       });
     }
-    return res.redirect(303, SESSION_HOME);
+    return res.redirect(303, loginRedirect);
   };
 
   if (!req.session) return finish();
@@ -93,6 +146,7 @@ function createSessionLifetimeMiddleware(policy = getSessionPolicy(), now = Date
 module.exports = {
   createSessionLifetimeMiddleware,
   expireSession,
+  resolveByRequestLoanReturnTo,
   wantsSessionJson,
   updateSessionExpiry,
 };

@@ -1,0 +1,202 @@
+<%- include('../../../partials/header'); -%>
+
+<style>
+  .loan-choice-header {
+    text-align: center;
+    margin: 20px auto 42px;
+  }
+  .loan-choice-header h1 {
+    color: #10233f;
+    font-size: clamp(2rem, 4vw, 3rem);
+    font-weight: 800;
+    margin-bottom: 8px;
+  }
+  .loan-choice-header p {
+    color: #64748b;
+    font-size: clamp(1.1rem, 2.2vw, 1.65rem);
+    margin-bottom: 14px;
+  }
+  .loan-choice-lab {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 14px;
+    border: 1px solid #dbe4ef;
+    border-radius: 999px;
+    color: #334155;
+    font-size: 0.9rem;
+    background: #f8fafc;
+  }
+  .loan-choice-card {
+    height: 100%;
+    min-height: 430px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding: 34px clamp(22px, 4vw, 48px);
+    border: 2px solid;
+    border-radius: 26px;
+    background: #fff;
+    box-shadow: 0 12px 24px rgba(15, 23, 42, 0.08);
+    transition:
+      transform 0.18s ease,
+      box-shadow 0.18s ease;
+  }
+  .loan-choice-card:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 18px 32px rgba(15, 23, 42, 0.13);
+  }
+  .loan-choice-card--equipos {
+    border-color: #83baff;
+    background:
+      radial-gradient(circle at 100% 0, rgba(96, 165, 250, 0.14) 0 120px, transparent 121px),
+      #fff;
+  }
+  .loan-choice-card--practica {
+    border-color: #98ddb2;
+    background:
+      radial-gradient(circle at 100% 0, rgba(74, 222, 128, 0.13) 0 120px, transparent 121px),
+      #fff;
+  }
+  .loan-choice-image {
+    display: block;
+    width: min(100%, 290px);
+    height: 156px;
+    object-fit: contain;
+    margin-bottom: 16px;
+  }
+  .loan-choice-card h2 {
+    color: #10233f;
+    font-size: clamp(1.6rem, 3vw, 2.2rem);
+    font-weight: 800;
+    margin-bottom: 16px;
+  }
+  .loan-choice-card p {
+    color: #475569;
+    font-size: 1.15rem;
+    line-height: 1.5;
+    max-width: 420px;
+    min-height: 82px;
+    margin-bottom: 24px;
+  }
+  .loan-choice-action {
+    width: 100%;
+    max-width: 420px;
+    margin-top: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    border: 0;
+    border-radius: 999px;
+    padding: 14px 22px;
+    color: #fff;
+    font-size: 1.2rem;
+    font-weight: 700;
+    text-decoration: none;
+    box-shadow: 0 6px 12px rgba(15, 23, 42, 0.14);
+    transition:
+      filter 0.15s ease,
+      transform 0.15s ease;
+  }
+  .loan-choice-action:hover {
+    color: #fff;
+    filter: brightness(1.08);
+    transform: translateY(-1px);
+  }
+  .loan-choice-card--equipos .loan-choice-action {
+    background: linear-gradient(100deg, #2588e8, #1762bd);
+  }
+  .loan-choice-card--practica .loan-choice-action {
+    background: linear-gradient(100deg, #20ae66, #11884e);
+  }
+  .loan-choice-card--equipos-clase,
+  .loan-choice-card--equipos-interno,
+  .loan-choice-card--equipos-externo {
+    border-color: #83baff;
+    background:
+      radial-gradient(circle at 100% 0, rgba(96, 165, 250, 0.14) 0 120px, transparent 121px),
+      #fff;
+  }
+  .loan-choice-card--equipos-clase .loan-choice-action,
+  .loan-choice-card--equipos-interno .loan-choice-action,
+  .loan-choice-card--equipos-externo .loan-choice-action {
+    background: linear-gradient(100deg, #2588e8, #1762bd);
+  }
+  @media (max-width: 575.98px) {
+    .loan-choice-card {
+      min-height: 380px;
+      padding-top: 26px;
+      padding-bottom: 26px;
+    }
+    .loan-choice-image {
+      height: 120px;
+    }
+    .loan-choice-card p {
+      min-height: 0;
+      font-size: 1rem;
+    }
+    .loan-choice-action {
+      font-size: 1rem;
+    }
+  }
+</style>
+
+<%
+  const isEquipmentModeSelection =
+    typeof equiposModeSelection !== 'undefined' && Boolean(equiposModeSelection);
+  const backHref =
+    typeof volverHref !== 'undefined' && volverHref ? volverHref : '/milab/inicio';
+%>
+
+<main class="container app-page-shell">
+  <section class="loan-choice-header">
+    <h1><%= isEquipmentModeSelection ? 'Selecciona el tipo de préstamo de equipos' : 'Gestiona tus actividades de laboratorio' %></h1>
+    <p><%= isEquipmentModeSelection ? 'Elige una modalidad habilitada para este laboratorio' : 'Selecciona el tipo de solicitud que necesitas' %></p>
+    <% if (facultad || laboratorio) { %>
+      <div class="loan-choice-lab">
+        <i class="bi bi-geo-alt" aria-hidden="true"></i>
+        <span><%= facultad %> / <%= laboratorio %></span>
+      </div>
+    <% } %>
+  </section>
+
+  <% if (errorMessage) { %>
+    <div class="alert alert-warning" role="alert"><%= errorMessage %></div>
+  <% } %>
+
+  <% if (sancionesActivas > 0) { %>
+    <div class="alert alert-warning" role="alert">
+      Tienes <strong><%= sancionesActivas %></strong> sanción(es) activa(s). Puedes consultar las opciones, pero no crear solicitudes mientras las sanciones estén activas.
+    </div>
+  <% } %>
+
+  <% if (solicitudOpciones.length) { %>
+    <div class="row g-4 justify-content-center">
+      <% solicitudOpciones.forEach(function(opcion) { %>
+        <div class="col-md-6 <%= isEquipmentModeSelection ? 'col-xl-4' : '' %>">
+          <article class="loan-choice-card loan-choice-card--<%= opcion.tono %>">
+            <img class="loan-choice-image" src="<%= opcion.imagen %>" alt="Ilustración: <%= opcion.titulo %>" loading="lazy">
+            <h2><%= opcion.titulo %></h2>
+            <p><%= opcion.descripcion %></p>
+            <a class="loan-choice-action" href="<%= opcion.href %>">
+              <span><%= opcion.accion %></span>
+              <i class="bi bi-chevron-right" aria-hidden="true"></i>
+            </a>
+          </article>
+        </div>
+      <% }); %>
+    </div>
+  <% } else if (!errorMessage) { %>
+    <div class="alert alert-info" role="status">
+      <%= isEquipmentModeSelection ? 'Este laboratorio no tiene modalidades de préstamo de equipos habilitadas.' : 'Este laboratorio no tiene modalidades de solicitud habilitadas en este momento.' %>
+    </div>
+  <% } %>
+
+  <div class="d-flex justify-content-center mt-4">
+    <a class="btn btn-outline-secondary" href="<%= backHref %>">Volver</a>
+  </div>
+</main>
+
+<%- include('../../../partials/footer'); -%>

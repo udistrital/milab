@@ -11,6 +11,7 @@ const {
   sendCertificateEmail,
 } = require('../../libs/certificate-email');
 const { ensurePerfilDocente } = require('../../libs/user-identity');
+const { registerPazYSalvoAuditEntry } = require('../../libs/paz-y-salvo-audit');
 const { requireRoles } = require('../middlewares/auth');
 const { respondOatiUnavailable } = require('../middlewares/error-handler');
 
@@ -557,9 +558,7 @@ router.post('/', requireStaffTeacherCertificateAccess, function (req, res) {
   }
 
   // Función para subir data a la base de datos - certificados solicitadas
-  async function submit_data(req) {
-    // Usar pool centralizado
-
+  async function submit_data(data) {
     const {
       usuario_id,
       fecha_creacion,
@@ -568,11 +567,16 @@ router.post('/', requireStaffTeacherCertificateAccess, function (req, res) {
       multa,
       motivo_exp,
       origen_descarga,
-    } = req;
-    return pool.query(
+    } = data;
+    const result = await pool.query(
       'INSERT INTO certificado_docente (usuario_id, fecha_creacion, certificado_id, correo, multa, motivo_exp, origen_descarga) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *',
       [usuario_id, fecha_creacion, certificado_id, correo, multa, motivo_exp, origen_descarga]
     );
+    await registerPazYSalvoAuditEntry(req, {
+      accion: 'Emitir certificado de paz y salvo docente',
+      detalle: 'Certificado de paz y salvo docente generado.',
+    });
+    return result;
   }
 });
 

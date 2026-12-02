@@ -13,6 +13,7 @@ const debtService = new SgaDebtService();
 
 const routePath = path.resolve(__dirname, '../../../src/routes/api/verificar_estudiante.js');
 const dbPath = path.resolve(__dirname, '../../../src/libs/db.js');
+const auditPath = path.resolve(__dirname, '../../../src/libs/paz-y-salvo-audit.js');
 const oatiClientPath = path.resolve(__dirname, '../../../src/libs/oati-client.js');
 const oatiDebtsPath = path.resolve(__dirname, '../../../src/libs/oati-debts.js');
 const userIdentityPath = path.resolve(__dirname, '../../../src/libs/user-identity.js');
@@ -53,12 +54,14 @@ function loadRoute({
   oatiImpl = null,
 } = {}) {
   const originals = new Map();
+  const queryCalls = [];
   let sgaRequest;
   const stubs = [
     [
       dbPath,
       {
-        query: async (sql) => {
+        query: async (sql, params) => {
+          queryCalls.push({ sql, params });
           if (sql.includes('FROM multa m')) return { rows: multaRows };
           if (sql.includes('FROM usuario WHERE documento')) return { rows: usuarioCodigoRows };
           return { rows: [] };
@@ -142,6 +145,8 @@ function loadRoute({
   ];
 
   delete require.cache[routePath];
+  originals.set(auditPath, require.cache[auditPath]);
+  delete require.cache[auditPath];
   delete require.cache[oatiStudentRecordPath];
 
   for (const [modulePath, stub] of stubs) {
@@ -157,6 +162,7 @@ function loadRoute({
   return {
     route: require(routePath),
     getSgaRequest: () => sgaRequest,
+    getQueryCalls: () => queryCalls,
     restore() {
       for (const [modulePath, original] of originals.entries()) {
         if (original) {
@@ -191,6 +197,11 @@ test('verificar_estudiante parses form submissions and reaches the success flow'
       codigos: ['2024100001'],
       documento: '79520182',
     });
+    const auditCall = loaded.getQueryCalls().find(({ sql }) => sql.includes('INSERT INTO log'));
+    assert.ok(auditCall);
+    assert.equal(auditCall.params[1], '1024467835');
+    assert.equal(auditCall.params[2], 'Consultar paz y salvo estudiantil');
+    assert.equal(auditCall.params[3], 'Sin deudas locales ni SGA.');
   } finally {
     loaded.restore();
   }

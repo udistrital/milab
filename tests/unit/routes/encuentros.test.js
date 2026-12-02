@@ -406,8 +406,14 @@ test('authorized manager can revise a started event certificate template without
     const update = statements.find(({ sql }) => sql.includes('UPDATE encuentro_evento'));
     assert.ok(update);
     assert.match(update.sql, /plantilla_config = \$4::jsonb/);
-    assert.match(update.sql, /plantilla_pdf_path = COALESCE\(\$2, plantilla_pdf_path\)/);
+    assert.match(
+      update.sql,
+      /plantilla_pdf_path = CASE WHEN \$2::bytea IS NOT NULL THEN NULL ELSE plantilla_pdf_path END/
+    );
+    assert.match(update.sql, /plantilla_pdf_data = COALESCE\(\$2::bytea, plantilla_pdf_data\)/);
+    assert.match(update.sql, /banner_data = COALESCE\(\$6::bytea, banner_data\)/);
     assert.equal(update.values[1], null);
+    assert.equal(update.values[5], null);
     assert.deepEqual(JSON.parse(update.values[3]), {
       nombre: { x: 120, y: 80, fontSize: 18, align: 'center' },
       qr_verificacion: { type: 'qr', x: 24, y: 24, width: 70 },
@@ -463,28 +469,22 @@ test('certificate template editing remains manager-only', async () => {
 });
 
 test('authorized manager can replace the certificate PDF after an event is finalized', async () => {
-  const storageRoot = path.join(root, 'private', `encuentros-test-${process.pid}`);
-  const storageParent = path.dirname(storageRoot);
-  const previousStorageRoot = process.env.ENCUENTROS_STORAGE_DIR;
-  let storageParentExisted = true;
-  try {
-    await fs.access(storageParent);
-  } catch {
-    storageParentExisted = false;
-  }
   const pdf = await PDFDocument.create();
   pdf.addPage([300, 200]);
   const pdfBuffer = Buffer.from(await pdf.save());
   let updateValues;
+  let updateSql;
   let setup;
-  process.env.ENCUENTROS_STORAGE_DIR = storageRoot;
 
   try {
     setup = buildTestApp(async (sql, values) => {
       if (sql.includes('SELECT id, estado FROM encuentro_evento')) {
         return { rows: [{ id: 14, estado: 'finalizado' }] };
       }
-      if (sql.includes('UPDATE encuentro_evento')) updateValues = values;
+      if (sql.includes('UPDATE encuentro_evento')) {
+        updateValues = values;
+        updateSql = sql;
+      }
       return { rows: [] };
     });
 
@@ -503,40 +503,30 @@ test('authorized manager can replace the certificate PDF after an event is final
       });
 
     assert.equal(response.status, 200);
-    assert.ok(updateValues[1].startsWith('templates/'));
+    assert.deepEqual(updateValues[1], pdfBuffer);
     assert.equal(updateValues[2], 'plantilla-actualizada.pdf');
-    assert.equal((await fs.stat(path.join(storageRoot, updateValues[1]))).size, pdfBuffer.length);
+    assert.match(updateSql, /plantilla_pdf_path = CASE WHEN \$2::bytea IS NOT NULL THEN NULL/);
+    assert.match(updateSql, /plantilla_pdf_data = COALESCE\(\$2::bytea, plantilla_pdf_data\)/);
   } finally {
     setup?.restore();
-    if (previousStorageRoot === undefined) delete process.env.ENCUENTROS_STORAGE_DIR;
-    else process.env.ENCUENTROS_STORAGE_DIR = previousStorageRoot;
-    await fs.rm(storageRoot, { recursive: true, force: true });
-    if (!storageParentExisted) {
-      try {
-        await fs.rmdir(storageParent);
-      } catch (error) {
-        if (!['ENOENT', 'ENOTEMPTY'].includes(error.code)) {
-          process.emitWarning(`No se pudo limpiar el almacenamiento de prueba: ${error.message}`);
-        }
-      }
-    }
   }
 });
 
 test('authorized manager can replace the event banner after an event is finalized', async () => {
-  const storageRoot = path.join(root, 'private', `encuentros-banner-test-${process.pid}`);
-  const previousStorageRoot = process.env.ENCUENTROS_STORAGE_DIR;
   const pngBuffer = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]);
   let updateValues;
+  let updateSql;
   let setup;
-  process.env.ENCUENTROS_STORAGE_DIR = storageRoot;
 
   try {
     setup = buildTestApp(async (sql, values) => {
       if (sql.includes('SELECT id, estado FROM encuentro_evento')) {
         return { rows: [{ id: 14, estado: 'finalizado' }] };
       }
-      if (sql.includes('UPDATE encuentro_evento')) updateValues = values;
+      if (sql.includes('UPDATE encuentro_evento')) {
+        updateValues = values;
+        updateSql = sql;
+      }
       return { rows: [] };
     });
 
@@ -556,8 +546,77 @@ test('authorized manager can replace the event banner after an event is finalize
 
     assert.equal(response.status, 200);
     assert.match(response.body.message, /plantilla y el banner se actualizaron/i);
-    assert.ok(updateValues[5].startsWith('banners/'));
-    assert.equal((await fs.stat(path.join(storageRoot, updateValues[5]))).size, pngBuffer.length);
+    assert.deepEqual(updateValues[5], pngBuffer);
+    assert.match(updateSql, /banner_path = CASE WHEN \$6::bytea IS NOT NULL THEN NULL/);
+    assert.match(updateSql, /banner_data = COALESCE\(\$6::bytea, banner_data\)/);
+  } finally {
+    setup?.restore();
+  }
+});
+
+test('event file endpoints prefer database bytes and fall back to legacy files', async () => {
+  const storageRoot = path.join(root, 'private', `encuentros-file-read-test-${process.pid}`);
+  const previousStorageRoot = process.env.ENCUENTROS_STORAGE_DIR;
+  const databaseBanner = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]);
+  const legacyBanner = Buffer.from('legacy banner');
+  const databasePdfDocument = await PDFDocument.create();
+  databasePdfDocument.addPage([300, 200]);
+  const databasePdf = Buffer.from(await databasePdfDocument.save());
+  const legacyPdfDocument = await PDFDocument.create();
+  legacyPdfDocument.addPage([200, 100]);
+  const legacyPdf = Buffer.from(await legacyPdfDocument.save());
+  let setup;
+
+  try {
+    await fs.mkdir(path.join(storageRoot, 'banners'), { recursive: true });
+    await fs.mkdir(path.join(storageRoot, 'templates'), { recursive: true });
+    await fs.writeFile(path.join(storageRoot, 'banners', 'legacy.png'), legacyBanner);
+    await fs.writeFile(path.join(storageRoot, 'templates', 'legacy.pdf'), legacyPdf);
+    process.env.ENCUENTROS_STORAGE_DIR = storageRoot;
+    setup = buildTestApp(async (sql, values) => {
+      if (sql.includes('SELECT banner_data, banner_path')) {
+        return {
+          rows: [
+            values[0] === 1
+              ? { banner_data: databaseBanner, banner_path: null }
+              : { banner_data: null, banner_path: 'banners/legacy.png' },
+          ],
+        };
+      }
+      if (sql.includes('SELECT plantilla_pdf_data, plantilla_pdf_path')) {
+        return {
+          rows: [
+            values[0] === 1
+              ? { plantilla_pdf_data: databasePdf, plantilla_pdf_path: null }
+              : { plantilla_pdf_data: null, plantilla_pdf_path: 'templates/legacy.pdf' },
+          ],
+        };
+      }
+      return { rows: [] };
+    });
+
+    const databaseBannerResponse = await request(setup.app)
+      .get('/encuentros/api/eventos/1/banner')
+      .set('x-test-role', 'admin');
+    const legacyBannerResponse = await request(setup.app)
+      .get('/encuentros/api/eventos/2/banner')
+      .set('x-test-role', 'admin');
+    const databasePdfResponse = await request(setup.app)
+      .get('/encuentros/api/eventos/1/plantilla-pdf')
+      .set('x-test-role', 'admin');
+    const legacyPdfResponse = await request(setup.app)
+      .get('/encuentros/api/eventos/2/plantilla-pdf')
+      .set('x-test-role', 'admin');
+
+    assert.equal(databaseBannerResponse.status, 200);
+    assert.equal(databaseBannerResponse.headers['content-type'], 'image/png');
+    assert.deepEqual(databaseBannerResponse.body, databaseBanner);
+    assert.equal(legacyBannerResponse.status, 200);
+    assert.deepEqual(legacyBannerResponse.body, legacyBanner);
+    assert.equal(databasePdfResponse.status, 200);
+    assert.deepEqual(databasePdfResponse.body, databasePdf);
+    assert.equal(legacyPdfResponse.status, 200);
+    assert.deepEqual(legacyPdfResponse.body, legacyPdf);
   } finally {
     setup?.restore();
     if (previousStorageRoot === undefined) delete process.env.ENCUENTROS_STORAGE_DIR;
@@ -880,6 +939,7 @@ test('historical event creation stores the event as finalized', async () => {
   const pdfDocument = await PDFDocument.create();
   pdfDocument.addPage([300, 200]);
   const pdfBuffer = Buffer.from(await pdfDocument.save());
+  const bannerBuffer = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]);
   let insertValues;
   let insertSql;
   let alreadyEnded = true;
@@ -916,6 +976,10 @@ test('historical event creation stores the event as finalized', async () => {
         .attach('plantilla_pdf', pdfBuffer, {
           filename: 'certificado.pdf',
           contentType: 'application/pdf',
+        })
+        .attach('banner', bannerBuffer, {
+          filename: 'banner.png',
+          contentType: 'image/png',
         });
     const response = await submitEvent();
 
@@ -924,6 +988,12 @@ test('historical event creation stores the event as finalized', async () => {
     assert.equal(response.body.estado, 'finalizado');
     assert.equal(insertValues[11], true);
     assert.match(insertSql, /CASE WHEN \$12::boolean THEN 'finalizado' ELSE 'programado' END/);
+    assert.equal(insertValues[7], null);
+    assert.equal(insertValues[8], null);
+    assert.deepEqual(insertValues[13], bannerBuffer);
+    assert.deepEqual(insertValues[14], pdfBuffer);
+    assert.match(insertSql, /banner_data, plantilla_pdf_data/);
+    await assert.rejects(fs.access(storageRoot), { code: 'ENOENT' });
 
     alreadyEnded = false;
     const futureEvent = await submitEvent();
@@ -938,9 +1008,75 @@ test('historical event creation stores the event as finalized', async () => {
   }
 });
 
+test('scheduled event editing persists uploaded template and banner bytes', async () => {
+  const pdfDocument = await PDFDocument.create();
+  pdfDocument.addPage([300, 200]);
+  const pdfBuffer = Buffer.from(await pdfDocument.save());
+  const bannerBuffer = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]);
+  let updateValues;
+  let updateSql;
+  const setup = buildTestApp(async (sql, values) => {
+    if (sql.includes('FROM encuentro_evento') && sql.includes('WHERE id = $1 AND activo = TRUE')) {
+      return {
+        rows: [
+          {
+            id: 14,
+            estado: 'programado',
+            nombre: 'Encuentro actual',
+            descripcion: '',
+            fecha: '2027-10-20',
+            hora_inicio: '09:00',
+            hora_fin: '10:00',
+            lugar: 'Sede',
+            organizador: 'MiLab',
+            plantilla_config: { qr_verificacion: { type: 'qr', x: 12, y: 12, width: 40 } },
+          },
+        ],
+      };
+    }
+    if (sql.includes('UPDATE encuentro_evento')) {
+      updateValues = values;
+      updateSql = sql;
+    }
+    return { rows: [] };
+  });
+
+  try {
+    const response = await request(setup.app)
+      .put('/encuentros/api/eventos/14')
+      .set('x-test-role', 'admin')
+      .field('nombre', 'Encuentro actualizado')
+      .field('descripcion', 'Descripción')
+      .field('fecha', '2027-10-20')
+      .field('hora_inicio', '09:00')
+      .field('hora_fin', '10:00')
+      .field('lugar', 'Sede')
+      .field('organizador', 'MiLab')
+      .field(
+        'plantilla_config',
+        JSON.stringify({ qr_verificacion: { type: 'qr', x: 12, y: 12, width: 40 } })
+      )
+      .attach('plantilla_pdf', pdfBuffer, {
+        filename: 'certificado-actualizado.pdf',
+        contentType: 'application/pdf',
+      })
+      .attach('banner', bannerBuffer, {
+        filename: 'banner.png',
+        contentType: 'image/png',
+      });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(updateValues[8], bannerBuffer);
+    assert.deepEqual(updateValues[9], pdfBuffer);
+    assert.match(updateSql, /banner_data = COALESCE\(\$9::bytea, banner_data\)/);
+    assert.match(updateSql, /plantilla_pdf_data = COALESCE\(\$10::bytea, plantilla_pdf_data\)/);
+  } finally {
+    setup.restore();
+  }
+});
+
 test('certificate generation can omit email while still linking the participation medal', async () => {
   const storageRoot = path.join(root, 'private', `encuentros-no-email-test-${process.pid}`);
-  const templatePath = path.join(storageRoot, 'templates', 'template.pdf');
   const previousStorageRoot = process.env.ENCUENTROS_STORAGE_DIR;
   const pdfDocument = await PDFDocument.create();
   pdfDocument.addPage([300, 200]);
@@ -962,7 +1098,8 @@ test('certificate generation can omit email while still linking the participatio
     fecha_evento: '2026-10-20',
     lugar: 'Sede',
     organizador: 'MiLab',
-    plantilla_pdf_path: 'templates/template.pdf',
+    plantilla_pdf_path: null,
+    plantilla_pdf_data: templateBuffer,
     plantilla_config: templateConfig,
     entrada_en: new Date('2026-10-20T14:00:00.000Z'),
     salida_en: new Date('2026-10-20T16:00:00.000Z'),
@@ -972,8 +1109,6 @@ test('certificate generation can omit email while still linking the participatio
   process.env.ENCUENTROS_STORAGE_DIR = storageRoot;
 
   try {
-    await fs.mkdir(path.dirname(templatePath), { recursive: true });
-    await fs.writeFile(templatePath, templateBuffer);
     setup = buildTestApp(async (sql, values) => {
       statements.push({ sql, values });
       if (sql.includes('FOR UPDATE OF p, e')) return { rows: [participant] };
@@ -1095,9 +1230,7 @@ test('manual medal assignment does not trigger certificate email delivery', asyn
 test('certificate download rebuilds a missing file from stored snapshots', async () => {
   const storageRoot = path.join(root, 'private', `encuentros-download-rebuild-${process.pid}`);
   const previousStorageRoot = process.env.ENCUENTROS_STORAGE_DIR;
-  const templateRelativePath = 'templates/template-download.pdf';
   const certificateRelativePath = 'certificates/14/RECOVER-DOWNLOAD.pdf';
-  const templatePath = path.join(storageRoot, templateRelativePath);
   const certificatePath = path.join(storageRoot, certificateRelativePath);
   const templateConfig = {
     nombre: { x: 120, y: 80, fontSize: 18, align: 'center' },
@@ -1110,18 +1243,20 @@ test('certificate download rebuilds a missing file from stored snapshots', async
   process.env.ENCUENTROS_STORAGE_DIR = storageRoot;
 
   try {
-    await fs.mkdir(path.dirname(templatePath), { recursive: true });
-    await fs.writeFile(templatePath, templateBuffer);
     setup = buildTestApp(async (sql) => {
+      if (sql.includes('SELECT plantilla_pdf_data FROM encuentro_evento')) {
+        return { rows: [{ plantilla_pdf_data: templateBuffer }] };
+      }
       if (sql.includes('c.token_verificacion') && sql.includes('FROM encuentro_certificado c')) {
         return {
           rows: [
             {
               archivo_actual: certificateRelativePath,
               codigo: 'RECOVER-DOWNLOAD',
+              evento_id: 14,
               token_verificacion:
                 '1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef',
-              plantilla_pdf_path: templateRelativePath,
+              plantilla_pdf_path: null,
               plantilla_config_snapshot: templateConfig,
               datos_snapshot: {
                 nombre: 'Ana Pérez',
@@ -1889,12 +2024,22 @@ test('public certificate verification exposes only required certificate data', a
 });
 
 test('personal achievements are scoped to the authenticated MiLab user', async () => {
-  let queryValues;
+  const queryCalls = [];
   const setup = buildTestApp(async (sql, values) => {
-    assert.match(sql, /WHERE l\.usuario_id = \$1/);
-    queryValues = values;
+    queryCalls.push({ sql, values });
+    if (sql.includes('FROM encuentro_logro')) {
+      assert.match(sql, /WHERE l\.usuario_id = \$1/);
+      return {
+        rows: [{ id: 4, evento: 'Encuentro institucional', codigo_certificado: 'CERT-123' }],
+      };
+    }
+
+    assert.match(sql, /FROM prestamo_laboratorista_medalla/);
+    assert.match(sql, /WHERE medalla\.usuario_id = \$1/);
     return {
-      rows: [{ id: 4, evento: 'Encuentro institucional', codigo_certificado: 'CERT-123' }],
+      rows: [
+        { nivel: 2, laboratorios: 'Laboratorio A, Laboratorio B', fecha_obtencion: '2025-01-10' },
+      ],
     };
   });
 
@@ -1904,7 +2049,17 @@ test('personal achievements are scoped to the authenticated MiLab user', async (
       .set('x-test-role', 'estudiante');
     assert.equal(response.status, 200);
     assert.equal(response.body.logros[0].codigo_certificado, 'CERT-123');
-    assert.deepEqual(queryValues, [12]);
+    assert.deepEqual(
+      queryCalls.map((call) => call.values),
+      [[12], [12]]
+    );
+    assert.deepEqual(response.body.medallas_laboratorios[0], {
+      tipo: 'laboratorio',
+      nivel: 2,
+      titulo: 'Laboratorista MiLab · Nivel 2',
+      descripcion: 'Configuraste y activaste 2 laboratorios: Laboratorio A, Laboratorio B.',
+      fecha_obtencion: '2025-01-10',
+    });
   } finally {
     setup.restore();
   }

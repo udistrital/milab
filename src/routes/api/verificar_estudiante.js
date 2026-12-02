@@ -9,6 +9,7 @@ const {
 } = require('../../libs/oati-student-record');
 const { requireRoles } = require('../middlewares/auth');
 const { respondOatiUnavailable } = require('../middlewares/error-handler');
+const { registerPazYSalvoAuditEntry } = require('../../libs/paz-y-salvo-audit');
 const router = express.Router();
 
 router.use(express.json());
@@ -256,6 +257,17 @@ router.post('/', requireVerificationAction, async (req, res) => {
       sgaLookupError =
         'El servicio SGA no está configurado en este ambiente. Puedes continuar con las multas registradas en MILab.';
     }
+
+    const debtCount = resultMultas.rows.length + sgaMultaInfo.length;
+    await registerPazYSalvoAuditEntry(req, {
+      accion: 'Consultar paz y salvo estudiantil',
+      detalle:
+        debtCount > 0
+          ? `Consulta con ${debtCount} deuda(s) registrada(s).`
+          : sgaLookupError
+            ? 'Sin deudas locales; estado SGA sin confirmar.'
+            : 'Sin deudas locales ni SGA.',
+    });
 
     if (resultMultas.rows.length > 0 || sgaMultaInfo.length > 0) {
       return res.render('home/alerta-multado', {

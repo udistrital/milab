@@ -23,7 +23,13 @@
   var bajaData = typeof baja !== 'undefined' ? baja : null;
   var listaMantenimientos = typeof mantenimientos !== 'undefined' && mantenimientos ? mantenimientos : [];
   var resumenHV = typeof resumen !== 'undefined' && resumen ? resumen : {};
-  var prestabilidadActual = typeof equipo.disponible_prestamo === 'boolean' ? equipo.disponible_prestamo : null;
+  var equipoEstadoActual = String(equipo.estado || '').toLowerCase();
+  var equipoEnPrestamo = equipoEstadoActual === 'prestado';
+  var prestabilidadActual = equipoEstadoActual
+    ? equipoEstadoActual === 'disponible' && equipo.disponible_prestamo === true
+    : typeof equipo.disponible_prestamo === 'boolean'
+      ? equipo.disponible_prestamo
+      : null;
   var etiquetasDocumento = {
     EXCEL_ORIGEN: 'Documento original (Excel)',
     PDF_ORIGEN: 'Documento original (PDF)',
@@ -65,7 +71,7 @@
     <div class="card-body">
       <div class="row g-3">
         <div class="col-md-4">
-          <span class="text-muted d-block small">Codigo interno</span>
+          <span class="text-muted d-block small">Código interno</span>
           <strong><%= equipo.codigo || '—' %></strong>
         </div>
         <div class="col-md-4">
@@ -73,7 +79,7 @@
           <strong><%= equipo.nombre || '—' %></strong>
         </div>
         <div class="col-md-4">
-          <span class="text-muted d-block small">Ubicacion</span>
+          <span class="text-muted d-block small">Ubicación</span>
           <strong><%= equipo.ubicacion || equipo.laboratorio || '—' %></strong>
         </div>
       </div>
@@ -146,6 +152,8 @@
           <strong data-testid="hv-baja-prestamo">
             <% if (bajaData && bajaData.bloquea_prestamo) { %>
               Bloqueada por baja aplicada
+            <% } else if (equipoEnPrestamo) { %>
+              En préstamo; bloqueado hasta su devolución
             <% } else if (prestabilidadActual === true) { %>
               Disponible para préstamo
             <% } else if (prestabilidadActual === false) { %>
@@ -319,7 +327,7 @@
               <tr>
                 <th>Fecha</th>
                 <th>Tipo</th>
-                <th>Descripcion</th>
+                <th>Descripción</th>
                 <th>Responsable</th>
                 <th>Empresa</th>
                 <th>Repuestos / Observaciones</th>
