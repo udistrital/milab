@@ -637,7 +637,7 @@
       overview.appendChild(stateActions);
       body.appendChild(overview);
       body.appendChild(registrationLinksSection(event.id, data.enlaces_registro));
-      if (event.banner_path) {
+      if (event.tiene_banner) {
         const banner = document.createElement('img');
         banner.src = `${apiBase}/eventos/${event.id}/banner`;
         banner.alt = `Banner de ${event.nombre}`;

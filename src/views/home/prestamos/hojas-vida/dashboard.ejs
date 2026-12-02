@@ -1,6 +1,12 @@
+<%
+  var esFragmento = typeof fragment !== 'undefined' && fragment === true;
+%>
+<% if (!esFragmento) { %>
 <%- include('../../../partials/header'); -%>
+<% } %>
 
 <main class="container app-page-shell" data-testid="dashboard-hojas-vida">
+  <% if (!esFragmento) { %>
   <section class="app-page-header">
     <div class="d-flex align-items-center gap-2 mb-2">
       <a href="/milab/inventarios/hojas-vida" class="btn btn-outline-secondary btn-sm">
@@ -12,6 +18,7 @@
       Consulta el estado de las hojas de vida y el semaforo de mantenimientos segun el alcance de tu rol.
     </p>
   </section>
+  <% } %>
 
   <% if (successMessage) { %>
     <div class="alert alert-success" role="alert"><%= successMessage %></div>
@@ -97,7 +104,7 @@
     <article class="dashboard-pys-card pys-tone-warn">
       <span class="dashboard-pys-card-label"><i class="bi bi-hourglass-split" aria-hidden="true"></i> Hojas pendientes de confirmar</span>
       <strong class="dashboard-pys-card-value" data-testid="hvdb-kpi-hojas-pendientes">0</strong>
-      <span class="dashboard-pys-card-hint">Requieren confirmacion</span>
+      <span class="dashboard-pys-card-hint">Requieren confirmación</span>
     </article>
     <article class="dashboard-pys-card pys-tone-danger">
       <span class="dashboard-pys-card-label"><i class="bi bi-journal-x" aria-hidden="true"></i> Equipos sin hoja de vida</span>
@@ -112,17 +119,17 @@
     <article class="dashboard-pys-card pys-tone-danger">
       <span class="dashboard-pys-card-label"><i class="bi bi-exclamation-octagon" aria-hidden="true"></i> Mantenimiento vencido</span>
       <strong class="dashboard-pys-card-value" data-testid="hvdb-kpi-mto-vencido">0</strong>
-      <span class="dashboard-pys-card-hint">Equipos que requieren atencion</span>
+      <span class="dashboard-pys-card-hint">Equipos que requieren atención</span>
     </article>
     <article class="dashboard-pys-card pys-tone-warn">
-      <span class="dashboard-pys-card-label"><i class="bi bi-clock-history" aria-hidden="true"></i> Proximo mantenimiento</span>
+      <span class="dashboard-pys-card-label"><i class="bi bi-clock-history" aria-hidden="true"></i> Próximo mantenimiento</span>
       <strong class="dashboard-pys-card-value" data-testid="hvdb-kpi-mto-proximo">0</strong>
       <span class="dashboard-pys-card-hint">Dentro del periodo de alerta</span>
     </article>
     <article class="dashboard-pys-card pys-tone-info">
       <span class="dashboard-pys-card-label"><i class="bi bi-wrench-adjustable" aria-hidden="true"></i> En mantenimiento</span>
       <strong class="dashboard-pys-card-value" data-testid="hvdb-kpi-mto-ejecucion">0</strong>
-      <span class="dashboard-pys-card-hint">Trabajos en ejecucion</span>
+      <span class="dashboard-pys-card-hint">Trabajos en ejecución</span>
     </article>
     <article class="dashboard-pys-card pys-tone-ok">
       <span class="dashboard-pys-card-label"><i class="bi bi-check-circle" aria-hidden="true"></i> Mantenimiento al dia</span>
@@ -150,7 +157,7 @@
     <article class="dashboard-pys-panel">
       <h3>Mantenimientos por estado</h3>
       <div class="dashboard-pys-chart dashboard-inventory-chart--doughnut">
-        <canvas data-hvdb-chart="estado" role="img" aria-label="Distribucion de mantenimientos por estado"></canvas>
+        <canvas data-hvdb-chart="estado" role="img" aria-label="Distribución de mantenimientos por estado"></canvas>
       </div>
     </article>
     <article class="dashboard-pys-panel">
@@ -160,7 +167,7 @@
       </div>
     </article>
     <article class="dashboard-pys-panel dashboard-gen-panel--wide">
-      <h3>Evolucion mensual de mantenimientos</h3>
+      <h3>Evolución mensual de mantenimientos</h3>
       <div class="dashboard-pys-chart dashboard-inventory-chart">
         <canvas data-hvdb-chart="periodo" role="img" aria-label="Mantenimientos y costo por mes"></canvas>
       </div>
@@ -760,4 +767,6 @@
   })();
 </script>
 
+<% if (!esFragmento) { %>
 <%- include('../../../partials/footer'); -%>
+<% } %>

@@ -7,7 +7,7 @@
 
 <main class="container app-page-shell">
   <section class="app-page-header">
-    <h1 class="app-page-title">Entrega y devolucion</h1>
+    <h1 class="app-page-title">Entrega y devolución</h1>
     <p class="app-page-subtitle">Gestion operativa de solicitudes aprobadas y prestamos activos.</p>
   </section>
 
@@ -21,225 +21,238 @@
     <% } %>
   </div>
 
-  <section class="card app-table-panel text-light">
+  <section class="card app-table-panel">
     <div class="card-header d-flex justify-content-between align-items-center gap-3 flex-wrap">
       <h5 class="mb-0">Solicitudes aprobadas y activas</h5>
-      <span class="badge text-bg-secondary"><%= Array.isArray(solicitudes) ? solicitudes.length : 0 %> registro(s)</span>
+      <span class="badge text-bg-secondary">
+        <span id="entregaSolicitudesVisibleCount"><%= Array.isArray(solicitudes) ? solicitudes.length : 0 %></span>
+        de <%= Array.isArray(solicitudes) ? solicitudes.length : 0 %> registro(s)
+      </span>
     </div>
-
     <div class="card-body">
       <% if (!canDeliverLoanItems && !canReceiveLoanItems && !canCreateIncidents) { %>
-        <div class="alert alert-info">
-          Tu perfil solo tiene acceso de consulta en esta vista.
-        </div>
+        <div class="alert alert-info">Tu perfil solo tiene acceso de consulta en esta vista.</div>
       <% } %>
-      <% if (solicitudes && solicitudes.length > 0) { %>
-        <div class="row g-3">
-          <% solicitudes.forEach(function(item) { %>
-            <div class="col-xl-4 col-lg-6">
-              <article class="card h-100 bg-transparent border-light-subtle">
-                <% const ahora = new Date(); %>
-                <% const finPrestamo = item.fecha_fin ? new Date(item.fecha_fin).getTime() : 0; %>
-                <% const dentroUmbralRecepcion = item.estado === 'activo' ? (finPrestamo - (15 * 60 * 1000)) <= ahora.getTime() : false; %>
-                <div class="card-body d-flex flex-column gap-3">
-                  <div class="d-flex justify-content-between align-items-start gap-3">
-                    <div>
-                      <h5 class="mb-1"><%= item.equipo_nombre || 'Equipo' %></h5>
-                      <div class="small text-light-emphasis"><%= item.equipo_codigo || '-' %></div>
-                    </div>
+      <form id="entregaSolicitudesFilters" class="row g-3 align-items-end mb-4">
+        <div class="col-md-5">
+          <label for="filtroCodigoEstudianteEntrega" class="form-label">Código del estudiante</label>
+          <input
+            type="search"
+            class="form-control"
+            id="filtroCodigoEstudianteEntrega"
+            placeholder="Escribe el código institucional"
+            autocomplete="off"
+          >
+        </div>
+        <div class="col-md-3">
+          <label for="filtroEstadoEntrega" class="form-label">Estado</label>
+          <select class="form-select" id="filtroEstadoEntrega">
+            <option value="">Todos los estados</option>
+            <option value="aprobado">Aprobado</option>
+            <option value="activo">Activo</option>
+          </select>
+        </div>
+        <div class="col-md-2">
+          <button type="submit" class="btn btn-primary w-100"><i class="bi bi-search"></i> Buscar</button>
+        </div>
+        <div class="col-md-2">
+          <button type="button" class="btn btn-outline-secondary w-100" id="limpiarFiltroCodigoEntrega">Limpiar</button>
+        </div>
+      </form>
+
+      <div class="table-responsive">
+        <table class="table table-hover table-striped align-middle mb-0">
+          <thead>
+            <tr>
+              <th scope="col">Solicitud</th>
+              <th scope="col">Estudiante</th>
+              <th scope="col">Equipo</th>
+              <th scope="col">Periodo</th>
+              <th scope="col">Estado</th>
+              <th scope="col">Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="entregaSolicitudesTableBody">
+            <% if (solicitudes && solicitudes.length > 0) { %>
+              <% solicitudes.forEach(function(item) { %>
+                <% const requiresInventoryIdentifier = Boolean(item.equipo_id) && !['complementario', 'reactivo'].includes(String(item.tipo_inventario || '').toLowerCase()); %>
+                <tr
+                  data-student-code="<%= [item.usuario_codigo, item.usuario_documento].filter(Boolean).join(' ') %>"
+                  data-request-status="<%= item.estado || '' %>"
+                >
+                  <td class="text-nowrap">
+                    <div class="fw-semibold">#<%= item.id %></div>
+                    <div class="small text-light-emphasis"><%= item.fecha_creacion ? new Date(item.fecha_creacion).toLocaleDateString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></div>
+                  </td>
+                  <td>
+                    <div class="fw-semibold"><%= item.usuario_nombre || 'Estudiante' %></div>
+                    <div class="small">Código: <%= item.usuario_codigo || '-' %></div>
+                  </td>
+                  <td>
+                    <div class="fw-semibold"><%= item.equipo_nombre || 'Inventario complementario' %></div>
+                    <div class="small text-light-emphasis"><%= item.equipo_codigo || '-' %> · <%= item.laboratorio || '-' %></div>
+                  </td>
+                  <td class="text-nowrap">
+                    <div><%= item.fecha_inicio ? new Date(item.fecha_inicio).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></div>
+                    <div class="small text-light-emphasis"><%= item.fecha_fin ? new Date(item.fecha_fin).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></div>
+                  </td>
+                  <td>
                     <span class="badge <%= item.estado === 'activo' ? 'bg-info text-dark' : 'bg-warning text-dark' %>">
                       <%= item.estado === 'activo' ? 'Activo' : 'Aprobado' %>
                     </span>
-                  </div>
-
-                  <div>
-                    <div class="small text-light-emphasis mb-1">Solicitante</div>
-                    <div><%= item.usuario_nombre || '-' %></div>
-                    <div class="small"><%= item.usuario_documento || '-' %></div>
-                    <div class="small"><%= item.usuario_correo || '-' %></div>
-                  </div>
-
-                  <div>
-                    <div class="small text-light-emphasis mb-1">Ubicacion</div>
-                    <div><%= item.facultad || '-' %></div>
-                    <div class="small"><%= item.laboratorio || '-' %></div>
-                  </div>
-
-                  <div>
-                    <div class="small text-light-emphasis mb-1">Horario</div>
-                    <div><%= item.fecha_inicio ? new Date(item.fecha_inicio).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></div>
-                    <div class="small"><%= item.fecha_fin ? new Date(item.fecha_fin).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></div>
-                  </div>
-
-                  <div>
-                    <div class="small text-light-emphasis mb-1">Solicitud</div>
-                    <div class="small mb-1"><strong>Modalidad:</strong> <%= item.tipo_prestamo_label || 'Practica libre' %></div>
-                    <div class="small"><%= item.justificacion_academica || '-' %></div>
-                  </div>
-
-                  <% if (item.condicion_entrega) { %>
-                    <div>
-                      <div class="small text-light-emphasis mb-1">Condicion de entrega</div>
-                      <div class="small"><%= item.condicion_entrega %></div>
-                    </div>
-                  <% } %>
-
-                  <% if (item.condicion_devolucion) { %>
-                    <div>
-                      <div class="small text-light-emphasis mb-1">Condicion de devolucion</div>
-                      <div class="small"><%= item.condicion_devolucion %></div>
-                    </div>
-                  <% } %>
-
-                  <% if (Array.isArray(item.lista_componentes) && item.lista_componentes.length > 0) { %>
-                    <div>
-                      <div class="small text-light-emphasis mb-1">Componentes devueltos</div>
-                      <div class="small"><%= item.lista_componentes.join(', ') %></div>
-                    </div>
-                  <% } %>
-
-                  <div class="d-flex gap-2 mt-auto flex-wrap">
-                    <% if (['aprobado', 'activo', 'finalizado', 'completado'].includes(item.estado)) { %>
-                      <a
-                        href="/milab/prestamos/solicitudes/<%= item.id %>/comprobante-pdf"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        class="btn btn-info btn-sm"
-                      >
-                        <i class="bi bi-file-earmark-pdf"></i>
-                        <span>Comprobante</span>
-                      </a>
-                    <% } %>
-                    <a
-                      href="/milab/prestamos/solicitudes/<%= item.id %>/reglamento-pdf"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="btn btn-outline-secondary btn-sm"
-                    >
-                      <i class="bi bi-journal-text"></i>
-                      <span>Reglamento firmado</span>
-                    </a>
-                  </div>
-
-                  <div class="d-flex gap-2 flex-wrap">
-                    <% if (item.estado === 'aprobado') { %>
-                      <div class="d-flex gap-2 flex-fill flex-wrap">
-                        <% if (canDeliverLoanItems) { %>
-                          <button
-                            type="button"
-                            class="btn btn-success btn-sm flex-fill js-open-delivery-modal"
-                            data-request-id="<%= item.id %>"
-                            data-equipo="<%= item.equipo_nombre || '' %>"
-                          >
-                            <i class="bi bi-box-arrow-right"></i>
-                            <span>Entregar</span>
-                          </button>
-                        <% } %>
-                        <% if (canAssignLastMinute && item.habilitarUltimaHora) { %>
-                          <button
-                            type="button"
-                            class="btn btn-outline-secondary btn-sm flex-fill js-open-last-minute-modal"
-                            data-request-id="<%= item.id %>"
-                            data-equipo="<%= item.equipo_nombre || '' %>"
-                          >
-                            <i class="bi bi-clock-history"></i>
-                            <span>Ultima hora</span>
-                          </button>
-                        <% } %>
-                        <% if (!canDeliverLoanItems && !(canAssignLastMinute && item.habilitarUltimaHora)) { %>
-                          <span class="small text-light-emphasis">Sin acciones operativas</span>
-                        <% } %>
-                      </div>
+                    <% if (item.incidencia_activa || item.equipo_estado === 'mantenimiento') { %>
+                      <div class="small text-warning mt-1">Incidencia o mantenimiento activo; resolver antes de recibir</div>
                     <% } else if (item.estado === 'activo') { %>
-                      <div class="d-flex gap-2 flex-fill">
-                        <% if (item.incidencia_activa || item.equipo_estado === 'mantenimiento') { %>
-                          <div class="w-100 d-grid gap-2">
-                            <div class="alert alert-warning mb-0">
-                              <i class="bi bi-exclamation-triangle"></i>
-                              <strong>Solucionar incidencia para recibir equipo</strong>
-                            </div>
-                            <% if (dentroUmbralRecepcion && canReceiveLoanItems) { %>
-                              <button
-                                type="button"
-                                class="btn btn-warning btn-sm"
-                                disabled
-                                title="Equipo con incidencia o en mantenimiento"
-                              >
-                                <i class="bi bi-box-arrow-in-left"></i>
-                                <span>Recibir</span>
-                              </button>
-                            <% } else { %>
-                              <div class="alert alert-info mb-0">
-                                <i class="bi bi-info-circle"></i>
-                                <strong>Equipo en prestamo activo</strong><br>
-                                <small>Esperando devolucion del usuario</small>
-                              </div>
-                            <% } %>
-                            <% if (canCreateIncidents) { %>
-                              <button
-                                type="button"
-                                class="btn btn-outline-danger btn-sm js-open-incident-modal"
-                                data-request-id="<%= item.id %>"
-                                data-equipo="<%= item.equipo_nombre || '' %>"
-                              >
-                                <i class="bi bi-bug"></i>
-                                <span>Incidencia</span>
-                              </button>
-                            <% } %>
-                          </div>
-                        <% } else { %>
-                          <% if (dentroUmbralRecepcion && canReceiveLoanItems) { %>
-                            <button
-                              type="button"
-                              class="btn btn-warning btn-sm flex-fill js-open-return-modal"
-                              data-request-id="<%= item.id %>"
-                              data-equipo="<%= item.equipo_nombre || '' %>"
-                            >
-                              <i class="bi bi-box-arrow-in-left"></i>
-                              <span>Recibir</span>
-                            </button>
-                          <% } else { %>
-                            <div class="alert alert-info mb-0 flex-fill">
-                              <i class="bi bi-info-circle"></i>
-                              <strong>Equipo en prestamo activo</strong><br>
-                              <small>Esperando devolucion del usuario</small>
-                            </div>
-                          <% } %>
-                          <% if (canCreateIncidents) { %>
-                            <button
-                              type="button"
-                              class="btn btn-outline-danger btn-sm flex-fill js-open-incident-modal"
-                              data-request-id="<%= item.id %>"
-                              data-equipo="<%= item.equipo_nombre || '' %>"
-                            >
-                              <i class="bi bi-bug"></i>
-                              <span>Incidencia</span>
-                            </button>
-                          <% } %>
-                          <% if (!canReceiveLoanItems && !canCreateIncidents) { %>
-                            <span class="small text-light-emphasis">Sin acciones operativas</span>
-                          <% } %>
-                        <% } %>
-                      </div>
-                      <% if (item.incidencia_activa) { %>
-                        <div class="small text-warning mt-2">
-                          Incidencia activa: <%= item.incidencia_descripcion || 'Pendiente de solucion.' %>
-                        </div>
-                      <% } %>
+                      <div class="small text-light-emphasis mt-1">Devolución pendiente</div>
                     <% } %>
-                  </div>
-                </div>
-              </article>
-            </div>
-          <% }) %>
-        </div>
-      <% } else { %>
-        <div class="alert alert-info mb-0">
-          No hay solicitudes aprobadas o activas dentro de tu alcance actual.
-        </div>
-      <% } %>
+                  </td>
+                  <td>
+                    <div class="d-flex flex-wrap gap-1">
+                      <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#detalleSolicitud-<%= item.id %>">
+                        <i class="bi bi-eye"></i> Ver detalle
+                      </button>
+                      <% if (['aprobado', 'activo', 'finalizado', 'completado'].includes(item.estado)) { %>
+                        <a href="/milab/prestamos/solicitudes/<%= item.id %>/comprobante-pdf" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-info" title="Comprobante">
+                          <i class="bi bi-file-earmark-pdf"></i>
+                        </a>
+                      <% } %>
+                      <a href="/milab/prestamos/solicitudes/<%= item.id %>/reglamento-pdf" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-secondary" title="Reglamento firmado">
+                        <i class="bi bi-journal-text"></i>
+                      </a>
+                      <% if (item.estado === 'aprobado' && canDeliverLoanItems) { %>
+                        <button type="button" class="btn btn-sm btn-success js-open-delivery-modal" data-request-id="<%= item.id %>" data-equipo="<%= item.equipo_nombre || '' %>" data-identificador-obligatorio="<%= requiresInventoryIdentifier %>">
+                          <i class="bi bi-box-arrow-right"></i> Entregar
+                        </button>
+                      <% } %>
+                      <% if (item.estado === 'aprobado' && canAssignLastMinute && item.habilitarUltimaHora) { %>
+                        <button type="button" class="btn btn-sm btn-outline-secondary js-open-last-minute-modal" data-request-id="<%= item.id %>" data-equipo="<%= item.equipo_nombre || '' %>">
+                          <i class="bi bi-clock-history"></i> Última hora
+                        </button>
+                      <% } %>
+                      <% if (item.estado === 'activo' && canReceiveLoanItems && !item.incidencia_activa && item.equipo_estado !== 'mantenimiento') { %>
+                        <button type="button" class="btn btn-sm btn-warning js-open-return-modal" data-request-id="<%= item.id %>" data-equipo="<%= item.equipo_nombre || '' %>">
+                          <i class="bi bi-box-arrow-in-left"></i> Registrar devolución
+                        </button>
+                      <% } %>
+                      <% if (item.estado === 'activo' && canCreateIncidents) { %>
+                        <button type="button" class="btn btn-sm btn-outline-danger js-open-incident-modal" data-request-id="<%= item.id %>" data-equipo="<%= item.equipo_nombre || '' %>">
+                          <i class="bi bi-bug"></i> Incidencia
+                        </button>
+                      <% } %>
+                    </div>
+                  </td>
+                </tr>
+              <% }) %>
+              <tr id="entregaSolicitudesNoResults" hidden>
+                <td colspan="6" class="text-center py-4">No hay solicitudes para ese código de estudiante.</td>
+              </tr>
+            <% } else { %>
+              <tr id="entregaSolicitudesNoResults">
+                <td colspan="6" class="text-center py-4"><i class="bi bi-inbox me-2"></i>No hay solicitudes aprobadas o activas dentro de tu alcance actual.</td>
+              </tr>
+            <% } %>
+          </tbody>
+        </table>
+      </div>
     </div>
   </section>
+
+  <% if (solicitudes && solicitudes.length > 0) { %>
+    <% solicitudes.forEach(function(item) { %>
+      <% const solicitudGrupo = item.solicitud_grupo || {}; %>
+      <% const entregaIdentificador = item.formato_payload?.entrega_identificador?.valor || ''; %>
+      <div class="modal fade" id="detalleSolicitud-<%= item.id %>" tabindex="-1" aria-labelledby="detalleSolicitudLabel-<%= item.id %>" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+          <div class="modal-content">
+            <div class="modal-header">
+              <div>
+                <h5 class="modal-title" id="detalleSolicitudLabel-<%= item.id %>">Detalle de solicitud #<%= item.id %></h5>
+                <span class="badge <%= item.estado === 'activo' ? 'bg-info text-dark' : 'bg-warning text-dark' %>"><%= item.estado === 'activo' ? 'Activo' : 'Aprobado' %></span>
+              </div>
+              <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+              <h6>Estudiante</h6>
+              <dl class="row">
+                <dt class="col-sm-4">Nombre</dt><dd class="col-sm-8"><%= item.usuario_nombre || '-' %></dd>
+                <dt class="col-sm-4">Código institucional</dt><dd class="col-sm-8"><%= item.usuario_codigo || '-' %></dd>
+                <dt class="col-sm-4">Documento</dt><dd class="col-sm-8"><%= item.usuario_documento || '-' %></dd>
+                <dt class="col-sm-4">Correo</dt><dd class="col-sm-8"><%= item.usuario_correo || '-' %></dd>
+              </dl>
+              <h6>Equipo y ubicación</h6>
+              <dl class="row">
+                <dt class="col-sm-4">Equipo</dt><dd class="col-sm-8"><%= item.equipo_nombre || '-' %></dd>
+                <dt class="col-sm-4">Código de inventario</dt><dd class="col-sm-8"><%= item.equipo_codigo || '-' %></dd>
+                <dt class="col-sm-4">Descripción</dt><dd class="col-sm-8"><%= item.equipo_descripcion || '-' %></dd>
+                <dt class="col-sm-4">Facultad / laboratorio</dt><dd class="col-sm-8"><%= item.facultad || '-' %> · <%= item.laboratorio || '-' %></dd>
+              </dl>
+              <h6>Datos de la solicitud</h6>
+              <dl class="row">
+                <dt class="col-sm-4">Modalidad</dt><dd class="col-sm-8"><%= item.tipo_prestamo_label || 'Préstamo regular' %></dd>
+                <dt class="col-sm-4">Ámbito</dt><dd class="col-sm-8"><%= item.ambito_prestamo === 'externo' ? 'Fuera de la universidad' : 'Dentro de la universidad' %></dd>
+                <dt class="col-sm-4">Categoría</dt><dd class="col-sm-8"><%= item.categoria_practica || '-' %></dd>
+                <dt class="col-sm-4">Fecha de solicitud</dt><dd class="col-sm-8"><%= item.fecha_creacion ? new Date(item.fecha_creacion).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
+                <dt class="col-sm-4">Inicio</dt><dd class="col-sm-8"><%= item.fecha_inicio ? new Date(item.fecha_inicio).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
+                <dt class="col-sm-4">Fin</dt><dd class="col-sm-8"><%= item.fecha_fin ? new Date(item.fecha_fin).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
+                <dt class="col-sm-4">Justificación</dt><dd class="col-sm-8 text-break"><%= item.justificacion_academica || '-' %></dd>
+                <dt class="col-sm-4">Reglamento</dt><dd class="col-sm-8"><%= item.reglamento_firmado ? 'Aceptado y firmado' : 'Sin firma registrada' %><% if (item.fecha_firma) { %> · <%= new Date(item.fecha_firma).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) %><% } %></dd>
+              </dl>
+              <% if (Object.keys(solicitudGrupo).length) { %>
+                <h6><%= solicitudGrupo.tipo === 'interno' ? 'Reserva interna agrupada' : solicitudGrupo.tipo === 'externo' ? 'Reserva externa agrupada' : 'Reserva de clase agrupada' %></h6>
+                <dl class="row">
+                  <dt class="col-sm-4">Código de reserva</dt><dd class="col-sm-8"><%= solicitudGrupo.codigo || '-' %></dd>
+                  <% if (solicitudGrupo.tipo === 'interno' || solicitudGrupo.tipo === 'externo') { %>
+                    <dt class="col-sm-4">Fecha de uso</dt><dd class="col-sm-8"><%= solicitudGrupo.horario?.fecha || '-' %></dd>
+                    <dt class="col-sm-4">Horario</dt><dd class="col-sm-8"><%= solicitudGrupo.horario?.horaInicio || '-' %> – <%= solicitudGrupo.horario?.horaFin || '-' %></dd>
+                  <% } else { %>
+                    <dt class="col-sm-4">Asignatura</dt><dd class="col-sm-8"><%= solicitudGrupo.clase?.asignatura || '-' %></dd>
+                    <dt class="col-sm-4">Docente</dt><dd class="col-sm-8"><%= solicitudGrupo.clase?.docente || '-' %></dd>
+                    <dt class="col-sm-4">Sala / fecha</dt><dd class="col-sm-8"><%= solicitudGrupo.clase?.sala || '-' %> · <%= solicitudGrupo.clase?.fecha || '-' %></dd>
+                    <dt class="col-sm-4">Horario</dt><dd class="col-sm-8"><%= solicitudGrupo.clase?.horaInicio || '-' %> – <%= solicitudGrupo.clase?.horaFin || '-' %></dd>
+                  <% } %>
+                  <dt class="col-sm-4">Equipos solicitados</dt><dd class="col-sm-8"><%= (solicitudGrupo.equipos || []).map(function(equipo) { return equipo.nombre; }).join(', ') || '-' %></dd>
+                  <dt class="col-sm-4">Complementarios</dt><dd class="col-sm-8"><%= (solicitudGrupo.complementarios || []).map(function(elemento) { return elemento.nombre; }).join(', ') || '-' %></dd>
+                  <% if (solicitudGrupo.tipo === 'externo') { %>
+                    <dt class="col-sm-4">Correo personal</dt><dd class="col-sm-8"><%= solicitudGrupo.contactoExterno?.correoPersonal || '-' %></dd>
+                    <dt class="col-sm-4">Dirección</dt><dd class="col-sm-8"><%= solicitudGrupo.contactoExterno?.direccion || '-' %></dd>
+                    <dt class="col-sm-4">Barrio</dt><dd class="col-sm-8"><%= solicitudGrupo.contactoExterno?.barrio || '-' %></dd>
+                    <dt class="col-sm-4">Celular</dt><dd class="col-sm-8"><%= solicitudGrupo.contactoExterno?.celular || '-' %></dd>
+                  <% } %>
+                  <dt class="col-sm-4">Reglamento aceptado</dt><dd class="col-sm-8"><%= solicitudGrupo.reglamentoAceptado ? 'Sí' : 'No' %></dd>
+                </dl>
+              <% } %>
+              <h6>Entrega y devolución</h6>
+              <dl class="row">
+                <dt class="col-sm-4">Identificador entregado</dt><dd class="col-sm-8"><%= entregaIdentificador || '-' %></dd>
+                <dt class="col-sm-4">Condición de entrega</dt><dd class="col-sm-8 text-break"><%= item.condicion_entrega || '-' %></dd>
+                <dt class="col-sm-4">Fecha de entrega</dt><dd class="col-sm-8"><%= item.fecha_entrega ? new Date(item.fecha_entrega).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
+                <dt class="col-sm-4">Devolución esperada</dt><dd class="col-sm-8"><%= item.fecha_devolucion_esperada ? new Date(item.fecha_devolucion_esperada).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
+                <dt class="col-sm-4">Fecha de devolución</dt><dd class="col-sm-8"><%= item.fecha_devolucion_real ? new Date(item.fecha_devolucion_real).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
+                <dt class="col-sm-4">Condición de devolución</dt><dd class="col-sm-8 text-break"><%= item.condicion_devolucion || '-' %></dd>
+                <dt class="col-sm-4">Componentes devueltos</dt><dd class="col-sm-8"><%= Array.isArray(item.lista_componentes) ? item.lista_componentes.join(', ') : '-' %></dd>
+              </dl>
+              <% if (item.formato_payload?.entrega_equipos_adicionales?.length) { %>
+                <h6>Equipos adicionales entregados</h6>
+                <ul>
+                  <% item.formato_payload.entrega_equipos_adicionales.forEach(function(extra) { %>
+                    <li><%= extra.nombre || 'Equipo' %> · <%= extra.tipo_inventario === 'equipo_arka' ? 'Inventario oficial' : 'Inventario complementario' %><% if (extra.identificador?.valor) { %> · ID/barra: <%= extra.identificador.valor %><% } %></li>
+                  <% }); %>
+                </ul>
+              <% } %>
+              <% if (item.incidencia_activa) { %>
+                <div class="alert alert-warning mb-0"><strong>Incidencia activa:</strong> <%= item.incidencia_descripcion || 'Pendiente de solución.' %></div>
+              <% } %>
+            </div>
+            <div class="modal-footer">
+              <a href="/milab/prestamos/solicitudes/<%= item.id %>/reglamento-pdf" target="_blank" rel="noopener noreferrer" class="btn btn-outline-secondary"><i class="bi bi-journal-text"></i> Reglamento firmado</a>
+              <a href="/milab/prestamos/solicitudes/<%= item.id %>/comprobante-pdf" target="_blank" rel="noopener noreferrer" class="btn btn-info"><i class="bi bi-file-earmark-pdf"></i> Comprobante</a>
+              <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    <% }) %>
+  <% } %>
 </main>
 
 <div class="modal fade" id="entregaModal" tabindex="-1" aria-labelledby="entregaModalLabel" aria-hidden="true">
@@ -254,7 +267,42 @@
           <input type="hidden" id="entregaSolicitudId">
           <p class="mb-2"><strong>Equipo:</strong> <span id="entregaEquipoNombre">-</span></p>
           <div class="mb-3">
-            <label for="entregaCondicion" class="form-label">Condicion de la entrega *</label>
+            <label for="entregaIdentificadorInventario" class="form-label">
+              ID o código de barras del inventario
+              <span id="entregaIdentificadorRequisito" class="text-danger"></span>
+            </label>
+            <input
+              type="text"
+              class="form-control"
+              id="entregaIdentificadorInventario"
+              maxlength="255"
+              autocomplete="off"
+              placeholder="Escanea o escribe el identificador"
+              aria-describedby="entregaIdentificadorAyuda"
+            >
+            <div id="entregaIdentificadorAyuda" class="form-text">
+              Obligatorio para inventario oficial; opcional para inventario complementario o reactivo. Debe corresponder al equipo seleccionado.
+            </div>
+            <div class="invalid-feedback">Ingresa el identificador requerido o verifica el valor.</div>
+          </div>
+          <div class="mb-3">
+            <label for="entregaEquipoAdicionalSearch" class="form-label">Agregar equipos adicionales</label>
+            <input
+              type="search"
+              class="form-control"
+              id="entregaEquipoAdicionalSearch"
+              autocomplete="off"
+              placeholder="Escribe al menos 3 caracteres"
+              aria-describedby="entregaEquipoAdicionalAyuda"
+            >
+            <div id="entregaEquipoAdicionalAyuda" class="form-text">
+              Busca inventario oficial o complementario disponible en este laboratorio. Se registra una unidad de cada elemento entregado.
+            </div>
+            <div id="entregaEquipoAdicionalResultados" class="list-group mt-2" role="listbox"></div>
+            <div id="entregaEquiposAdicionalesSeleccionados" class="d-grid gap-2 mt-2"></div>
+          </div>
+          <div class="mb-3">
+            <label for="entregaCondicion" class="form-label">Condición de la entrega *</label>
             <textarea
               class="form-control"
               id="entregaCondicion"
@@ -288,15 +336,15 @@
           <div class="mb-3">
             <label for="incidenciaTipo" class="form-label">Tipo de incidencia *</label>
             <select class="form-select" id="incidenciaTipo" required>
-              <option value="">Selecciona una opcion</option>
-              <option value="danio_fisico">Danio fisico</option>
+              <option value="">Selecciona una opción</option>
+              <option value="danio_fisico">Daño físico</option>
               <option value="faltante">Faltante</option>
               <option value="mal_funcionamiento">Mal funcionamiento</option>
               <option value="otro">Otra</option>
             </select>
           </div>
           <div class="mb-0">
-            <label for="incidenciaDescripcion" class="form-label">Descripcion *</label>
+            <label for="incidenciaDescripcion" class="form-label">Descripción *</label>
             <textarea
               class="form-control"
               id="incidenciaDescripcion"
@@ -307,14 +355,14 @@
             ></textarea>
           </div>
           <div class="mt-3">
-            <label for="incidenciaEvidencia" class="form-label">Evidencia fotografica</label>
+            <label for="incidenciaEvidencia" class="form-label">Evidencia fotográfica</label>
             <input
               type="file"
               class="form-control"
               id="incidenciaEvidencia"
               accept="image/*"
             >
-            <div class="form-text">Opcional. Puedes adjuntar una imagen de maximo 1 MB.</div>
+            <div class="form-text">Opcional. Puedes adjuntar una imagen de máximo 1 MB.</div>
           </div>
         </div>
         <div class="modal-footer">
@@ -331,7 +379,7 @@
     <div class="modal-content">
       <form id="ultimaHoraForm" novalidate>
         <div class="modal-header">
-          <h5 class="modal-title" id="ultimaHoraModalLabel">Prestamo de ultima hora</h5>
+          <h5 class="modal-title" id="ultimaHoraModalLabel">Préstamo de última hora</h5>
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
         </div>
         <div class="modal-body">
@@ -354,7 +402,7 @@
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
-          <button type="submit" class="btn btn-secondary" id="ultimaHoraSubmitBtn" data-submit-lock="true">Enviar a ultima hora</button>
+          <button type="submit" class="btn btn-secondary" id="ultimaHoraSubmitBtn" data-submit-lock="true">Enviar a última hora</button>
         </div>
       </form>
     </div>
@@ -366,14 +414,17 @@
     <div class="modal-content">
       <form id="devolucionForm" novalidate>
         <div class="modal-header">
-          <h5 class="modal-title" id="devolucionModalLabel">Registrar devolucion</h5>
+          <h5 class="modal-title" id="devolucionModalLabel">Registrar devolución</h5>
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
         </div>
         <div class="modal-body">
           <input type="hidden" id="devolucionSolicitudId">
           <p class="mb-2"><strong>Equipo:</strong> <span id="devolucionEquipoNombre">-</span></p>
+          <div class="alert alert-info">
+            Registra la devolución cuando recibas físicamente el equipo. Puedes hacerlo antes de la fecha prevista.
+          </div>
           <div class="mb-3">
-            <label for="devolucionCondicion" class="form-label">Condicion de la devolucion *</label>
+            <label for="devolucionCondicion" class="form-label">Condición de la devolución *</label>
             <textarea
               class="form-control"
               id="devolucionCondicion"
@@ -396,7 +447,7 @@
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
-          <button type="submit" class="btn btn-warning" id="devolucionSubmitBtn" data-submit-lock="true">Confirmar devolucion</button>
+          <button type="submit" class="btn btn-warning" id="devolucionSubmitBtn" data-submit-lock="true">Confirmar devolución</button>
         </div>
       </form>
     </div>
@@ -424,8 +475,17 @@
 
     var entregaSolicitudId = document.getElementById('entregaSolicitudId');
     var entregaEquipoNombre = document.getElementById('entregaEquipoNombre');
+    var entregaIdentificadorInventario = document.getElementById('entregaIdentificadorInventario');
+    var entregaIdentificadorRequisito = document.getElementById('entregaIdentificadorRequisito');
+    var entregaEquipoAdicionalSearch = document.getElementById('entregaEquipoAdicionalSearch');
+    var entregaEquipoAdicionalResultados = document.getElementById('entregaEquipoAdicionalResultados');
+    var entregaEquiposAdicionalesSeleccionados = document.getElementById(
+      'entregaEquiposAdicionalesSeleccionados'
+    );
     var entregaCondicion = document.getElementById('entregaCondicion');
     var entregaSubmitBtn = document.getElementById('entregaSubmitBtn');
+    var equiposAdicionalesSeleccionados = [];
+    var searchAdditionalEquipmentTimeout = null;
 
     var ultimaHoraSolicitudId = document.getElementById('ultimaHoraSolicitudId');
     var ultimaHoraEquipoNombre = document.getElementById('ultimaHoraEquipoNombre');
@@ -444,6 +504,46 @@
     var incidenciaDescripcion = document.getElementById('incidenciaDescripcion');
     var incidenciaEvidencia = document.getElementById('incidenciaEvidencia');
     var incidenciaSubmitBtn = document.getElementById('incidenciaSubmitBtn');
+    var filtersForm = document.getElementById('entregaSolicitudesFilters');
+    var studentCodeFilter = document.getElementById('filtroCodigoEstudianteEntrega');
+    var statusFilter = document.getElementById('filtroEstadoEntrega');
+    var clearFiltersButton = document.getElementById('limpiarFiltroCodigoEntrega');
+    var requestRows = Array.from(
+      document.querySelectorAll('#entregaSolicitudesTableBody tr[data-student-code]')
+    );
+    var visibleCount = document.getElementById('entregaSolicitudesVisibleCount');
+    var noResultsRow = document.getElementById('entregaSolicitudesNoResults');
+
+    function applyRequestFilters(event) {
+      if (event) event.preventDefault();
+      var studentCode = studentCodeFilter ? studentCodeFilter.value.trim().toLocaleLowerCase() : '';
+      var selectedStatus = statusFilter ? statusFilter.value : '';
+      var matchingCount = 0;
+
+      requestRows.forEach(function(row) {
+        var matchesStudent =
+          !studentCode || (row.dataset.studentCode || '').toLocaleLowerCase().includes(studentCode);
+        var matchesStatus = !selectedStatus || row.dataset.requestStatus === selectedStatus;
+        var matches = matchesStudent && matchesStatus;
+        row.hidden = !matches;
+        if (matches) matchingCount += 1;
+      });
+
+      if (visibleCount) visibleCount.textContent = String(matchingCount);
+      if (noResultsRow && requestRows.length > 0) noResultsRow.hidden = matchingCount > 0;
+    }
+
+    if (filtersForm && studentCodeFilter && statusFilter) {
+      filtersForm.addEventListener('submit', applyRequestFilters);
+      studentCodeFilter.addEventListener('input', applyRequestFilters);
+      statusFilter.addEventListener('change', applyRequestFilters);
+    }
+    if (clearFiltersButton && filtersForm) {
+      clearFiltersButton.addEventListener('click', function() {
+        filtersForm.reset();
+        applyRequestFilters();
+      });
+    }
 
     function showAlert(type, message) {
       var alert = document.createElement('div');
@@ -455,6 +555,122 @@
       alertsContainer.prepend(alert);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
+
+    function renderAdditionalEquipment() {
+      entregaEquiposAdicionalesSeleccionados.replaceChildren();
+      equiposAdicionalesSeleccionados.forEach(function(item, index) {
+        var row = document.createElement('div');
+        row.className = 'border rounded p-2';
+
+        var header = document.createElement('div');
+        header.className = 'd-flex justify-content-between align-items-start gap-2';
+        var name = document.createElement('strong');
+        name.textContent = item.nombre;
+        var type = document.createElement('span');
+        type.className = 'badge text-bg-secondary';
+        type.textContent =
+          item.tipo_inventario === 'equipo_arka' ? 'Inventario oficial' : 'Complementario';
+        header.append(name, type);
+        row.appendChild(header);
+
+        if (item.tipo_inventario === 'equipo_arka') {
+          var label = document.createElement('label');
+          label.className = 'form-label small mt-2 mb-1';
+          label.textContent = 'ID o código de barras *';
+          var identifier = document.createElement('input');
+          identifier.type = 'text';
+          identifier.className = 'form-control form-control-sm';
+          identifier.maxLength = 255;
+          identifier.autocomplete = 'off';
+          identifier.required = true;
+          identifier.placeholder = 'Escanea o escribe el identificador';
+          identifier.value = item.identificador_inventario || '';
+          identifier.addEventListener('input', function() {
+            item.identificador_inventario = identifier.value.trim();
+            identifier.classList.remove('is-invalid');
+          });
+          label.appendChild(identifier);
+          row.appendChild(label);
+        }
+
+        var removeButton = document.createElement('button');
+        removeButton.type = 'button';
+        removeButton.className = 'btn btn-outline-danger btn-sm mt-2';
+        removeButton.textContent = 'Quitar';
+        removeButton.addEventListener('click', function() {
+          equiposAdicionalesSeleccionados.splice(index, 1);
+          renderAdditionalEquipment();
+        });
+        row.appendChild(removeButton);
+        entregaEquiposAdicionalesSeleccionados.appendChild(row);
+      });
+    }
+
+    async function searchAdditionalEquipment(query) {
+      entregaEquipoAdicionalResultados.replaceChildren();
+      if (query.trim().length < 3) return;
+
+      try {
+        var response = await fetch(
+          '/milab/prestamos/entrega-equipos/' +
+            encodeURIComponent(entregaSolicitudId.value) +
+            '/inventario-disponible?q=' +
+            encodeURIComponent(query.trim()),
+          { headers: { Accept: 'application/json' } }
+        );
+        var data = await response.json();
+        if (!response.ok || !data.success) {
+          throw new Error(data.message || 'No fue posible buscar inventario disponible.');
+        }
+
+        if (!data.equipos.length) {
+          var empty = document.createElement('div');
+          empty.className = 'list-group-item small text-body-secondary';
+          empty.textContent = 'No se encontraron elementos disponibles.';
+          entregaEquipoAdicionalResultados.appendChild(empty);
+          return;
+        }
+
+        data.equipos.forEach(function(item) {
+          var option = document.createElement('button');
+          option.type = 'button';
+          option.className = 'list-group-item list-group-item-action';
+          option.textContent =
+            item.nombre +
+            ' · ' +
+            (item.tipo_inventario === 'equipo_arka' ? 'Inventario oficial' : 'Complementario');
+          option.addEventListener('click', function() {
+            if (
+              equiposAdicionalesSeleccionados.some(function(selected) {
+                return Number(selected.inventario_id) === Number(item.inventario_id);
+              })
+            ) {
+              return;
+            }
+            equiposAdicionalesSeleccionados.push({
+              inventario_id: item.inventario_id,
+              nombre: item.nombre,
+              tipo_inventario: item.tipo_inventario,
+              identificador_inventario: '',
+            });
+            renderAdditionalEquipment();
+            entregaEquipoAdicionalSearch.value = '';
+            entregaEquipoAdicionalResultados.replaceChildren();
+          });
+          entregaEquipoAdicionalResultados.appendChild(option);
+        });
+      } catch (error) {
+        showAlert('danger', error.message || 'No fue posible buscar inventario disponible.');
+      }
+    }
+
+    entregaEquipoAdicionalSearch.addEventListener('input', function() {
+      window.clearTimeout(searchAdditionalEquipmentTimeout);
+      var query = entregaEquipoAdicionalSearch.value;
+      searchAdditionalEquipmentTimeout = window.setTimeout(function() {
+        searchAdditionalEquipment(query);
+      }, 250);
+    });
 
     async function postJson(url, payload) {
       var response = await fetch(url, {
@@ -499,6 +715,17 @@
       button.addEventListener('click', function() {
         entregaSolicitudId.value = button.getAttribute('data-request-id') || '';
         entregaEquipoNombre.textContent = button.getAttribute('data-equipo') || '-';
+        entregaIdentificadorInventario.value = '';
+        equiposAdicionalesSeleccionados = [];
+        renderAdditionalEquipment();
+        entregaEquipoAdicionalSearch.value = '';
+        entregaEquipoAdicionalResultados.replaceChildren();
+        entregaIdentificadorInventario.required =
+          button.getAttribute('data-identificador-obligatorio') === 'true';
+        entregaIdentificadorInventario.classList.remove('is-invalid');
+        entregaIdentificadorRequisito.textContent = entregaIdentificadorInventario.required
+          ? '*'
+          : '(opcional)';
         entregaCondicion.value = '';
         entregaSubmitBtn.disabled = false;
         entregaModal.show();
@@ -546,6 +773,30 @@
       }
 
       entregaCondicion.classList.remove('is-invalid');
+      if (entregaIdentificadorInventario.required && !entregaIdentificadorInventario.value.trim()) {
+        entregaIdentificadorInventario.classList.add('is-invalid');
+        return;
+      }
+      if (entregaIdentificadorInventario.value.trim().length > 255) {
+        entregaIdentificadorInventario.classList.add('is-invalid');
+        return;
+      }
+
+      var additionalIdentifierMissing = false;
+      entregaEquiposAdicionalesSeleccionados
+        .querySelectorAll('input[required]')
+        .forEach(function(input) {
+          if (!input.value.trim() || input.value.trim().length > 255) {
+            input.classList.add('is-invalid');
+            additionalIdentifierMissing = true;
+          }
+        });
+      if (additionalIdentifierMissing) {
+        showAlert('warning', 'Ingresa un identificador válido para cada equipo oficial adicional.');
+        return;
+      }
+
+      entregaIdentificadorInventario.classList.remove('is-invalid');
 
       try {
         window.MiLabSubmitLock.lock(entregaSubmitBtn, 'Confirmando entrega de equipos...');
@@ -553,11 +804,16 @@
           '/milab/prestamos/entrega-equipos/' + encodeURIComponent(entregaSolicitudId.value) + '/marcar-prestado',
           {
             condicion_entrega: entregaCondicion.value,
+            identificador_inventario: entregaIdentificadorInventario.value.trim(),
+            equipos_adicionales: equiposAdicionalesSeleccionados,
           }
         );
 
         entregaModal.hide();
-        showAlert('success', result.message || 'Entrega registrada correctamente.');
+        showAlert(
+          result.history_warning ? 'warning' : 'success',
+          result.message || 'Entrega registrada correctamente.'
+        );
         window.setTimeout(function() {
           window.location.reload();
         }, 900);
@@ -579,7 +835,7 @@
       ultimaHoraDocumento.classList.remove('is-invalid');
 
       try {
-        window.MiLabSubmitLock.lock(ultimaHoraSubmitBtn, 'Registrando prestamo de ultima hora...');
+        window.MiLabSubmitLock.lock(ultimaHoraSubmitBtn, 'Registrando préstamo de última hora...');
         var result = await postJson(
           '/milab/prestamos/entrega-equipos/' + encodeURIComponent(ultimaHoraSolicitudId.value) + '/ultima-hora',
           {
@@ -588,12 +844,12 @@
         );
 
         ultimaHoraModal.hide();
-        showAlert('success', result.message || 'Prestamo de ultima hora registrado correctamente.');
+        showAlert('success', result.message || 'Préstamo de última hora registrado correctamente.');
         window.setTimeout(function() {
           window.location.reload();
         }, 900);
       } catch (error) {
-        showAlert('danger', error.message || 'No fue posible registrar el prestamo de ultima hora.');
+        showAlert('danger', error.message || 'No fue posible registrar el préstamo de última hora.');
       } finally {
         window.MiLabSubmitLock.release(ultimaHoraSubmitBtn);
       }
@@ -610,7 +866,7 @@
       devolucionCondicion.classList.remove('is-invalid');
 
       try {
-        window.MiLabSubmitLock.lock(devolucionSubmitBtn, 'Confirmando devolucion...');
+        window.MiLabSubmitLock.lock(devolucionSubmitBtn, 'Confirmando devolución...');
         var result = await postJson(
           '/milab/prestamos/entrega-equipos/' + encodeURIComponent(devolucionSolicitudId.value) + '/recibir',
           {
@@ -620,12 +876,15 @@
         );
 
         devolucionModal.hide();
-        showAlert('success', result.message || 'Devolucion registrada correctamente.');
+        showAlert(
+          result.history_warning ? 'warning' : 'success',
+          result.message || 'Devolución registrada correctamente.'
+        );
         window.setTimeout(function() {
           window.location.reload();
         }, 900);
       } catch (error) {
-        showAlert('danger', error.message || 'No fue posible registrar la devolucion.');
+        showAlert('danger', error.message || 'No fue posible registrar la devolución.');
       } finally {
         window.MiLabSubmitLock.release(devolucionSubmitBtn);
       }
@@ -674,6 +933,10 @@
       entregaEquipoNombre.textContent = '-';
       entregaCondicion.value = '';
       entregaCondicion.classList.remove('is-invalid');
+      equiposAdicionalesSeleccionados = [];
+      entregaEquipoAdicionalSearch.value = '';
+      entregaEquipoAdicionalResultados.replaceChildren();
+      renderAdditionalEquipment();
       entregaSubmitBtn.disabled = false;
     });
 

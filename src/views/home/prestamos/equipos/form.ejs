@@ -23,7 +23,7 @@
   <% } %>
 
   <div class="alert alert-info" role="note">
-    Los campos marcados con * son obligatorios. El codigo del equipo se genera automaticamente al crear el registro.
+    Los campos marcados con * son obligatorios. El código del equipo se genera automáticamente al crear el registro.
   </div>
 
   <section class="card app-form-panel text-light mx-auto col-xl-10">
@@ -32,7 +32,7 @@
         <%- include('../../../partials/csrf_field') %>
         <% if (isEdit) { %>
           <div class="col-md-6">
-            <label for="codigo" class="form-label">Codigo</label>
+            <label for="codigo" class="form-label">Código</label>
             <input type="text" class="form-control" id="codigo" name="codigo" value="<%= formItem.codigo || '' %>" maxlength="50" readonly>
           </div>
         <% } %>
@@ -49,19 +49,20 @@
             required
             aria-describedby="nombre_help nombre_error"
           >
-          <div id="nombre_help" class="form-text text-light">Ejemplo: Osciloscopio digital, Portatil Dell, Microscopio.</div>
+          <div id="nombre_help" class="form-text text-light">Ejemplo: osciloscopio digital, portátil Dell, microscopio.</div>
           <div id="nombre_error" class="invalid-feedback">Ingresa el nombre del equipo para continuar.</div>
         </div>
 
         <div class="col-md-6">
-          <label for="categoria" class="form-label">Categoria *</label>
+          <label for="categoria" class="form-label">Categoría *</label>
           <select class="form-select" id="categoria" name="categoria" required>
-            <option value="">Selecciona una categoria</option>
+            <option value="">Selecciona una categoría</option>
+            <% const categoryLabels = { Informatica: 'Informática', Electronica: 'Electrónica', Mecanica: 'Mecánica', Quimica: 'Química', Fisica: 'Física' }; %>
             <% ['Informatica', 'Laboratorio', 'Audiovisual', 'Mobiliario', 'Electronica', 'Mecanica', 'Quimica', 'Fisica', 'Otro'].forEach(function(option) { %>
-              <option value="<%= option %>" <%= formItem.categoria === option ? 'selected' : '' %>><%= option %></option>
+              <option value="<%= option %>" <%= formItem.categoria === option ? 'selected' : '' %>><%= categoryLabels[option] || option %></option>
             <% }) %>
           </select>
-          <div class="invalid-feedback">Selecciona una categoria valida.</div>
+          <div class="invalid-feedback">Selecciona una categoría válida.</div>
         </div>
 
         <div class="col-md-6">
@@ -72,7 +73,7 @@
               <option value="<%= option %>" <%= selectedFaculty === option ? 'selected' : '' %>><%= option %></option>
             <% }) %>
           </select>
-          <div class="invalid-feedback">Selecciona una facultad valida.</div>
+          <div class="invalid-feedback">Selecciona una facultad válida.</div>
         </div>
 
         <div class="col-md-6">
@@ -83,11 +84,11 @@
               <option value="<%= option %>" <%= selectedLaboratory === option ? 'selected' : '' %>><%= option %></option>
             <% }) %>
           </select>
-          <div class="invalid-feedback">Selecciona un laboratorio valido.</div>
+          <div class="invalid-feedback">Selecciona un laboratorio válido.</div>
         </div>
 
         <div class="col-md-6">
-          <label for="area_conocimiento" class="form-label">Area de conocimiento</label>
+          <label for="area_conocimiento" class="form-label">Área de conocimiento</label>
           <input type="text" class="form-control" id="area_conocimiento" name="area_conocimiento" maxlength="100" value="<%= formItem.area_conocimiento || '' %>">
         </div>
 
@@ -100,11 +101,11 @@
             <option value="mantenimiento" <%= formItem.estado === 'mantenimiento' ? 'selected' : '' %>>En mantenimiento</option>
             <option value="fuera_servicio" <%= formItem.estado === 'fuera_servicio' ? 'selected' : '' %>>Fuera de servicio</option>
           </select>
-          <div class="invalid-feedback">Selecciona un estado valido.</div>
+          <div class="invalid-feedback">Selecciona un estado válido.</div>
         </div>
 
         <div class="col-md-6">
-          <label for="ubicacion" class="form-label">Ubicacion fisica</label>
+          <label for="ubicacion" class="form-label">Ubicación física</label>
           <input type="text" class="form-control" id="ubicacion" name="ubicacion" maxlength="255" value="<%= formItem.ubicacion || '' %>">
         </div>
 
@@ -124,17 +125,17 @@
         </div>
 
         <div class="col-12">
-          <label for="descripcion" class="form-label">Descripcion</label>
+          <label for="descripcion" class="form-label">Descripción</label>
           <textarea class="form-control" id="descripcion" name="descripcion" maxlength="2000" rows="2"><%= formItem.descripcion || '' %></textarea>
         </div>
 
         <div class="col-12">
-          <label for="detalles_tecnicos" class="form-label">Detalles tecnicos</label>
+          <label for="detalles_tecnicos" class="form-label">Detalles técnicos</label>
           <textarea class="form-control" id="detalles_tecnicos" name="detalles_tecnicos" maxlength="2000" rows="3"><%= formItem.especificaciones?.detalles || '' %></textarea>
         </div>
 
         <div class="col-md-6">
-          <label class="form-label d-block">Ubicacion de prestamo *</label>
+          <label class="form-label d-block">Ubicación de préstamo *</label>
           <div class="form-check">
             <input
               class="form-check-input"
@@ -155,7 +156,7 @@
             >
             <label class="form-check-label" for="ubicacion_prestamo_fuera">Fuera de las instalaciones</label>
           </div>
-          <div class="invalid-feedback d-block" id="ubicacionPrestamoError" style="display: none;">Selecciona al menos una ubicacion de prestamo.</div>
+          <div class="invalid-feedback d-block" id="ubicacionPrestamoError" style="display: none;">Selecciona al menos una ubicación de préstamo.</div>
         </div>
 
         <div class="col-12">
@@ -168,7 +169,7 @@
           </div>
 
           <div class="form-text text-light mb-3">
-            Configura franjas por fecha para indicar cuando el equipo esta disponible para prestamo.
+            Configura franjas por fecha para indicar cuándo el equipo está disponible para préstamo.
           </div>
 
           <div class="vstack gap-3" id="horariosContainer">

@@ -541,6 +541,14 @@
     }
 
     function resolveGuideModule(element) {
+      const explicitModule = element
+        .closest('[data-guide-module]')
+        ?.getAttribute('data-guide-module')
+        ?.trim();
+      if (explicitModule) {
+        return explicitModule;
+      }
+
       const group = element.closest('.app-sidebar-group');
       const groupTitle = group
         ?.querySelector('.app-sidebar-group-toggle > span')
@@ -693,462 +701,511 @@
         createStep(
           ['[data-guide="main-navigation"]'],
           'Tu mapa de MiLab',
-          'Aquí aparecen las áreas y acciones que tu perfil tiene habilitadas. El recorrido se adapta a este menú y solo muestra accesos disponibles para ti.',
+          'El menú reúne las áreas habilitadas para tu perfil. Abre un módulo para ver sus submódulos; este recorrido explica los accesos, pero no inicia trámites ni cambia datos.',
           'bottom',
           'start'
         ),
         createStep(
           ['[data-guide="nav-inicio"]'],
           'Punto de partida',
-          'Vuelve al inicio para orientarte y encontrar los accesos principales de tu jornada en MiLab.',
+          'Usa Inicio para volver al punto de partida y localizar los accesos principales disponibles para tu perfil.',
           'bottom',
           'center'
         ),
         createStep(
           ['[data-guide="nav-solicitar-certificado"]'],
           'Tu paz y salvo, paso a paso',
-          'Inicia la solicitud del certificado que corresponde a tu perfil y consulta su estado desde los accesos disponibles.',
+          'Consulta tu estado frente a los laboratorios y sigue el flujo de verificación para obtener el certificado que corresponde a tu perfil. Revisa el resultado y cualquier requisito pendiente antes de continuar.',
           'bottom',
           'center'
         ),
         createStep(
           ['[data-guide="nav-monitoreo"]'],
           'El pulso de la operación',
-          'Revisa indicadores, tendencias y filtros en un solo tablero para entender qué ocurre y decidir dónde actuar.',
+          'Consulta los indicadores operativos disponibles para tu rol. Usa los filtros y el detalle de cada sección para identificar pendientes y decidir qué gestión requiere seguimiento.',
+          'bottom',
+          'center'
+        ),
+        createStep(
+          ['[data-guide="nav-hojas-vida-monitoreo"]'],
+          'Seguimiento técnico de los equipos',
+          'Revisa indicadores de hojas de vida y mantenimientos para detectar equipos con actividades pendientes o próximas. Abre el registro correspondiente para consultar su detalle.',
           'bottom',
           'center'
         ),
         createStep(
           ['[data-guide="nav-registro"]'],
           'Personas y roles, en orden',
-          'Desde aquí se enrolan los perfiles que hacen posible la operación de los laboratorios y se mantiene actualizado quién puede hacer qué.',
+          'Este módulo concentra el registro de los perfiles que participan en la operación. Elige el tipo de persona, completa sus datos y verifica su alcance antes de guardar.',
           'bottom',
           'center'
         ),
         createStep(
           ['[data-guide="nav-registro-coordinadores"]'],
           'Coordinación con alcance claro',
-          'Registra coordinadores y define el ámbito de facultades que acompañan. Así cada gestión llega a quien corresponde.',
+          'Registra o actualiza coordinadores y define las facultades bajo su responsabilidad. Ese alcance determina qué laboratorios y gestiones podrán consultar.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-registro-laboratoristas"]'],
           'Equipo de laboratorio',
-          'Incorpora laboratoristas y asigna las UAL bajo su responsabilidad para que cada persona vea las tareas de su operación.',
+          'Registra laboratoristas y asígnales las UAL que atenderán. Comprueba las asignaciones antes de guardar, porque delimitan los laboratorios que verán en sus tareas diarias.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-registro-monitores"]'],
           'Monitores listos para apoyar',
-          'Enrola monitores para acompañar préstamos y prácticas, con los permisos definidos para su función.',
+          'Registra monitores vinculados a la operación de préstamos y prácticas. Asigna únicamente los laboratorios y permisos que necesitan para apoyar esos servicios.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-gestores-laboratorio"]'],
           'Gestión con mirada universitaria',
-          'Enrola o edita gestores de laboratorio. Su cobertura es institucional: no necesitan asignaciones a UAL.',
+          'Registra o actualiza gestores de laboratorio, responsables de apoyar la operación con alcance institucional. Revisa el rol asignado antes de habilitar la cuenta.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-registro-admin"]'],
           'Accesos administrativos',
-          'Registra o consulta cuentas administradoras solo cuando deban tener responsabilidades de configuración y control.',
+          'Crea o consulta cuentas administradoras para las personas autorizadas a configurar y supervisar la plataforma. Este perfil puede afectar accesos de otros usuarios.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-consulta-control"]'],
           'Encuentra la información clave',
-          'Este centro reúne consultas de personas, certificados, sanciones y estructura institucional para resolver gestiones sin saltar entre pantallas.',
+          'Reúne consultas de personas, certificados, sanciones, estructura institucional y trazabilidad. Entra al submódulo correspondiente para buscar o verificar información sin iniciar un registro nuevo.',
           'bottom',
           'center'
         ),
         createStep(
           ['[data-guide="nav-certificados"]'],
           'Certificados bajo control',
-          'Consulta los registros de certificados y verifica la información necesaria para atender solicitudes con confianza.',
+          'Busca los registros relacionados con certificados y revisa sus datos antes de atender una consulta. Si necesitas verificar una persona, usa el submódulo de Paz y Salvos correspondiente.',
           'bottom',
           'center'
         ),
         createStep(
           ['[data-guide="nav-consulta-masiva"]'],
           'De una consulta a una vista completa',
-          'Reúne la información de varios estudiantes en un informe. La barra de progreso muestra qué documento se está consultando y cómo avanza el proceso.',
+          'Ingresa varios documentos separados por coma para consultar sus registros en una sola operación. La pantalla muestra el avance y el resultado de cada consulta; revisa los datos antes de continuar con cada caso.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-coordinadores-registrados"]'],
           'Coordinadores registrados',
-          'Revisa quién coordina cada ámbito y consulta la información que facilita la continuidad de la gestión.',
+          'Consulta los coordinadores registrados y la información asociada a su responsabilidad. Usa esta vista para confirmar a quién corresponde una gestión antes de escalarla.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-estudiantes-docentes-registrados"]'],
           'Comunidad académica',
-          'Consulta las cuentas de estudiantes y docentes registradas en MiLab y valida su información cuando una gestión lo requiera.',
+          'Busca estudiantes y docentes registrados para comprobar sus datos de identificación y perfil antes de atender solicitudes o verificaciones.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-laboratoristas-registrados"]'],
           'Laboratoristas registrados',
-          'Encuentra el personal activo y revisa sus datos para mantener actualizada la operación de cada laboratorio.',
+          'Consulta las cuentas de laboratoristas y sus datos de referencia. Verifica sus asignaciones cuando necesites confirmar quién atiende una UAL.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-monitores-registrados"]'],
           'Monitores registrados',
-          'Consulta los monitores enrolados y confirma quiénes están disponibles para apoyar los servicios.',
+          'Revisa los monitores registrados y sus datos para identificar quiénes pueden apoyar las actividades de los laboratorios.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-facultades-ual"]'],
           'El mapa institucional',
-          'Explora facultades y UAL para ubicar cada laboratorio dentro de la estructura de la Universidad.',
+          'Consulta y administra la relación entre facultades y unidades académicas de laboratorio (UAL). Mantén esta estructura coherente con las asignaciones y filtros usados por los demás módulos.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-logs"]'],
           'Trazabilidad cuando importa',
-          'Consulta el registro de actividad para entender qué ocurrió, cuándo y en qué proceso.',
+          'Busca eventos registrados para identificar qué acción ocurrió y cuándo. Usa la trazabilidad como apoyo de seguimiento; los cambios operativos deben hacerse desde su módulo de origen.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-sanciones"]'],
           'Una ruta clara para las sanciones',
-          'Consulta casos, gestiona registros y atiende reclamaciones con las herramientas habilitadas para tu perfil.',
+          'Elige entre consultar casos, registrar sanciones o atender reclamaciones. Cada submódulo tiene un flujo distinto; confirma primero la persona y el laboratorio involucrados.',
+          'right',
+          'start'
+        ),
+        createStep(
+          ['[data-guide="nav-mis-sanciones"]'],
+          'Consulta tus sanciones',
+          'Revisa desde tu cuenta las sanciones asociadas a tu perfil y su estado. Si tienes dudas sobre un registro, usa el canal de reclamaciones disponible en tu menú.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-listado-sanciones"]'],
           'Panorama de sanciones',
-          'Filtra las sanciones registradas, revisa su estado y encuentra rápidamente el caso que necesitas.',
+          'Filtra los registros existentes por los datos disponibles y revisa su estado para localizar un caso. Esta vista es de consulta; usa el submódulo de registro si necesitas crear una sanción.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-sanciones-estudiantes"]'],
           'Consulta de sanciones de estudiantes',
-          'Busca por documento y revisa la información del estudiante y sus sanciones de laboratorio. Si eres administrador, también puedes abrir “Otras multas SGA” para consultar conceptos externos al catálogo de laboratorio.',
+          'Busca al estudiante por documento, confirma su identidad y revisa sus sanciones de laboratorio antes de registrar una novedad. Si eres administrador, “Otras multas SGA” permite consultar conceptos externos al catálogo de laboratorio.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-sanciones-docentes"]'],
           'Consulta de sanciones de docentes',
-          'Busca al docente, revisa sus datos y gestiona las sanciones asociadas desde un flujo dedicado.',
+          'Busca al docente y confirma sus datos antes de consultar o registrar una sanción. Usa este flujo para mantener separados los casos de docentes y los de estudiantes.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-reclamaciones"]'],
           'Reclamaciones, de principio a fin',
-          'Sigue los casos recibidos, identifica los que esperan respuesta y mantén visible el avance de cada conversación.',
+          'Revisa las reclamaciones recibidas, su estado y la información aportada. Atiende los casos pendientes desde su registro y conserva el seguimiento de la respuesta.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-paz-y-salvos"]'],
           'Antes de emitir, verifica',
-          'Comprueba el estado de cada persona y prepara consultas individuales o por lotes antes de continuar el trámite.',
+          'Verifica primero el estado de la persona frente a los laboratorios. Puedes revisar estudiantes, docentes o procesar varios documentos; usa el resultado para determinar si el certificado puede generarse.',
           'bottom',
           'center'
         ),
         createStep(
           ['[data-guide="nav-verificar-estudiante"]'],
           'Verificación de estudiante',
-          'Consulta el estado del estudiante y reúne la información necesaria para continuar el trámite de paz y salvo.',
+          'Ingresa el documento del estudiante y revisa los registros que afectan su Paz y Salvo. Si el resultado lo permite, continúa con la generación del certificado desde esta misma ruta.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-verificar-docente"]'],
           'Verificación de docente',
-          'Comprueba el estado del docente antes de avanzar con su certificado o paz y salvo.',
+          'Ingresa el documento del docente y consulta su estado frente a los laboratorios. Revisa las observaciones antes de generar o entregar el certificado.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-generar-pys-masivo"]'],
           'Paz y salvos, en lote',
-          'Procesa hasta 50 documentos o códigos en una consulta y sigue el avance de cada caso sin perder el contexto.',
+          'Pega hasta 50 documentos o códigos separados por coma para procesarlos en una sola consulta. Revisa el resultado individual de cada persona antes de usarlo para continuar un trámite.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-administracion"]'],
           'Herramientas para la gestión diaria',
-          'Accede a las tareas operativas de sanciones que mantienen en marcha la atención de los laboratorios.',
+          'Aquí se agrupan las tareas operativas de sanciones disponibles para tu perfil. Abre el submódulo de estudiantes o docentes según el caso que debas atender.',
           'bottom',
           'center'
         ),
         createStep(
           ['[data-guide="nav-configuracion"]'],
           'La plataforma, a tu medida',
-          'Configura accesos y catálogos con cuidado: estos cambios determinan cómo se organiza y opera MiLab.',
+          'Reúne la configuración de roles, permisos, catálogos y calendarios. Antes de guardar cambios, confirma su alcance porque pueden afectar el acceso y la operación de otros usuarios.',
           'bottom',
           'center'
         ),
         createStep(
           ['[data-guide="nav-roles"]'],
           'Roles y responsabilidades',
-          'Consulta los roles disponibles y organiza los permisos de acuerdo con las funciones de cada equipo.',
+          'Administra los roles que representan funciones dentro de MiLab. Asigna permisos acordes con las responsabilidades reales y revisa el resultado antes de habilitarlos.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-permisos-menus"]'],
           'Cada perfil, sus herramientas',
-          'Administra los menús visibles y las acciones habilitadas por rol para que cada persona encuentre lo que necesita.',
+          'Define qué menús y acciones puede ver o usar cada rol. Ajusta solo los permisos necesarios y comprueba el menú resultante con un perfil autorizado.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-catalogo-sanciones"]'],
           'Un catálogo consistente',
-          'Mantén organizados los conceptos de sanción para que los registros y reportes usen criterios compartidos.',
+          'Administra los conceptos disponibles al registrar sanciones. Los cambios se aplican a nuevos registros; el historial conserva la descripción guardada en cada caso.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-esquema-bd"]'],
           'Conoce la estructura de MiLab',
-          'Explora en modo de consulta el esquema de base de datos de MiLab y sus relaciones, sin mezclar objetos de otros esquemas.',
+          'Consulta las tablas y relaciones del esquema de MiLab para entender cómo se organiza la información. Esta herramienta es de lectura y no modifica la base de datos.',
+          'right',
+          'start'
+        ),
+        createStep(
+          ['[data-guide="nav-configuracion-festivos"]'],
+          'Calendario de días festivos',
+          'Consulta y actualiza los festivos colombianos que MiLab usa como referencia al organizar actividades. Verifica el año y la fecha antes de guardar cambios.',
+          'right',
+          'start'
+        ),
+        createStep(
+          ['[data-guide="nav-configuracion-periodo"]'],
+          'Período académico',
+          'Define o revisa el período académico vigente para mantener coordinadas las actividades que dependen del calendario institucional. Confirma las fechas antes de activarlo.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-inventarios"]'],
           'Inventario, con trazabilidad',
-          'Este módulo reúne la gestión de bienes y las revisiones pendientes para mantener actualizado el inventario institucional.',
+          'Aquí se administran los bienes, las cargas por revisar, las conciliaciones con ARKA y las hojas de vida. Entra al submódulo que corresponda al tipo de actualización que necesitas realizar.',
           'bottom',
           'center'
         ),
         createStep(
           ['[data-guide="nav-inventario-gestion"]'],
           'Gestión del inventario',
-          'Registra, actualiza y consulta bienes; usa las herramientas de carga y exportación para trabajar con conjuntos de información.',
+          'Busca y actualiza los bienes registrados o prepara una carga de inventario. Revisa la vista previa y los identificadores antes de confirmar para evitar duplicados o asignaciones incorrectas.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-inventario-aprobaciones"]'],
           'Aprobaciones de inventario',
-          'Revisa las cargas que esperan validación y aprueba o devuelve cada proceso con una decisión trazable.',
+          'Abre las cargas pendientes, valida sus filas y observaciones y decide si corresponde aprobarlas o devolverlas. La aprobación incorpora los registros aceptados al inventario disponible.',
+          'right',
+          'start'
+        ),
+        createStep(
+          ['[data-guide="nav-inventario-arka"]'],
+          'Conciliación con ARKA',
+          'Compara la información de inventario de ARKA con los registros de MiLab. Usa las diferencias encontradas para revisar los datos antes de completar la conciliación.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-prestamos"]'],
           'Préstamos y prácticas, conectados',
-          'Sigue el ciclo del servicio: disponibilidad, solicitudes, aprobaciones, entrega, devolución y prácticas.',
+          'Este módulo acompaña el ciclo de los equipos y las prácticas: consulta de disponibilidad, solicitudes, decisiones, entrega, devolución y seguimiento. Elige el submódulo según tu rol en cada etapa.',
           'bottom',
           'center'
         ),
         createStep(
+          ['[data-guide="nav-prestamos-firma"]'],
+          'Firma del coordinador',
+          'Registra o actualiza la firma institucional que se incorpora en los comprobantes y reglamentos del módulo de Préstamos. Revisa la vista previa y guarda una firma legible.',
+          'right',
+          'start'
+        ),
+        createStep(
           ['[data-guide="nav-prestamos-inventario"]'],
           'Inventario para préstamos',
-          'Consulta los recursos disponibles para atender solicitudes y controlar el movimiento de equipos.',
+          'Consulta los recursos registrados para identificar qué equipos pueden solicitarse. La disponibilidad que ves depende del inventario activo y de las fechas seleccionadas.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-prestamos-equipos"]'],
           'Equipos',
-          'Explora el catálogo de equipos y sus datos operativos antes de iniciar una solicitud o una gestión.',
+          'Consulta las fichas del catálogo de equipos y sus datos operativos. Usa esta referencia para identificar el equipo correcto antes de solicitarlo o gestionarlo.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-prestamos-solicitar-equipo"]'],
           'Solicitar equipo',
-          'Inicia una solicitud con la información requerida y consulta la disponibilidad según las reglas del servicio.',
+          'Selecciona el equipo y las fechas de uso, completa la información solicitada y envía la solicitud. Después podrás seguir su estado en “Mis solicitudes”.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-prestamos-mis-solicitudes"]'],
           'Mis solicitudes',
-          'Haz seguimiento a tus solicitudes y revisa en qué etapa se encuentra cada préstamo.',
+          'Consulta las solicitudes que enviaste, su estado y los datos del préstamo. Si una solicitud requiere información o una acción tuya, revisa el detalle antes de responder.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-prestamos-gestion-solicitudes"]'],
           'Gestión de solicitudes',
-          'Revisa las solicitudes pendientes y administra su avance para que cada préstamo tenga una respuesta clara.',
+          'Revisa las solicitudes asignadas a tu alcance, valida disponibilidad y datos de uso y registra la decisión correspondiente. Las solicitudes aprobadas continúan al flujo de entrega.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-prestamos-entrega-devolucion"]'],
           'Entrega y devolución',
-          'Registra los movimientos del equipo y deja constancia de su estado al salir y regresar al laboratorio.',
+          'Registra la entrega del equipo y verifica su estado al momento de salida; al retorno, documenta la devolución y cualquier novedad observada para conservar la trazabilidad.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-prestamos-incidencias"]'],
           'Incidencias',
-          'Documenta y consulta novedades para que los equipos de coordinación y laboratorio puedan darles seguimiento.',
+          'Consulta las incidencias reportadas y registra la información necesaria para su seguimiento. Incluye una descripción concreta del problema y actualiza el caso según las opciones habilitadas para tu rol.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-prestamos-solicitar-practica"]'],
           'Reserva una práctica',
-          'Solicita una práctica o espacio disponible con la información necesaria para coordinar la actividad.',
+          'Selecciona el tipo de práctica, el espacio y el horario disponible; completa los datos de la actividad y envía la solicitud para que pueda revisarse.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-prestamos-mis-practicas"]'],
           'Mis prácticas',
-          'Consulta tus reservas, revisa su estado y vuelve a la información de tus actividades cuando la necesites.',
+          'Consulta las prácticas que solicitaste, sus fechas y estado. Abre el detalle para revisar las condiciones de la reserva y las acciones disponibles para tu solicitud.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-prestamos-gestion-practicas"]'],
           'Gestión de prácticas',
-          'Administra reservas y seguimiento operativo para que cada actividad llegue ordenada a su cierre.',
+          'Revisa las solicitudes de práctica dentro de tu alcance y gestiona su avance. Usa el detalle para confirmar horario, espacio y condiciones antes de registrar una decisión.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-prestamos-salas"]'],
           'Salas',
-          'Coordina espacios y salas vinculados a las actividades del módulo.',
+          'Consulta y administra los espacios y sus horarios disponibles para las actividades. Mantén actualizada la capacidad y la disponibilidad antes de que se soliciten reservas.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-prestamos-reportes"]'],
           'Reportes',
-          'Convierte la actividad en información útil para revisar el servicio y detectar oportunidades de mejora.',
+          'Genera el reporte de gestión del laboratorista por período o histórico y el reporte de estado de un laboratorio. Los resultados se descargan en PDF y se limitan según el rol y el alcance del usuario.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-prestamos-auditoria"]'],
           'Auditoría',
-          'Revisa la trazabilidad de eventos relevantes para soporte, control y seguimiento.',
+          'Consulta los eventos de Préstamos registrados para dar soporte y reconstruir el avance de una gestión. Filtra los resultados con los datos disponibles y usa el detalle del evento como referencia.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-prestamos-parametrizaciones"]'],
           'Parametrizaciones',
-          'Ajusta los parámetros generales que determinan cómo opera el servicio de préstamos.',
+          'Define los límites mensuales de horas para préstamos de equipos y prácticas libres. El valor 0 significa que no hay límite; confirma el efecto antes de guardar, porque se aplica a solicitudes futuras.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-prestamos-configuracion-practicas"]'],
           'Configuración de prácticas',
-          'Define reglas y alcances para que las reservas de prácticas respondan a la operación de cada coordinación.',
+          'Ajusta las reglas de reserva —anticipación, cancelación, cupos e inasistencia— y los campos adicionales que se solicitan para las prácticas de cada laboratorio. Verifica la facultad y la UAL seleccionadas antes de guardar.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-hojas-vida-mantenimientos"]'],
           'La historia de cada equipo',
-          'Consulta hojas de vida, registra mantenimientos y conserva la historia técnica para cuidar los equipos a largo plazo.',
+          'Abre la hoja de vida de un equipo para consultar su información técnica e historial. Desde sus opciones relacionadas puedes registrar, programar y revisar mantenimientos y sus alertas.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-capacitacion"]'],
           'Aprender también es parte del laboratorio',
-          'Encuentra cursos, sesiones y certificaciones conectadas con los equipos y las necesidades de formación.',
+          'Capacitación reúne el catálogo de cursos, su relación con equipos, la programación de sesiones y la consulta de tus inscripciones y certificados.',
           'bottom',
           'center'
         ),
         createStep(
           ['[data-guide="nav-capacitacion-cursos"]'],
           'Diseña la formación',
-          'Crea cursos con información clara para que la comunidad encuentre las capacitaciones disponibles.',
+          'Crea o actualiza la ficha de un curso con su objetivo, descripción y requisitos. Una ficha clara permite que las personas identifiquen si la capacitación responde a sus necesidades.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-capacitacion-asociacion-equipos"]'],
           'Cursos conectados con equipos',
-          'Asocia cursos y equipos especializados para que la formación describa las herramientas que se usarán.',
+          'Relaciona cada curso con los equipos que se utilizarán en la formación. Verifica que la asociación corresponda al contenido y a la práctica prevista.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-capacitacion-gestion"]'],
           'De curso a experiencia',
-          'Programa sesiones, gestiona inscripciones y asistencia, y consulta evidencias y reportes de capacitación.',
+          'Programa las sesiones de los cursos y administra inscripciones, asistencia y resultados. Usa esta vista para dar seguimiento a la ejecución y consultar sus evidencias.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-capacitacion-mis"]'],
           'Tu ruta de aprendizaje',
-          'Descubre sesiones disponibles, gestiona tus inscripciones y consulta tus certificaciones en un solo lugar.',
+          'Consulta las capacitaciones disponibles, revisa tus inscripciones y sigue el estado de cada sesión. Al completar los requisitos, vuelve aquí para consultar las certificaciones emitidas.',
+          'right',
+          'start'
+        ),
+        createStep(
+          ['[data-guide="mis-cursos"]'],
+          'Cursos certificados',
+          'Consulta desde tu menú personal los cursos certificados asociados a tu perfil. Usa esta vista para revisar los cursos que ya completaste y sus constancias.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-encuentros"]'],
           'Encuentros que dejan huella',
-          'Organiza eventos y experiencias de proyección con registro, asistencia y certificación integrados.',
+          'Encuentros permite organizar actividades y experiencias de proyección, gestionar su participación y dar seguimiento a la asistencia y los reconocimientos asociados.',
           'bottom',
           'center'
         ),
         createStep(
           ['[data-guide="nav-gestionar-encuentros"]'],
           'Coordina cada encuentro',
-          'Gestiona eventos, participantes y asistencia; al final, consulta reportes y certificados del proceso.',
+          'Crea o actualiza la información del encuentro, incluida su imagen y plantilla, y administra participantes y asistencia. Usa el detalle del evento para revisar sus resultados y certificados.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="nav-mis-logros"]'],
           'Tus logros, siempre a mano',
-          'Consulta las medallas y certificaciones obtenidas en los encuentros y actividades de la comunidad.',
+          'Revisa las medallas y reconocimientos asociados a tu participación en encuentros. Abre cada elemento para consultar la actividad que lo originó.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="account-menu"]'],
           'Tu espacio personal',
-          'Abre tu perfil para revisar tus datos y los accesos asociados a tu cuenta.',
+          'Abre este menú para consultar tu perfil, las opciones de cuenta y, cuando corresponda, información personal como el uso mensual o tus sanciones.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="help-manuals"]'],
           'Ayuda cuando la necesites',
-          'Vuelve a iniciar este tour o abre los manuales para profundizar en el uso de la plataforma.',
+          'Desde aquí puedes reiniciar el recorrido guiado o abrir los manuales disponibles para tu perfil. Usa los manuales cuando necesites instrucciones detalladas de un trámite.',
           'right',
           'start'
         ),
         createStep(
           ['[data-guide="logout-action"]'],
           'Cierra tu sesión con seguridad',
-          'Cuando termines, usa esta opción para salir de MiLab y proteger tu cuenta.',
+          'Usa esta opción para cerrar tu sesión cuando termines. Si compartes el equipo, confirma la salida antes de dejarlo.',
           'right',
           'start'
         ),
         createStep(
           ['.app-frame', '.dashboard-page', '.app-page-shell', '.container'],
           'Tu área de trabajo',
-          'Aquí aparece el contenido de cada módulo: formularios, consultas, reportes y el siguiente paso de tu gestión.',
+          'Al abrir un acceso, su contenido aparece aquí. Revisa el título y las indicaciones de la página, completa los campos requeridos y confirma los resultados antes de salir.',
           'top',
           'center'
         ),
@@ -1242,6 +1299,11 @@
       );
     }
 
+    function getGuideModuleDescription(moduleId) {
+      const moduleSteps = buildSteps(moduleId);
+      return moduleSteps[0]?.popover.description || '';
+    }
+
     let introModalInstance = null;
     let introSettings = null;
     let pendingGuideOptions = null;
@@ -1249,12 +1311,14 @@
     function showGuideIntro(options) {
       const modalElement = document.getElementById('milabTourIntroModal');
       const moduleSelect = modalElement?.querySelector('#milabTourModuleSelect');
+      const moduleDescription = modalElement?.querySelector('#milabTourModuleDescription');
       const moduleButton = modalElement?.querySelector('[data-guide-start="module"]');
       const allButton = modalElement?.querySelector('[data-guide-start="all"]');
 
       if (
         !modalElement ||
         !moduleSelect ||
+        !moduleDescription ||
         !moduleButton ||
         !allButton ||
         !window.bootstrap ||
@@ -1280,12 +1344,16 @@
       moduleSelect.disabled = modules.length === 0;
       moduleButton.disabled = true;
       allButton.disabled = modules.length === 0;
+      moduleDescription.textContent = '';
 
       if (!modalElement.hasAttribute('data-guide-intro-bound')) {
         modalElement.setAttribute('data-guide-intro-bound', 'true');
 
         moduleSelect.addEventListener('change', function () {
           moduleButton.disabled = !moduleSelect.value;
+          moduleDescription.textContent = moduleSelect.value
+            ? getGuideModuleDescription(moduleSelect.value)
+            : '';
         });
 
         modalElement.addEventListener('click', function (event) {

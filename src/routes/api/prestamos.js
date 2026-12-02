@@ -9,12 +9,35 @@ const PDFDocument = require('pdfkit');
 const { PDFDocument: PdfLibDocument, StandardFonts } = require('pdf-lib');
 
 const { canonicalizeFacultyName, resolveCoordinatorScope } = require('../../libs/faculty-scope');
+const {
+  fetchColombianHolidays,
+  fetchColombianHolidaysBetween,
+  filterColombianHolidaySchedules,
+  findColombianHoliday,
+} = require('../../libs/colombian-holidays');
 const pool = require('../../libs/db');
 const { sendEmailNotification } = require('../../libs/email-notifications');
+const {
+  publishIncomingRequest,
+  subscribeIncomingRequestEvents,
+} = require('../../libs/live-request-events');
+const { getAcademicServicePath, requestOati } = require('../../libs/oati-client');
 const { fetchOperationalRoleScopeByUser } = require('../../libs/operational-role-assignments');
 const { APP_PERMISSIONS, hasPermission } = require('../../libs/permissions');
 const { getPrestamosModuleAccess } = require('../../libs/prestamos-module-access');
+const {
+  fetchLaboratoryStatus,
+  fetchReportActor,
+  fetchReportableLabActors,
+  fetchReportableLaboratories,
+  fetchStaffActivity,
+} = require('../../libs/prestamos-reportes');
+const {
+  renderLaboratoryStatusPdf,
+  renderStaffActivityPdf,
+} = require('../../libs/prestamos-reportes-pdf');
 const { getPrimaryRole, normalizeRoles } = require('../../libs/roles');
+const { normalizeIdentifier } = require('../../libs/inventario-import');
 const {
   fetchUserByEmail,
   fetchUserById,
@@ -27,6 +50,30 @@ const {
 } = require('../../libs/capacitacion-cert-validation');
 const { requirePermissions, requireRoles, renderAuthError } = require('../middlewares/auth');
 const { validateFormTextLengths } = require('../middlewares/form-text-limits');
+
+function parseUalRegulationUpload(req, res, next) {
+  ualRegulationUpload.single('reglamento_pdf')(req, res, function (error) {
+    if (error) {
+      return res.status(400).json({
+        success: false,
+        message: sanitizeText(error.message) || 'No fue posible procesar el reglamento PDF.',
+      });
+    }
+
+    if (
+      req.file &&
+      (!Buffer.isBuffer(req.file.buffer) ||
+        req.file.buffer.subarray(0, 5).toString('ascii') !== '%PDF-')
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'El archivo seleccionado no contiene un PDF valido.',
+      });
+    }
+
+    return next();
+  });
+}
 
 const router = express.Router();
 
@@ -79,6 +126,28 @@ const scheduleSpreadsheetUpload = multer({
   },
 });
 
+const ualRegulationUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 10 * 1024 * 1024,
+    files: 1,
+    fields: 30,
+    parts: 32,
+    fieldNameSize: 100,
+    fieldSize: 64 * 1024,
+  },
+  fileFilter: function (req, file, cb) {
+    const ext = String(path.extname(file?.originalname || '') || '').toLowerCase();
+    const mime = String(file?.mimetype || '').toLowerCase();
+    if (ext !== '.pdf' || mime !== 'application/pdf') {
+      cb(new Error('Selecciona un archivo PDF valido.'));
+      return;
+    }
+
+    cb(null, true);
+  },
+});
+
 function parseIncidentEvidenceUpload(req, res, next) {
   incidentEvidenceUpload.single('evidencia')(req, res, function (error) {
     if (error) {
@@ -87,7 +156,6 @@ function parseIncidentEvidenceUpload(req, res, next) {
         message: sanitizeText(error.message) || 'No fue posible procesar la evidencia fotografica.',
       });
     }
-
     return validateFormTextLengths(req, res, next);
   });
 }
@@ -333,10 +401,10 @@ const PRESTAMOS_MODULE_CARD_META = {
     icon: 'bi-diagram-3',
     tone: 'emerald',
     descriptions: {
-      admin: 'Revisa el estado de activacion operativa por laboratorio.',
-      coordinador: 'Supervisa el avance de activacion de laboratorios en su alcance.',
-      laboratorista: 'Configura paso a paso tus laboratorios para habilitar prestamos.',
-      monitor: 'Consulta el avance de activacion de laboratorios asignados.',
+      admin: 'Administra la activacion y gestion operativa de los laboratorios.',
+      coordinador: 'Supervisa la activacion y gestion de laboratorios en su alcance.',
+      laboratorista: 'Configura laboratorios y gestiona sus prestamos desde un panel integrado.',
+      monitor: 'Consulta la activacion y gestion de laboratorios asignados.',
       fallback: 'Consulta el estado de activacion de laboratorios.',
     },
   },
@@ -366,7 +434,7 @@ const PRESTAMOS_QUICK_LINK_ALIASES = {
   '/milab/prestamos/practicas/solicitar': 'Solicitar practica',
   '/milab/prestamos/practicas/mis-reservas': 'Mis practicas',
   '/milab/prestamos/salas': 'Salas disponibles',
-  '/milab/prestamos/activacion/laboratorios': 'Activacion laboratorios',
+  '/milab/prestamos/activacion/laboratorios': 'Gestion de laboratorios',
   '/milab/prestamos/inventario': 'Inventario',
   '/milab/prestamos/equipos': 'Equipos',
   '/milab/prestamos/gestion-solicitudes': 'Gestion de solicitudes',
@@ -388,12 +456,15 @@ const PRESTAMOS_QUICK_LINK_PRIORITY = new Map([
   ['/milab/prestamos/activacion/laboratorios', 11],
 ]);
 
-async function fetchPrestamosAllowedMenuRoutes(roles, client = pool) {
+async function fetchPrestamosAllowedMenuRoutes(roles, client = pool, options = {}) {
   const normalizedRoles = normalizeRoles(roles);
   if (!normalizedRoles.length) {
     return new Set();
   }
   try {
+    const permissionCondition = options.viewOnly
+      ? 'rp.can_view = TRUE'
+      : '(rp.can_use = TRUE OR rp.can_view = TRUE)';
     const result = await client.query(
       `
         SELECT DISTINCT mi.route
@@ -401,7 +472,7 @@ async function fetchPrestamosAllowedMenuRoutes(roles, client = pool) {
         JOIN rol_permiso rp
           ON rp.menu_item_id = mi.id
          AND rp.activo = TRUE
-         AND (rp.can_use = TRUE OR rp.can_view = TRUE)
+         AND ${permissionCondition}
         JOIN rol r
           ON r.id = rp.rol_id
         WHERE r.nombre = ANY($1)
@@ -463,7 +534,7 @@ function buildDashboardModuleCardsFromRoutes(allowedRoutes, primaryRole, labelOv
       ['/milab/prestamos/practicas/mis-reservas', 'Mis practicas'],
       ['/milab/prestamos/admin/parametrizaciones', 'Parametrizaciones'],
       ['/milab/prestamos/coordinador/practicas/config', 'Configuracion de practicas'],
-      ['/milab/prestamos/activacion/laboratorios', 'Activacion laboratorios'],
+      ['/milab/prestamos/activacion/laboratorios', 'Gestion de laboratorios'],
     ])
   );
   const cards = [];
@@ -487,7 +558,7 @@ function buildDashboardModuleCardsFromRoutes(allowedRoutes, primaryRole, labelOv
       primaryRole
     );
     cards.push({
-      label: 'Activacion laboratorios',
+      label: 'Gestion de laboratorios',
       href: '/milab/prestamos/activacion/laboratorios',
       icon: activationMeta?.icon || 'bi-diagram-3',
       tone: activationMeta?.tone || 'emerald',
@@ -1090,6 +1161,55 @@ async function fetchDashboardStatsForManagement(req) {
   );
 }
 
+async function fetchDashboardStatsForLaboratory(laboratorio) {
+  const ualId = Number(laboratorio?.ualId);
+  if (!Number.isInteger(ualId) || ualId <= 0) {
+    return { activos: 0, pendientes: 0, finalizados: 0, disponibles: 0 };
+  }
+
+  const [activosRow, pendientesRow, finalizadosRow, disponiblesRow] = await Promise.all([
+    pool.query(
+      `SELECT COUNT(*) AS total FROM solicitud_prestamo s JOIN equipo e ON e.id = s.equipo_id JOIN inventario i ON i.id = e.inventario_id WHERE s.activo = TRUE AND s.estado = 'activo' AND i.laboratorio_ual_id = $1`,
+      [ualId]
+    ),
+    pool.query(
+      `SELECT COUNT(*) AS total FROM solicitud_prestamo s JOIN equipo e ON e.id = s.equipo_id JOIN inventario i ON i.id = e.inventario_id WHERE s.activo = TRUE AND s.estado IN ('pendiente', 'en_cola', 'aprobado') AND i.laboratorio_ual_id = $1`,
+      [ualId]
+    ),
+    pool.query(
+      `SELECT COUNT(*) AS total FROM solicitud_prestamo s JOIN equipo e ON e.id = s.equipo_id JOIN inventario i ON i.id = e.inventario_id WHERE s.activo = TRUE AND s.estado = 'finalizado' AND i.laboratorio_ual_id = $1`,
+      [ualId]
+    ),
+    pool.query(
+      `
+        SELECT COUNT(*) AS total
+        FROM inventario i
+        JOIN equipo e ON e.inventario_id = i.id
+        WHERE i.laboratorio_ual_id = $1
+          AND i.tipo_inventario = 'equipo_arka'
+          AND i.estado_aprobacion = 'aprobado'
+          AND i.activo = TRUE
+          AND i.disponible_prestamo = TRUE
+          AND e.estado = 'disponible'
+          AND NOT EXISTS (
+            SELECT 1
+            FROM mantenimiento m
+            WHERE m.equipo_id = e.id
+              AND m.activo = TRUE
+              AND m.estado = 'EN_EJECUCION'
+          )
+      `,
+      [ualId]
+    ),
+  ]);
+  return {
+    activos: Number(activosRow.rows[0]?.total || 0),
+    pendientes: Number(pendientesRow.rows[0]?.total || 0),
+    finalizados: Number(finalizadosRow.rows[0]?.total || 0),
+    disponibles: Number(disponiblesRow.rows[0]?.total || 0),
+  };
+}
+
 async function fetchDashboardStatsForUser(usuarioId) {
   return safeFetch(
     async () => {
@@ -1208,6 +1328,89 @@ async function fetchPendingRequestsForManagement(req) {
   );
 }
 
+async function fetchIncomingRequestKeysForManagement(req) {
+  const sessionUser = req.session?.user || null;
+  const canViewLoans = hasPrestamosPermission(
+    sessionUser,
+    APP_PERMISSIONS.PRESTAMOS_VIEW_MANAGEMENT
+  );
+  const canViewPractices = hasPrestamosPermission(
+    sessionUser,
+    APP_PERMISSIONS.PRESTAMOS_PRACTICES_MANAGE
+  );
+  if (!canViewLoans && !canViewPractices) return [];
+
+  const scope = await resolveLoanManagementScope(req);
+  if (!scope.unrestricted && !scope.facultyIds.length) return [];
+
+  const keys = [];
+  if (canViewLoans) {
+    const params = [];
+    const whereParts = ["sp.estado IN ('pendiente', 'en_cola')"];
+    if (!scope.unrestricted) {
+      params.push(scope.facultyIds);
+      whereParts.push(`f.dependencia_facultad_id = ANY($${params.length}::int[])`);
+    }
+    const laboratoryClause = buildLaboratoryNameScopeClause(
+      "COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio')",
+      scope,
+      params
+    );
+    if (laboratoryClause) {
+      whereParts.push(laboratoryClause.replace(/^\s*AND\s+/i, ''));
+    }
+
+    const result = await pool.query(
+      `
+        SELECT DISTINCT sp.id
+        FROM solicitud_prestamo sp
+        LEFT JOIN equipo_catalogo e ON e.id = sp.equipo_id
+        LEFT JOIN ual ul
+          ON ul.ual_id = NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int
+          OR UPPER(ul.nombre) = UPPER(e.laboratorio)
+        LEFT JOIN dependencia_facultad f
+          ON f.dependencia_facultad_id = ul.facultad_id
+        WHERE ${whereParts.join(' AND ')}
+        ORDER BY sp.id DESC
+        LIMIT 100
+      `,
+      params
+    );
+    keys.push(...(result.rows || []).map((row) => `prestamo:${row.id}`));
+  }
+
+  if (canViewPractices) {
+    const params = [];
+    const whereParts = [
+      "rp.estado IN ('pendiente', 'por_aprobacion', 'con_comentarios', 'en_cola')",
+    ];
+    if (!scope.unrestricted) {
+      params.push(scope.facultyIds);
+      whereParts.push(`f.dependencia_facultad_id = ANY($${params.length}::int[])`);
+    }
+    const laboratoryClause = buildLaboratoryNameScopeClause('rp.laboratorio', scope, params);
+    if (laboratoryClause) {
+      whereParts.push(laboratoryClause.replace(/^\s*AND\s+/i, ''));
+    }
+
+    const result = await pool.query(
+      `
+        SELECT DISTINCT rp.id
+        FROM reserva_practica rp
+        LEFT JOIN dependencia_facultad f
+          ON UPPER(f.nombre) = UPPER(rp.facultad)
+        WHERE ${whereParts.join(' AND ')}
+        ORDER BY rp.id DESC
+        LIMIT 100
+      `,
+      params
+    );
+    keys.push(...(result.rows || []).map((row) => `practica:${row.id}`));
+  }
+
+  return keys;
+}
+
 async function fetchActiveLoansForUser(usuarioId) {
   return safeFetch(
     async () => {
@@ -1319,6 +1522,333 @@ async function fetchRecentActivityForUser(usuarioId) {
   );
 }
 
+function parseIsoDateParts(value) {
+  const text = String(value || '');
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  return {
+    year: Number(match[1]),
+    month: Number(match[2]),
+    day: Number(match[3]),
+  };
+}
+
+function formatIsoDateFromUtc(date) {
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(date.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function addDaysToIsoDate(value, days) {
+  const parts = parseIsoDateParts(value);
+  if (!parts) return value;
+  const base = new Date(Date.UTC(parts.year, parts.month - 1, parts.day));
+  base.setUTCDate(base.getUTCDate() + Number(days || 0));
+  return formatIsoDateFromUtc(base);
+}
+
+function getFreePracticeDateRange() {
+  const today = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'America/Bogota',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  const parts = parseIsoDateParts(today);
+  if (!parts) return { start: today, end: today };
+  const weekday = new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay();
+  const monday = addDaysToIsoDate(today, -((weekday + 6) % 7));
+  return { start: today, end: addDaysToIsoDate(monday, 13) };
+}
+
+function normalizeTimeText(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  return raw.slice(0, 5);
+}
+
+function describePracticeType(tipoPractica, modalidadLibre) {
+  const tipo = String(tipoPractica || '').toLowerCase();
+  if (tipo === 'docente') {
+    return 'Clase docente';
+  }
+  const modalidad = String(modalidadLibre || '').toLowerCase();
+  if (modalidad === 'uno_a_varios') {
+    return 'Práctica libre (uno a varios)';
+  }
+  if (modalidad === 'varios_a_uno') {
+    return 'Práctica libre (varios a uno)';
+  }
+  return 'Práctica libre';
+}
+
+function compareScheduleEvents(a, b) {
+  const left = `${a.date} ${a.startTime}`;
+  const right = `${b.date} ${b.startTime}`;
+  return left.localeCompare(right);
+}
+
+async function fetchLaboratoristaWeekSchedule(req, options = {}) {
+  const rangeStart = String(options.rangeStart || '');
+  const rangeEnd = String(options.rangeEnd || '');
+  const scope = await resolveLoanManagementScope(req);
+  const params = [rangeStart, rangeEnd];
+  const whereParts = ['s.activo = TRUE', 'hs.activo = TRUE'];
+
+  if (!scope.unrestricted) {
+    const facultyClause = buildFacultyNameScopeClause('f.nombre', scope, params);
+    const laboratoryClause = buildLaboratoryNameScopeClause('u.nombre', scope, params);
+    if (facultyClause) whereParts.push(facultyClause.trim().replace(/^AND\s+/i, ''));
+    if (laboratoryClause) whereParts.push(laboratoryClause.trim().replace(/^AND\s+/i, ''));
+  }
+
+  if (!scope.unrestricted && !scope.facultyIds.length && !scope.laboratoryNames.length) {
+    return [];
+  }
+
+  const result = await pool.query(
+    `
+      SELECT
+        u.ual_id,
+        u.nombre AS laboratorio,
+        f.nombre AS facultad,
+        s.nombre AS sala,
+        hs.fecha,
+        hs.dia_semana,
+        hs.hora_inicio,
+        hs.hora_fin,
+        hs.tipo_practica,
+        hs.modalidad_libre
+      FROM sala s
+      JOIN ual u ON u.ual_id = s.ual_id
+      JOIN dependencia_facultad f ON f.dependencia_facultad_id = u.facultad_id
+      JOIN horario_sala hs ON hs.sala_id = s.id
+      WHERE ${whereParts.join(' AND ')}
+        AND (
+          (hs.fecha IS NOT NULL AND hs.fecha BETWEEN $1::date AND $2::date)
+          OR hs.fecha IS NULL
+        )
+      ORDER BY u.nombre ASC, hs.fecha ASC NULLS LAST, hs.dia_semana ASC NULLS LAST, hs.hora_inicio ASC
+    `,
+    params
+  );
+
+  return result.rows || [];
+}
+
+async function fetchLaboratoristaDashboardData(req, options = {}) {
+  const laboratorios = await fetchLaboratoryActivationOverview(req);
+  if (
+    !options.includeOperations ||
+    !laboratorios.some((laboratorio) => laboratorio.loanActivated)
+  ) {
+    return {
+      laboratorios,
+      eventsByDay: [],
+      laboratoryTimeline: [],
+      pendingRequests: [],
+      liveRequestKeys: [],
+      todayDate: '',
+      nowTime: '',
+    };
+  }
+
+  const currentTimeResult = await pool.query(
+    `
+      SELECT
+        TO_CHAR(NOW() AT TIME ZONE 'America/Bogota', 'YYYY-MM-DD') AS today_date,
+        TO_CHAR(NOW() AT TIME ZONE 'America/Bogota', 'HH24:MI') AS now_time,
+        EXTRACT(DOW FROM NOW() AT TIME ZONE 'America/Bogota')::int AS today_dow
+    `
+  );
+  const nowRow = currentTimeResult.rows[0] || {};
+  const todayDate = String(nowRow.today_date || '');
+  const nowTime = String(nowRow.now_time || '');
+  const todayDow = Number(nowRow.today_dow || 0);
+  const mondayOffset = (todayDow + 6) % 7;
+  const rangeStart = addDaysToIsoDate(todayDate, -mondayOffset);
+  const rangeEnd = addDaysToIsoDate(rangeStart, 6);
+  const weekDates = Array.from({ length: 7 }, function (_, index) {
+    return addDaysToIsoDate(rangeStart, index);
+  });
+  const weekdayKeys = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'];
+  const dayNameMap = {
+    lunes: 'Lunes',
+    martes: 'Martes',
+    miercoles: 'Miércoles',
+    jueves: 'Jueves',
+    viernes: 'Viernes',
+    sabado: 'Sábado',
+    domingo: 'Domingo',
+  };
+  const dowToDate = {
+    1: weekDates[0],
+    2: weekDates[1],
+    3: weekDates[2],
+    4: weekDates[3],
+    5: weekDates[4],
+    6: weekDates[5],
+    0: weekDates[6],
+  };
+
+  const [scheduleRows, pendingRequests] = await Promise.all([
+    fetchLaboratoristaWeekSchedule(req, { rangeStart, rangeEnd }),
+    fetchPendingRequestsForManagement(req),
+  ]);
+
+  const events = [];
+  for (const row of scheduleRows) {
+    const specificDate = row.fecha
+      ? String(row.fecha).slice(0, 10)
+      : dowToDate[Number(row.dia_semana || 0)] || '';
+    if (!specificDate || specificDate < rangeStart || specificDate > rangeEnd) {
+      continue;
+    }
+    const startTime = normalizeTimeText(row.hora_inicio);
+    const endTime = normalizeTimeText(row.hora_fin);
+    const status =
+      specificDate === todayDate && startTime <= nowTime && endTime > nowTime
+        ? 'current'
+        : specificDate < todayDate || (specificDate === todayDate && endTime <= nowTime)
+          ? 'past'
+          : 'upcoming';
+
+    events.push({
+      ualId: Number(row.ual_id || 0),
+      laboratorio: sanitizeText(row.laboratorio),
+      facultad: sanitizeText(row.facultad),
+      sala: sanitizeText(row.sala),
+      date: specificDate,
+      startTime,
+      endTime,
+      practiceType: describePracticeType(row.tipo_practica, row.modalidad_libre),
+      status,
+      isRecurring: !row.fecha && Number.isInteger(Number(row.dia_semana)),
+    });
+  }
+
+  events.sort(compareScheduleEvents);
+
+  const eventsByDay = weekDates.map(function (date, index) {
+    return {
+      key: weekdayKeys[index],
+      label: dayNameMap[weekdayKeys[index]],
+      date,
+      isToday: date === todayDate,
+      events: events.filter((event) => event.date === date),
+    };
+  });
+
+  const timelineByLab = new Map();
+  for (const event of events) {
+    if (!timelineByLab.has(event.ualId)) {
+      timelineByLab.set(event.ualId, []);
+    }
+    timelineByLab.get(event.ualId).push(event);
+  }
+
+  const laboratoryTimeline = (laboratorios || []).map(function (laboratorio) {
+    const labEvents = (timelineByLab.get(Number(laboratorio.ualId)) || []).sort(
+      compareScheduleEvents
+    );
+    const current = labEvents.find((item) => item.status === 'current') || null;
+    const next = labEvents.find((item) => item.status === 'upcoming') || null;
+    const past = [...labEvents].reverse().find((item) => item.status === 'past') || null;
+    return {
+      ualId: laboratorio.ualId,
+      laboratorio: laboratorio.laboratorio,
+      facultad: laboratorio.facultad,
+      completion: laboratorio.completion,
+      state: laboratorio.state,
+      canActivateLoans: laboratorio.canActivateLoans,
+      currentEvent: current,
+      nextEvent: next,
+      lastEvent: past,
+      eventCountWeek: labEvents.length,
+    };
+  });
+
+  return {
+    laboratorios: laboratorios || [],
+    eventsByDay,
+    laboratoryTimeline,
+    pendingRequests: (pendingRequests || []).slice(0, 8),
+    todayDate,
+    nowTime,
+  };
+}
+
+async function renderLaboratoristaDashboard(req, res) {
+  try {
+    const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+    const liveRequestKeys = await safeFetch(
+      async () => fetchIncomingRequestKeysForManagement(req),
+      [],
+      'fetchIncomingRequestKeysForManagement'
+    );
+    const data = await fetchLaboratoristaDashboardData(req);
+    const activatedLaboratories = data.laboratorios.filter(
+      (laboratorio) => laboratorio.loanActivated
+    );
+    if (activatedLaboratories.length) {
+      const requestedUalId = Number.parseInt(String(req.query.laboratorio || ''), 10);
+      const sessionUalId = Number.parseInt(String(req.session?.loanLabDashboardUalId || ''), 10);
+      const selectedLaboratorio =
+        activatedLaboratories.find((laboratorio) => Number(laboratorio.ualId) === requestedUalId) ||
+        activatedLaboratories.find((laboratorio) => Number(laboratorio.ualId) === sessionUalId) ||
+        activatedLaboratories[0];
+      const allowedRoutes = await fetchPrestamosAllowedMenuRoutes(roles, pool);
+      const modules = buildLaboratoryManagementModules(allowedRoutes, selectedLaboratorio);
+      return res.redirect(
+        modules[0]?.href ||
+          `/milab/prestamos/activacion/laboratorios/${selectedLaboratorio.ualId}/gestion`
+      );
+    }
+
+    const requestedUalId = Number.parseInt(String(req.query.laboratorio || ''), 10);
+    const selectedIndex = Math.max(
+      0,
+      data.laboratorios.findIndex((laboratorio) => Number(laboratorio.ualId) === requestedUalId)
+    );
+    return res.render('home/prestamos/dashboard_laboratorista', {
+      title: 'Prestamos',
+      user: req.session?.user || null,
+      tipo: 'laboratorista',
+      roles,
+      errorMessage: '',
+      laboratorios: data.laboratorios,
+      liveRequestKeys,
+      selectedIndex,
+      previousLaboratorio:
+        data.laboratorios.length > 1
+          ? data.laboratorios[
+              (selectedIndex - 1 + data.laboratorios.length) % data.laboratorios.length
+            ]
+          : null,
+      nextLaboratorio:
+        data.laboratorios.length > 1
+          ? data.laboratorios[(selectedIndex + 1) % data.laboratorios.length]
+          : null,
+    });
+  } catch (error) {
+    console.error('[Dashboard Prestamos] Error renderizando dashboard laboratorista:', error);
+    const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+    return res.render('home/prestamos/dashboard_laboratorista', {
+      title: 'Prestamos',
+      user: req.session?.user || null,
+      tipo: 'laboratorista',
+      roles,
+      laboratorios: [],
+      liveRequestKeys: [],
+      selectedIndex: 0,
+      previousLaboratorio: null,
+      nextLaboratorio: null,
+      errorMessage: 'No fue posible cargar tus laboratorios. Intenta nuevamente más tarde.',
+    });
+  }
+}
+
 async function renderPrestamosDashboard(req, res) {
   try {
     const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
@@ -1326,6 +1856,9 @@ async function renderPrestamosDashboard(req, res) {
       return res.redirect('/milab/auth/login');
     }
     const primaryRole = getPrimaryRole(roles);
+    if (primaryRole === 'laboratorista') {
+      return renderLaboratoristaDashboard(req, res);
+    }
     const isManagementRole = ['admin', 'coordinador', 'laboratorista', 'monitor'].includes(
       primaryRole
     );
@@ -1342,7 +1875,13 @@ async function renderPrestamosDashboard(req, res) {
     let activeLoans = [];
     let pendingRequests = [];
     let recentActivity = [];
+    let liveRequestKeys = [];
     if (isManagementRole) {
+      liveRequestKeys = await safeFetch(
+        async () => fetchIncomingRequestKeysForManagement(req),
+        [],
+        'fetchIncomingRequestKeysForManagement'
+      );
       [stats, activeLoans, pendingRequests, recentActivity] = await Promise.all([
         fetchDashboardStatsForManagement(req),
         fetchActiveLoansForManagement(req),
@@ -1365,6 +1904,7 @@ async function renderPrestamosDashboard(req, res) {
       stats,
       activeLoans,
       pendingRequests,
+      liveRequestKeys,
       moduleCards,
       quickLinks,
       recentActivity,
@@ -1392,10 +1932,57 @@ async function renderPrestamosDashboard(req, res) {
   }
 }
 
-router.get('/', function (req, res) {
+router.get('/', async function (req, res) {
   const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
   if (!roles.length) {
     return res.redirect('/milab/auth/login');
+  }
+  if (roles.includes('estudiante') && sanitizeText(req.query.origen) === 'by_request') {
+    const facultad = sanitizeText(req.query.facultad);
+    const laboratorio = sanitizeText(req.query.laboratorio);
+    const ualCode = sanitizeText(req.query.ual);
+    const ualId = decodePublicUalCode(ualCode);
+    try {
+      const usuario = await fetchSessionUsuario(req);
+      if (!usuario) {
+        throw new Error('No fue posible identificar al estudiante para cargar el QR.');
+      }
+      const estadoSanciones = await fetchStudentSanctionsStatus(usuario.id);
+      const options =
+        ualId || (!ualCode && facultad && laboratorio)
+          ? await fetchByRequestLoanOptions(facultad, laboratorio, roles, ualId)
+          : {
+              facultad,
+              laboratorio,
+              solicitudOpciones: [],
+              laboratorioActivo: false,
+            };
+
+      return res.render('home/prestamos/solicitudes/solicitar-opciones', {
+        ...options,
+        sancionesActivas: estadoSanciones.total,
+        bloqueoReciboPago: estadoSanciones.bloqueaReciboPago,
+        errorMessage:
+          !ualCode && (!facultad || !laboratorio)
+            ? 'El código QR no contiene la facultad y el laboratorio requeridos.'
+            : options.laboratorioActivo
+              ? ''
+              : 'Este laboratorio no tiene los préstamos activos o ya no está disponible.',
+      });
+    } catch (error) {
+      console.error('Error cargando opciones de préstamo desde QR:', error);
+      return res.render('home/prestamos/solicitudes/solicitar-opciones', {
+        facultad,
+        laboratorio,
+        solicitudOpciones: [],
+        sancionesActivas: 0,
+        bloqueoReciboPago: false,
+        errorMessage: 'No fue posible cargar las opciones del laboratorio. Intenta nuevamente.',
+      });
+    }
+  }
+  if (roles.includes('estudiante')) {
+    return res.redirect('/milab/prestamos/solicitar');
   }
   return renderPrestamosDashboard(req, res);
 });
@@ -1417,6 +2004,101 @@ const PARAMETRIZACIONES_MENU_ROUTE = '/milab/prestamos/admin/parametrizaciones';
 const PRACTICAS_CONFIG_MENU_ROUTE = '/milab/prestamos/coordinador/practicas/config';
 const ACTIVACION_LABS_MENU_ROUTE = '/milab/prestamos/activacion/laboratorios';
 const COORDINADOR_FIRMA_ROUTE = '/milab/prestamos/coordinador/firma';
+const UAL_INFO_MENU_ROUTE = '/milab/prestamos/editar-ual';
+
+const LABORATORY_MANAGEMENT_MODULES = [
+  {
+    route: GESTION_SOLICITUDES_MENU_ROUTE,
+    title: 'Gestión de Solicitudes',
+    icon: 'bi-inbox',
+  },
+  {
+    route: ENTREGA_EQUIPOS_MENU_ROUTE,
+    title: 'Entrega y devolución',
+    icon: 'bi-arrow-left-right',
+  },
+  { route: INCIDENCIAS_MENU_ROUTE, title: 'Incidencias', icon: 'bi-exclamation-triangle' },
+  { route: REPORTES_MENU_ROUTE, title: 'Reportes', icon: 'bi-bar-chart' },
+  { route: AUDITORIA_MENU_ROUTE, title: 'Auditoría', icon: 'bi-journal-check' },
+  {
+    route: PRACTICAS_CONFIG_MENU_ROUTE,
+    title: 'Configuración de prácticas',
+    icon: 'bi-sliders',
+  },
+  {
+    route: PRACTICAS_GESTION_MENU_ROUTE,
+    title: 'Gestión de prácticas',
+    icon: 'bi-mortarboard',
+  },
+  {
+    route: PARAMETRIZACIONES_MENU_ROUTE,
+    title: 'Parametrizaciones',
+    icon: 'bi-gear',
+  },
+  { route: SALAS_MENU_ROUTE, title: 'Horarios', icon: 'bi-calendar-week' },
+  {
+    route: UAL_INFO_MENU_ROUTE,
+    permissionRoute: SALAS_MENU_ROUTE,
+    title: 'Editar información de la UAL',
+    icon: 'bi-building-gear',
+  },
+];
+
+function buildLaboratoryManagementModules(allowedRoutes, laboratorio) {
+  const ualId = Number(laboratorio?.ualId || 0);
+  if (!(allowedRoutes instanceof Set) || !ualId) {
+    return [];
+  }
+
+  const dashboardUrl = `/milab/prestamos/activacion/laboratorios/${ualId}/gestion`;
+  return LABORATORY_MANAGEMENT_MODULES.filter(
+    (module) =>
+      allowedRoutes.has(module.permissionRoute || module.route) &&
+      (module.route !== SALAS_MENU_ROUTE || Number(laboratorio.counters?.salaReferenciaId) > 0)
+  ).map((module) => {
+    let href = `${module.route}?laboratorio=${ualId}`;
+    if (module.route === SALAS_MENU_ROUTE) {
+      href = `/milab/prestamos/salas/${Number(laboratorio.counters.salaReferenciaId)}/horarios?dashboard=1&laboratorio=${ualId}&returnTo=${encodeURIComponent(dashboardUrl)}`;
+    } else if (module.route === UAL_INFO_MENU_ROUTE) {
+      const params = new URLSearchParams({
+        ual_id: String(ualId),
+        facultad: sanitizeText(laboratorio.facultad),
+        laboratorio: String(ualId),
+        mode: 'ual_info',
+        returnTo: dashboardUrl,
+      });
+      href = `${SALAS_MENU_ROUTE}?${params.toString()}`;
+    }
+    return { ...module, href };
+  });
+}
+
+function isLaboratoryManagementModulePath(pathname) {
+  return pathname === '/salas' || Boolean(findLaboratoryManagementModule(pathname));
+}
+
+function findLaboratoryManagementModule(pathname) {
+  return (
+    LABORATORY_MANAGEMENT_MODULES.find((module) => {
+      if (module.route === SALAS_MENU_ROUTE) {
+        return /^\/salas\/\d+\/horarios(?:\/|$)/.test(pathname);
+      }
+      const localPath = module.route.replace('/milab/prestamos', '');
+      return pathname === localPath || pathname.startsWith(`${localPath}/`);
+    }) || null
+  );
+}
+
+function buildLaboratoryCarouselHref(laboratorio, allowedRoutes, currentModule) {
+  if (!laboratorio.loanActivated) {
+    return `/milab/prestamos/activacion/laboratorios/${laboratorio.ualId}`;
+  }
+
+  const modules = buildLaboratoryManagementModules(allowedRoutes, laboratorio);
+  const module =
+    modules.find((candidate) => candidate.route === currentModule?.route) || modules[0];
+  return module?.href || `/milab/prestamos/activacion/laboratorios/${laboratorio.ualId}/gestion`;
+}
 
 const ROLES_RESERVATION_RULES_EDITORS = new Set(['admin', 'coordinador']);
 const ROLES_SCHEMA_CATALOG_EDITORS = new Set(['admin', 'laboratorista']);
@@ -1462,6 +2144,22 @@ const PDF_ESCUDO_PATH = path.join(
   'Logo_Escudo_Verticall.jpg'
 );
 const PDF_SIGUD_PATH = path.join(__dirname, '..', '..', 'public', 'img', 'logo_sigud.jpg');
+const PDF_MILAB_HEADER_PATH = path.join(
+  __dirname,
+  '..',
+  '..',
+  'public',
+  'img',
+  'email_header_milab.png'
+);
+const PDF_UD_FOOTER_PATH = path.join(
+  __dirname,
+  '..',
+  '..',
+  'public',
+  'img',
+  'Logo_Escudo_Acreditacion_Horizontal_Blanco.png'
+);
 
 const requireInventarioAccess = requirePermissions(APP_PERMISSIONS.PRESTAMOS_INVENTORY_ADMIN, {
   message: 'Acceso denegado',
@@ -1560,6 +2258,15 @@ const requireMisSolicitudesAuthorized = [
   createMenuPermissionMiddleware(MIS_SOLICITUDES_MENU_ROUTE),
 ];
 
+const requireStudentNotificationsAuthorized = [
+  requireRoles('estudiante', {
+    message: 'Acceso denegado',
+    message2: 'Solo los estudiantes pueden consultar sus notificaciones de préstamos.',
+    limit: 'loginOnly',
+  }),
+  createMenuPermissionMiddleware(MIS_SOLICITUDES_MENU_ROUTE),
+];
+
 const requireGestionSolicitudesAccess = requirePermissions(
   APP_PERMISSIONS.PRESTAMOS_VIEW_MANAGEMENT,
   {
@@ -1573,6 +2280,67 @@ const requireGestionSolicitudesAuthorized = [
   requireGestionSolicitudesAccess,
   createMenuPermissionMiddleware(GESTION_SOLICITUDES_MENU_ROUTE),
 ];
+
+const requireLiveRequestUpdates = requirePermissions(
+  [APP_PERMISSIONS.PRESTAMOS_VIEW_MANAGEMENT, APP_PERMISSIONS.PRESTAMOS_PRACTICES_MANAGE],
+  {
+    message: 'Acceso denegado',
+    message2: 'No tienes permisos para consultar solicitudes pendientes.',
+    limit: 'loginOnly',
+  }
+);
+
+router.get('/api/solicitudes-pendientes', requireLiveRequestUpdates, async function (req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const keys = await fetchIncomingRequestKeysForManagement(req);
+    return res.json({ keys });
+  } catch (error) {
+    console.error('Error consultando solicitudes nuevas para el dashboard de préstamos:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'No fue posible consultar las solicitudes pendientes.',
+    });
+  }
+});
+
+router.get(
+  '/api/solicitudes-pendientes/events',
+  requireLiveRequestUpdates,
+  async function (req, res) {
+    try {
+      const scope = await resolveLoanManagementScope(req);
+      let ualIds = scope.ualIds || [];
+      if (!scope.unrestricted && !ualIds.length && scope.facultyIds.length) {
+        const result = await pool.query(
+          'SELECT ual_id FROM ual WHERE activo = TRUE AND facultad_id = ANY($1::int[])',
+          [scope.facultyIds]
+        );
+        ualIds = (result.rows || []).map((row) => row.ual_id);
+      }
+
+      res.status(200);
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-store, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders();
+      res.write('retry: 5000\n: connected\n\n');
+
+      const unsubscribe = subscribeIncomingRequestEvents(res, {
+        unrestricted: scope.unrestricted,
+        ualIds,
+      });
+      res.on('close', unsubscribe);
+    } catch (error) {
+      console.error('Error abriendo notificaciones en tiempo real del dashboard:', error);
+      if (res.headersSent) return res.end();
+      return res.status(500).json({
+        success: false,
+        message: 'No fue posible activar las notificaciones en tiempo real.',
+      });
+    }
+  }
+);
 
 const requireEntregaEquiposAccess = requirePermissions(
   [
@@ -1713,6 +2481,76 @@ const requireCoordinatorSignatureAccess = requirePermissions(
 
 const requireCoordinatorSignatureAuthorized = [requireCoordinatorSignatureAccess];
 
+router.use(async function attachLaboratoryManagementContext(req, res, next) {
+  if (!isLaboratoryManagementModulePath(req.path)) {
+    return next();
+  }
+
+  const queryUalId = Number.parseInt(String(req.query.laboratorio || ''), 10);
+  if (Number.isInteger(queryUalId) && queryUalId > 0 && req.session) {
+    req.session.loanLabDashboardUalId = queryUalId;
+  }
+
+  if (!['GET', 'HEAD'].includes(String(req.method || '').toUpperCase())) {
+    return next();
+  }
+
+  const ualId =
+    Number.isInteger(queryUalId) && queryUalId > 0
+      ? queryUalId
+      : Number.parseInt(String(req.session?.loanLabDashboardUalId || ''), 10);
+  if (!Number.isInteger(ualId) || ualId <= 0) {
+    return next();
+  }
+
+  try {
+    const laboratorios = await fetchLaboratoryActivationOverview(req);
+    const laboratorio = laboratorios.find((item) => Number(item.ualId) === ualId) || null;
+    if (!laboratorio?.loanActivated) {
+      return next();
+    }
+
+    const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+    const allowedRoutes = await fetchPrestamosAllowedMenuRoutes(roles, pool, { viewOnly: true });
+    const modules = buildLaboratoryManagementModules(allowedRoutes, laboratorio);
+    const stats = await fetchDashboardStatsForLaboratory(laboratorio);
+    const selectedIndex = laboratorios.findIndex(
+      (item) => Number(item.ualId) === Number(laboratorio.ualId)
+    );
+    const currentModule =
+      req.path === '/salas' && sanitizeText(req.query.mode) === 'ual_info'
+        ? LABORATORY_MANAGEMENT_MODULES.find((module) => module.route === UAL_INFO_MENU_ROUTE)
+        : findLaboratoryManagementModule(req.path);
+    const previousLaboratorio =
+      laboratorios.length > 1
+        ? laboratorios[(selectedIndex - 1 + laboratorios.length) % laboratorios.length]
+        : null;
+    const nextLaboratorio =
+      laboratorios.length > 1 ? laboratorios[(selectedIndex + 1) % laboratorios.length] : null;
+    res.locals.laboratoryDashboard = {
+      laboratorios,
+      laboratorio,
+      stats,
+      modules,
+      activePath:
+        currentModule?.route === UAL_INFO_MENU_ROUTE
+          ? UAL_INFO_MENU_ROUTE.replace('/milab/prestamos', '')
+          : req.path,
+      selectedIndex,
+      previousHref: previousLaboratorio
+        ? buildLaboratoryCarouselHref(previousLaboratorio, allowedRoutes, currentModule)
+        : null,
+      nextHref: nextLaboratorio
+        ? buildLaboratoryCarouselHref(nextLaboratorio, allowedRoutes, currentModule)
+        : null,
+    };
+    return next();
+  } catch (error) {
+    console.error('Error preparando el contexto de gestion del laboratorio MiLab:', error);
+    return next(error);
+  }
+});
+
 router.get(
   '/activacion/laboratorios',
   requireActivacionLaboratoriosAuthorized,
@@ -1721,6 +2559,7 @@ router.get(
       const laboratorios = await fetchLaboratoryActivationOverview(req);
       return res.render('home/prestamos/activacion/laboratorios', {
         laboratorios,
+        activationComplete: sanitizeText(req.query.activacion) === 'exitosa',
         successMessage: sanitizeText(req.query.success),
         errorMessage: sanitizeText(req.query.error),
       });
@@ -1728,12 +2567,63 @@ router.get(
       console.error('Error cargando activacion de laboratorios MiLab:', error);
       return res.render('home/prestamos/activacion/laboratorios', {
         laboratorios: [],
+        activationComplete: false,
         successMessage: '',
         errorMessage: resolveLoanDbErrorMessage(
           error,
           'No fue posible cargar la activacion de laboratorios.'
         ),
       });
+    }
+  }
+);
+
+router.get(
+  '/activacion/laboratorios/:ualId/gestion',
+  requireActivacionLaboratoriosAuthorized,
+  async function (req, res) {
+    const ualId = Number.parseInt(String(req.params.ualId || ''), 10);
+    if (!Number.isInteger(ualId) || ualId <= 0) {
+      return res.redirect(
+        '/milab/prestamos/activacion/laboratorios?error=El laboratorio seleccionado no es valido.'
+      );
+    }
+
+    try {
+      const laboratorios = await fetchLaboratoryActivationOverview(req, { ualId });
+      const laboratorio = laboratorios[0] || null;
+      if (!laboratorio) {
+        return res.redirect(
+          '/milab/prestamos/activacion/laboratorios?error=No tienes acceso al laboratorio seleccionado.'
+        );
+      }
+      if (!laboratorio.loanActivated) {
+        return res.redirect(
+          `/milab/prestamos/activacion/laboratorios/${ualId}?error=${encodeURIComponent('Activa los préstamos antes de abrir la gestión del laboratorio.')}`
+        );
+      }
+
+      const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+      const allowedRoutes = await fetchPrestamosAllowedMenuRoutes(roles, pool, { viewOnly: true });
+      const modules = buildLaboratoryManagementModules(allowedRoutes, laboratorio);
+      if (modules.length) {
+        return res.redirect(modules[0].href);
+      }
+
+      const stats = await fetchDashboardStatsForLaboratory(laboratorio);
+
+      return res.render('home/prestamos/activacion/gestion', {
+        laboratorio,
+        stats,
+        modules,
+      });
+    } catch (error) {
+      console.error('Error cargando la gestion del laboratorio MiLab:', error);
+      return res.redirect(
+        `/milab/prestamos/activacion/laboratorios?error=${encodeURIComponent(
+          resolveLoanDbErrorMessage(error, 'No fue posible cargar la gestión del laboratorio.')
+        )}`
+      );
     }
   }
 );
@@ -1750,8 +2640,9 @@ router.get(
     }
 
     try {
-      const laboratorios = await fetchLaboratoryActivationOverview(req, { ualId });
-      const laboratorio = laboratorios[0] || null;
+      const laboratorios = await fetchLaboratoryActivationOverview(req);
+      const selectedIndex = laboratorios.findIndex((item) => Number(item.ualId) === ualId);
+      const laboratorio = selectedIndex >= 0 ? laboratorios[selectedIndex] : null;
 
       if (!laboratorio) {
         return res.redirect(
@@ -1759,8 +2650,27 @@ router.get(
         );
       }
 
+      const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+      const allowedRoutes = await fetchPrestamosAllowedMenuRoutes(roles, pool, { viewOnly: true });
+      const previousLaboratorio =
+        laboratorios.length > 1
+          ? laboratorios[(selectedIndex - 1 + laboratorios.length) % laboratorios.length]
+          : null;
+      const nextLaboratorio =
+        laboratorios.length > 1 ? laboratorios[(selectedIndex + 1) % laboratorios.length] : null;
+
       return res.render('home/prestamos/activacion/wizard', {
         laboratorio,
+        laboratoryCarousel: {
+          laboratorios,
+          selectedIndex,
+          previousHref: previousLaboratorio
+            ? buildLaboratoryCarouselHref(previousLaboratorio, allowedRoutes, null)
+            : null,
+          nextHref: nextLaboratorio
+            ? buildLaboratoryCarouselHref(nextLaboratorio, allowedRoutes, null)
+            : null,
+        },
         steps: buildActivationWizardSteps(laboratorio),
         checklist: buildLoanActivationChecklist(laboratorio),
         successMessage: sanitizeText(req.query.success),
@@ -1780,7 +2690,76 @@ router.get(
   }
 );
 
-router.get(
+router.post(
+  '/activacion/laboratorios/:ualId/practicas',
+  requireActivacionLaboratoriosAuthorized,
+  async function (req, res) {
+    const ualId = Number.parseInt(String(req.params.ualId || ''), 10);
+    const choice = sanitizeText(req.body?.tiene_practicas);
+    if (!Number.isInteger(ualId) || ualId <= 0) {
+      return res.redirect(
+        '/milab/prestamos/activacion/laboratorios?error=El laboratorio seleccionado no es valido.'
+      );
+    }
+    if (!['true', 'false'].includes(choice)) {
+      return res.redirect(
+        `/milab/prestamos/activacion/laboratorios/${encodeURIComponent(String(ualId))}?error=${encodeURIComponent('Indica si el laboratorio ofrecerá prácticas.')}`
+      );
+    }
+
+    try {
+      const laboratorios = await fetchLaboratoryActivationOverview(req, { ualId });
+      const laboratorio = laboratorios[0] || null;
+      if (!laboratorio) {
+        return res.redirect(
+          '/milab/prestamos/activacion/laboratorios?error=No tienes acceso al laboratorio seleccionado.'
+        );
+      }
+      if (!laboratorio.checklist.horarioLaboratorio) {
+        return res.redirect(
+          `/milab/prestamos/activacion/laboratorios/${encodeURIComponent(String(ualId))}?error=${encodeURIComponent('Completa primero el horario del laboratorio.')}`
+        );
+      }
+
+      const tienePracticas = choice === 'true';
+      await pool.query(
+        `
+          INSERT INTO prestamo_activacion_laboratorio (
+            ual_id, configuracion_json, fecha_modificacion
+          )
+          VALUES ($1, jsonb_build_object('tiene_practicas', $2::boolean), CURRENT_TIMESTAMP)
+          ON CONFLICT (ual_id)
+          DO UPDATE
+          SET configuracion_json =
+                COALESCE(prestamo_activacion_laboratorio.configuracion_json, '{}'::jsonb)
+                || EXCLUDED.configuracion_json,
+              fecha_modificacion = CURRENT_TIMESTAMP
+        `,
+        [ualId, tienePracticas]
+      );
+      await registerPrestamosAuditEntry({
+        req,
+        accion: 'Configurar prácticas del laboratorio',
+        persona: `ual=${ualId} tiene_practicas=${tienePracticas}`,
+      });
+
+      const successMessage = tienePracticas
+        ? 'Se indicó que el laboratorio tendrá prácticas. Configura al menos una práctica activa para completar este paso.'
+        : 'El laboratorio quedó configurado sin prácticas.';
+      return res.redirect(
+        303,
+        `/milab/prestamos/activacion/laboratorios/${encodeURIComponent(String(ualId))}?success=${encodeURIComponent(successMessage)}`
+      );
+    } catch (error) {
+      console.error('Error guardando la configuración de prácticas del laboratorio:', error);
+      return res.redirect(
+        `/milab/prestamos/activacion/laboratorios/${encodeURIComponent(String(ualId))}?error=${encodeURIComponent(resolveLoanDbErrorMessage(error, 'No fue posible guardar la decisión de prácticas.'))}`
+      );
+    }
+  }
+);
+
+router.post(
   '/activacion/laboratorios/:ualId/activar-prestamos',
   requireActivacionLaboratoriosAuthorized,
   async function (req, res) {
@@ -1813,17 +2792,35 @@ router.get(
         );
       }
 
+      const client = await pool.connect();
+      let activationSaved;
       try {
-        await persistLaboratoryLoanActivation({
+        await client.query('BEGIN');
+        activationSaved = await persistLaboratoryLoanActivation({
           req,
           ualId,
           laboratorio,
           checklist,
+          client,
         });
-      } catch (persistError) {
-        console.error(
-          'Error persistiendo estado de activacion de prestamos por laboratorio:',
-          persistError
+        if (activationSaved) {
+          await recordLaboratoryConfigurationMedal(req, ualId, client);
+          await client.query('COMMIT');
+        } else {
+          await client.query('ROLLBACK');
+        }
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
+
+      if (!activationSaved) {
+        return res.redirect(
+          `/milab/prestamos/activacion/laboratorios/${encodeURIComponent(String(ualId))}?error=${encodeURIComponent(
+            'No está disponible la tabla de activación en el esquema configurado de la base de datos.'
+          )}`
         );
       }
 
@@ -1834,10 +2831,9 @@ router.get(
       });
 
       return res.redirect(
-        `/milab/prestamos/coordinador/practicas/config?ual_id=${encodeURIComponent(
-          String(ualId)
-        )}&success=${encodeURIComponent(
-          `Laboratorio ${laboratorio.laboratorio} listo para activar prestamos.`
+        303,
+        `/milab/prestamos/activacion/laboratorios?activacion=exitosa&success=${encodeURIComponent(
+          `El laboratorio ${laboratorio.laboratorio} quedó configurado y activado.`
         )}`
       );
     } catch (error) {
@@ -1874,6 +2870,15 @@ router.get(
       if (!laboratorio) {
         return res.redirect(
           '/milab/prestamos/activacion/laboratorios?error=No tienes acceso al laboratorio seleccionado.'
+        );
+      }
+      if (!laboratorio.loanActivated) {
+        return res.redirect(
+          `/milab/prestamos/activacion/laboratorios/${encodeURIComponent(
+            String(ualId)
+          )}?error=${encodeURIComponent(
+            'Activa los préstamos del laboratorio para habilitar la Plantilla QR.'
+          )}`
         );
       }
 
@@ -1925,6 +2930,11 @@ router.get(
       if (!laboratorio) {
         return res.status(404).send('No tienes acceso al laboratorio seleccionado.');
       }
+      if (!laboratorio.loanActivated) {
+        return res
+          .status(403)
+          .send('Debes activar los préstamos antes de generar la Plantilla QR.');
+      }
 
       const appUrl = getMilabAppUrlFromRequest(req);
       const byRequestPath = buildByRequestLoanPath(laboratorio);
@@ -1944,6 +2954,261 @@ router.get(
     } catch (error) {
       console.error('Error descargando QR by-request MiLab:', error);
       return res.status(500).send('No fue posible descargar el codigo QR.');
+    }
+  }
+);
+
+function sendByRequestPosterPdf(res, laboratorio, qrBuffer, options = {}) {
+  const orientation =
+    String(options.orientation || 'portrait').toLowerCase() === 'landscape'
+      ? 'landscape'
+      : 'portrait';
+  const margin = 30;
+  const doc = new PDFDocument({ size: 'A4', layout: orientation, margin });
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader(
+    'Content-Disposition',
+    `inline; filename="Plantilla_QR_Prestamos_${Number(laboratorio?.ualId || 0)}_${orientation}.pdf"`
+  );
+  doc.pipe(res);
+
+  const leftMargin = doc.page.margins.left;
+  const rightMargin = doc.page.margins.right;
+  const usableWidth = doc.page.width - leftMargin - rightMargin;
+  const safeLabName = sanitizeText(laboratorio?.laboratorio || 'Laboratorio');
+  const safeDependency = sanitizeText(laboratorio?.dependencia || '');
+  const safeFaculty = sanitizeText(laboratorio?.facultad || '');
+  const locationLines = [
+    safeDependency ? `Dependencia: ${safeDependency}` : '',
+    safeFaculty ? `Facultad: ${safeFaculty}` : '',
+  ].filter(Boolean);
+  const locationText = locationLines.join('\n');
+  const isLandscape = orientation === 'landscape';
+
+  doc.rect(0, 0, doc.page.width, doc.page.height).fill('#ffffff');
+  const headerLogoWidth = isLandscape
+    ? Math.min(usableWidth * 0.8, 600)
+    : Math.min(usableWidth * 0.98, 520);
+  const headerLogoHeight = (headerLogoWidth * 260) / 1200;
+  const headerLogoY = 8;
+  if (fs.existsSync(PDF_MILAB_HEADER_PATH)) {
+    doc.image(PDF_MILAB_HEADER_PATH, (doc.page.width - headerLogoWidth) / 2, headerLogoY, {
+      width: headerLogoWidth,
+    });
+  }
+  const dividerY = headerLogoY + headerLogoHeight + 12;
+  doc.rect(leftMargin, dividerY, usableWidth, 3).fill('#b3261e');
+
+  const footerHeight = 58;
+  const footerY = doc.page.height - footerHeight;
+  const contentTop = dividerY + 18;
+  const contentBottom = footerY - 18;
+  const contentHeight = contentBottom - contentTop;
+  const cardX = leftMargin;
+  const cardY = contentTop;
+  const cardWidth = usableWidth;
+  const cardHeight = contentHeight;
+
+  doc.roundedRect(cardX, cardY, cardWidth, cardHeight, 18).fill('#f8fafc');
+  doc
+    .roundedRect(cardX, cardY, cardWidth, cardHeight, 18)
+    .lineWidth(0.8)
+    .strokeColor('#e2e8f0')
+    .stroke();
+
+  function fitText(text, font, width, maxSize, minSize, maxHeight) {
+    let fontSize = maxSize;
+    let height = 0;
+    while (fontSize > minSize) {
+      doc.font(font).fontSize(fontSize);
+      height = doc.heightOfString(text, { width, lineGap: 2 });
+      if (height <= maxHeight) break;
+      fontSize -= 1;
+    }
+    doc.font(font).fontSize(fontSize);
+    height = doc.heightOfString(text, { width, lineGap: 2 });
+    return { fontSize, height };
+  }
+
+  function drawText(text, font, fontSize, color, x, y, width, align) {
+    doc.font(font).fontSize(fontSize).fillColor(color).text(text, x, y, {
+      width,
+      align,
+      lineGap: 2,
+    });
+  }
+
+  function drawQrCard(x, y, size) {
+    const padding = 18;
+    const qrSize = size - padding * 2;
+    doc.roundedRect(x, y, size, size, 14).fill('#ffffff');
+    doc.roundedRect(x, y, size, size, 14).lineWidth(0.9).strokeColor('#d9dee7').stroke();
+    doc.image(qrBuffer, x + padding, y + padding, { fit: [qrSize, qrSize] });
+  }
+
+  if (isLandscape) {
+    const innerX = cardX + 24;
+    const innerWidth = cardWidth - 48;
+    const columnGap = 28;
+    const qrColumnWidth = innerWidth * 0.45;
+    const textX = innerX + qrColumnWidth + columnGap;
+    const textWidth = innerWidth - qrColumnWidth - columnGap;
+    const qrCardSize = Math.min(qrColumnWidth - 8, cardHeight - 32);
+    const qrCardX = innerX + (qrColumnWidth - qrCardSize) / 2;
+    const qrCardY = cardY + (cardHeight - qrCardSize) / 2;
+    const nameLayout = fitText(safeLabName, 'Helvetica-Bold', textWidth, 26, 15, 110);
+    const locationLayout = locationText
+      ? fitText(locationText, 'Helvetica', textWidth, 13, 10, 78)
+      : { height: 0 };
+    const message = 'Escanea para solicitar préstamos';
+    const messageLayout = fitText(message, 'Helvetica-Bold', textWidth, 19, 16, 54);
+    const gapAfterName = locationText ? 12 : 18;
+    const gapBeforeMessage = 20;
+    const textBlockHeight =
+      nameLayout.height +
+      gapAfterName +
+      locationLayout.height +
+      gapBeforeMessage +
+      messageLayout.height;
+    const textY = cardY + (cardHeight - textBlockHeight) / 2;
+    const textAlign = 'left';
+
+    drawText(
+      safeLabName,
+      'Helvetica-Bold',
+      nameLayout.fontSize,
+      '#172a47',
+      textX,
+      textY,
+      textWidth,
+      textAlign
+    );
+    let nextTextY = textY + nameLayout.height + gapAfterName;
+    if (locationText) {
+      drawText(
+        locationText,
+        'Helvetica',
+        locationLayout.fontSize,
+        '#475569',
+        textX,
+        nextTextY,
+        textWidth,
+        textAlign
+      );
+      nextTextY += locationLayout.height;
+    }
+    drawText(
+      message,
+      'Helvetica-Bold',
+      messageLayout.fontSize,
+      '#172a47',
+      textX,
+      nextTextY + gapBeforeMessage,
+      textWidth,
+      textAlign
+    );
+    drawQrCard(qrCardX, qrCardY, qrCardSize);
+  } else {
+    const textX = cardX + 26;
+    const textWidth = cardWidth - 52;
+    const nameLayout = fitText(safeLabName, 'Helvetica-Bold', textWidth, 28, 15, 125);
+    const locationLayout = locationText
+      ? fitText(locationText, 'Helvetica', textWidth, 14, 10, 80)
+      : { height: 0 };
+    const message = 'Escanea para solicitar préstamos';
+    const messageLayout = fitText(message, 'Helvetica-Bold', textWidth, 20, 16, 52);
+    const textY = cardY + 24;
+    drawText(
+      safeLabName,
+      'Helvetica-Bold',
+      nameLayout.fontSize,
+      '#172a47',
+      textX,
+      textY,
+      textWidth,
+      'center'
+    );
+    let nextTextY = textY + nameLayout.height + (locationText ? 10 : 16);
+    if (locationText) {
+      drawText(
+        locationText,
+        'Helvetica',
+        locationLayout.fontSize,
+        '#475569',
+        textX,
+        nextTextY,
+        textWidth,
+        'center'
+      );
+      nextTextY += locationLayout.height + 16;
+    }
+    drawText(
+      message,
+      'Helvetica-Bold',
+      messageLayout.fontSize,
+      '#172a47',
+      textX,
+      nextTextY,
+      textWidth,
+      'center'
+    );
+
+    const qrAreaTop = nextTextY + messageLayout.height + 20;
+    const qrAreaHeight = cardY + cardHeight - qrAreaTop - 22;
+    const qrCardSize = Math.min(370, textWidth - 32, qrAreaHeight);
+    const qrCardX = cardX + (cardWidth - qrCardSize) / 2;
+    const qrCardY = qrAreaTop + (qrAreaHeight - qrCardSize) / 2;
+    drawQrCard(qrCardX, qrCardY, qrCardSize);
+  }
+
+  doc.rect(0, footerY, doc.page.width, footerHeight).fill('#b3261e');
+  if (fs.existsSync(PDF_UD_FOOTER_PATH)) {
+    doc.image(PDF_UD_FOOTER_PATH, (doc.page.width - 210) / 2, footerY + 3, {
+      fit: [210, 52],
+    });
+  }
+
+  doc.end();
+}
+
+router.get(
+  '/activacion/laboratorios/:ualId/by-request/poster.pdf',
+  requireActivacionLaboratoriosAuthorized,
+  async function (req, res) {
+    const ualId = Number.parseInt(String(req.params.ualId || ''), 10);
+    if (!Number.isInteger(ualId) || ualId <= 0) {
+      return res.status(400).send('El laboratorio seleccionado no es valido.');
+    }
+
+    try {
+      const laboratorios = await fetchLaboratoryActivationOverview(req, { ualId });
+      const laboratorio = laboratorios[0] || null;
+      if (!laboratorio) {
+        return res.status(404).send('No tienes acceso al laboratorio seleccionado.');
+      }
+      if (!laboratorio.loanActivated) {
+        return res
+          .status(403)
+          .send('Debes activar los préstamos antes de generar la Plantilla QR.');
+      }
+
+      const appUrl = getMilabAppUrlFromRequest(req);
+      const byRequestPath = buildByRequestLoanPath(laboratorio);
+      const byRequestUrl = appUrl ? `${appUrl}${byRequestPath}` : byRequestPath;
+      const orientation =
+        String(req.query.orientation || '').toLowerCase() === 'landscape'
+          ? 'landscape'
+          : 'portrait';
+      const qrBuffer = await QRCode.toBuffer(byRequestUrl, {
+        errorCorrectionLevel: 'H',
+        margin: 1,
+        width: 1200,
+      });
+
+      return sendByRequestPosterPdf(res, laboratorio, qrBuffer, { orientation });
+    } catch (error) {
+      console.error('Error generando PDF de poster QR by-request MiLab:', error);
+      return res.status(500).send('No fue posible generar el PDF del poster QR.');
     }
   }
 );
@@ -2099,14 +3364,16 @@ async function fetchTableColumns(tableName, client = pool) {
     `
       SELECT column_name
       FROM information_schema.columns
-      WHERE table_schema = 'public'
+      WHERE table_schema = current_schema()
         AND table_name = $1
     `,
     [normalizedTableName]
   );
 
   const columns = new Set(result.rows.map((row) => String(row.column_name || '')));
-  tableColumnCache.set(normalizedTableName, columns);
+  if (columns.size) {
+    tableColumnCache.set(normalizedTableName, columns);
+  }
   return columns;
 }
 
@@ -2131,6 +3398,7 @@ async function persistLaboratoryLoanActivation({
   const payload = {
     checklist,
     counters: laboratorio?.counters || {},
+    tiene_practicas: laboratorio?.counters?.tienePracticas ?? null,
     completion: laboratorio?.completion || {},
     source: 'wizard_hu05',
   };
@@ -2166,6 +3434,29 @@ async function persistLaboratoryLoanActivation({
     ]
   );
 
+  return true;
+}
+
+async function recordLaboratoryConfigurationMedal(req, ualId, client = pool) {
+  const user = req?.session?.user || {};
+  const roles = normalizeRoles(user.roles || user.tipo);
+  if (!roles.includes('laboratorista')) {
+    return false;
+  }
+
+  const userId = Number(user.id);
+  if (!Number.isSafeInteger(userId) || userId <= 0) {
+    throw new Error('No fue posible identificar al laboratorista que activa el laboratorio.');
+  }
+
+  await client.query(
+    `
+      INSERT INTO prestamo_laboratorista_medalla (usuario_id, ual_id)
+      VALUES ($1, $2)
+      ON CONFLICT (usuario_id, ual_id) DO NOTHING
+    `,
+    [userId, Number(ualId)]
+  );
   return true;
 }
 
@@ -2718,19 +4009,57 @@ function parseBogotaDateTime(value) {
 }
 
 function buildLoanRequestPayload(body = {}) {
+  const requestedEquipmentIds = Array.isArray(body.equipoIds)
+    ? body.equipoIds
+    : Array.isArray(body.equipo_ids)
+      ? body.equipo_ids
+      : [];
   return {
-    equipo_id: sanitizeText(body.equipoId || body.equipo_id),
+    ual_id: sanitizeText(body.ualId || body.ual_id),
+    equipo_id: sanitizeText(body.equipoId || body.equipo_id || requestedEquipmentIds[0]),
+    equipo_ids: requestedEquipmentIds.map((id) => sanitizeText(id)).filter(Boolean),
+    inventario_complementario_ids: (Array.isArray(body.inventarioComplementarioIds)
+      ? body.inventarioComplementarioIds
+      : Array.isArray(body.inventario_complementario_ids)
+        ? body.inventario_complementario_ids
+        : []
+    )
+      .map((id) => sanitizeText(id))
+      .filter(Boolean),
+    horario_sala_id: sanitizeText(body.horarioSalaId || body.horario_sala_id),
     fecha_inicio: sanitizeLocalDateTime(body.fechaInicio || body.fecha_inicio),
     fecha_fin: sanitizeLocalDateTime(body.fechaFin || body.fecha_fin),
     tipo_prestamo: sanitizeText(body.tipo_prestamo || body.tipoPrestamo || 'libre'),
+    ambito_prestamo: (
+      sanitizeText(body.ambito_prestamo || body.ambitoPrestamo) || ''
+    ).toLowerCase(),
     justificacion_academica: sanitizeText(body.justificacion || body.justificacion_academica),
     categoria_practica: sanitizeText(body.categoria_practica),
     firma_digital: sanitizeText(body.firma_digital),
+    contacto_externo: {
+      correo_personal: sanitizeText(
+        body.contacto_externo?.correo_personal || body.contactoExterno?.correoPersonal
+      ),
+      direccion: sanitizeText(body.contacto_externo?.direccion || body.contactoExterno?.direccion),
+      barrio: sanitizeText(body.contacto_externo?.barrio || body.contactoExterno?.barrio),
+      celular: sanitizeText(body.contacto_externo?.celular || body.contactoExterno?.celular),
+    },
+    solicitud_agrupada:
+      body.solicitudAgrupada === true ||
+      body.solicitud_agrupada === true ||
+      String(body.solicitudAgrupada || body.solicitud_agrupada || '').toLowerCase() === 'true',
+    acepta_reglamento:
+      body.aceptaReglamento === true ||
+      body.acepta_reglamento === true ||
+      String(body.aceptaReglamento || body.acepta_reglamento || '').toLowerCase() === 'true',
   };
 }
 
-function validateLoanRequestPayload(payload) {
-  if (!/^\d+$/.test(String(payload.equipo_id || ''))) {
+function validateLoanRequestPayload(payload, now = new Date()) {
+  if (
+    !/^\d+$/.test(String(payload.equipo_id || '')) &&
+    !(payload.inventario_complementario_ids || []).length
+  ) {
     return 'El equipo seleccionado no es valido.';
   }
 
@@ -2754,12 +4083,17 @@ function validateLoanRequestPayload(payload) {
     return 'Las fechas de la solicitud no tienen un formato valido.';
   }
 
-  if (!['clase', 'libre'].includes(String(payload.tipo_prestamo || '').toLowerCase())) {
+  const tipoPrestamo = String(payload.tipo_prestamo || '').toLowerCase();
+  if (!['clase', 'libre'].includes(tipoPrestamo)) {
     return 'El tipo de prestamo no es valido.';
   }
 
-  if (String(payload.tipo_prestamo || '').toLowerCase() !== 'clase' && fechaInicio <= new Date()) {
-    return 'La fecha de inicio debe ser posterior a la fecha actual para prestamos de practica libre.';
+  if (!['interno', 'externo'].includes(String(payload.ambito_prestamo || '').toLowerCase())) {
+    return 'Debes seleccionar si usaras el equipo dentro o fuera de la universidad.';
+  }
+
+  if (tipoPrestamo === 'libre' && fechaInicio.getTime() <= now.getTime()) {
+    return 'La fecha de inicio debe ser posterior a la fecha actual para prestamos regulares.';
   }
 
   if (fechaFin <= fechaInicio) {
@@ -2789,9 +4123,35 @@ function validateLoanRequestPayload(payload) {
   return '';
 }
 
-const CLASS_REQUEST_MAX_DELAY_MINUTES = 15;
-const CLASS_RETURN_CUTOFF_MINUTES = 15;
+const DEFAULT_PRACTICE_REQUEST_DELAY_MINUTES = 15;
+const DEFAULT_PRACTICE_RETURN_BUFFER_MINUTES = 15;
 const LOAN_MODE_MARKER_REGEX = /^\[modo:(clase|libre)\]\s*/i;
+
+function getUalPracticeLoanWindows(configuration = null) {
+  const requestDelayValue =
+    configuration?.max_minutos_solicitud_despues_inicio ??
+    configuration?.maxMinutosSolicitudDespuesInicio;
+  const returnBufferValue =
+    configuration?.minutos_antes_fin_segundo_bloque ?? configuration?.minutosAntesFinSegundoBloque;
+  const requestDelay =
+    requestDelayValue == null ? DEFAULT_PRACTICE_REQUEST_DELAY_MINUTES : Number(requestDelayValue);
+  const returnBuffer =
+    returnBufferValue == null ? DEFAULT_PRACTICE_RETURN_BUFFER_MINUTES : Number(returnBufferValue);
+
+  if (!Number.isInteger(requestDelay) || requestDelay < 1 || requestDelay > 60) {
+    throw new Error('La ventana de solicitud de la UAL debe ser un entero entre 1 y 60 minutos.');
+  }
+  if (!Number.isInteger(returnBuffer) || returnBuffer < 1 || returnBuffer > 60) {
+    throw new Error(
+      'La anticipacion de devolucion de la UAL debe ser un entero entre 1 y 60 minutos.'
+    );
+  }
+
+  return {
+    maxMinutosSolicitudDespuesInicio: requestDelay,
+    minutosAntesFinSegundoBloque: returnBuffer,
+  };
+}
 
 function subtractMinutesFromTimeKey(timeKey, minutes) {
   const parts = String(timeKey || '').split(':');
@@ -2827,25 +4187,62 @@ function parseLoanModeAndJustification(value) {
 }
 
 function resolveLoanModeLabel(mode) {
-  return String(mode || '').toLowerCase() === 'clase' ? 'Prestamo en clase' : 'Practica libre';
+  return String(mode || '').toLowerCase() === 'clase'
+    ? 'Prestamo de equipos en clase'
+    : 'Prestamo regular';
 }
 
 function normalizeLoanRecordForDisplay(record = {}, fieldName = 'justificacion_academica') {
   const modeData = parseLoanModeAndJustification(record[fieldName]);
+  const formatPayload = sanitizeJsonObject(record.formato_payload) || {};
+  const solicitudGrupo =
+    formatPayload.solicitudGrupo && typeof formatPayload.solicitudGrupo === 'object'
+      ? formatPayload.solicitudGrupo
+      : null;
   return {
     ...record,
+    solicitud_grupo: solicitudGrupo,
     tipo_prestamo: modeData.tipo_prestamo,
-    tipo_prestamo_label: resolveLoanModeLabel(modeData.tipo_prestamo),
+    tipo_prestamo_label: ['interno', 'externo'].includes(solicitudGrupo?.tipo)
+      ? `Prestamo de equipos ${solicitudGrupo.tipo}`
+      : resolveLoanModeLabel(modeData.tipo_prestamo),
     [fieldName]: modeData.justificacion_academica || record[fieldName],
   };
 }
 
-function evaluateLoanModeConstraints({ payload, selectedSlot, now = new Date() }) {
+function collapseGroupedLoanRecords(records = []) {
+  const seenGroups = new Set();
+  return records.filter((record) => {
+    const group = record.solicitud_grupo;
+    if (!group?.id) return true;
+    if (seenGroups.has(group.id)) return false;
+    seenGroups.add(group.id);
+    record.equipo_nombre =
+      group.tipo === 'interno'
+        ? 'Préstamo de equipos interno'
+        : group.tipo === 'externo'
+          ? 'Préstamo de equipos externo'
+          : 'Préstamo de equipos en clase';
+    record.equipo_codigo = group.codigo || record.equipo_codigo;
+    return true;
+  });
+}
+
+function evaluateLoanModeConstraints({
+  payload,
+  selectedSlot,
+  reglasPrestamo = null,
+  now = new Date(),
+}) {
   const mode = String(payload?.tipo_prestamo || '').toLowerCase();
+  if (mode === 'clase' && reglasPrestamo?.prestamoEquiposClase === false) {
+    return 'Este laboratorio no tiene habilitado el prestamo de equipos en clase.';
+  }
   if (!selectedSlot || mode !== 'clase') {
     return '';
   }
 
+  const windows = getUalPracticeLoanWindows(reglasPrestamo);
   const slotStart = parseBogotaDateTime(`${selectedSlot.fecha}T${selectedSlot.horaInicio}`);
   const slotEnd = parseBogotaDateTime(`${selectedSlot.fecha}T${selectedSlot.horaFin}`);
   const selectedEnd = parseBogotaDateTime(payload.fecha_fin);
@@ -2857,23 +4254,51 @@ function evaluateLoanModeConstraints({ payload, selectedSlot, now = new Date() }
     Number.isNaN(slotEnd.getTime()) ||
     Number.isNaN(selectedEnd.getTime())
   ) {
-    return 'No fue posible validar las reglas del prestamo en clase.';
+    return 'No fue posible validar las reglas de tiempo del prestamo.';
   }
 
   const requestDeadline = new Date(
-    slotStart.getTime() + CLASS_REQUEST_MAX_DELAY_MINUTES * 60 * 1000
+    slotStart.getTime() + windows.maxMinutosSolicitudDespuesInicio * 60 * 1000
   );
   if (now.getTime() > requestDeadline.getTime()) {
-    return 'Para prestamos en clase solo puedes solicitar hasta 15 minutos despues de iniciada la clase.';
+    return `Solo puedes solicitar el prestamo hasta ${windows.maxMinutosSolicitudDespuesInicio} minutos despues de iniciada la practica docente o magistral.`;
   }
 
-  const returnDeadline = new Date(slotEnd.getTime() - CLASS_RETURN_CUTOFF_MINUTES * 60 * 1000);
+  const returnDeadline = new Date(
+    slotEnd.getTime() - windows.minutosAntesFinSegundoBloque * 60 * 1000
+  );
   if (returnDeadline.getTime() <= slotStart.getTime()) {
-    return 'El horario configurado para clase no permite aplicar la ventana de devolucion.';
+    return 'El horario configurado no permite aplicar la ventana de devolucion.';
   }
 
   if (selectedEnd.getTime() > returnDeadline.getTime()) {
-    return 'Para prestamos en clase la devolucion maxima es 15 minutos antes de finalizar el bloque.';
+    return `La devolucion debe finalizar al menos ${windows.minutosAntesFinSegundoBloque} minutos antes de terminar el segundo bloque programado.`;
+  }
+
+  return '';
+}
+
+function evaluateLoanLocationConstraints({ payload, equipo, reglasPrestamo = null }) {
+  const location = String(payload?.ambito_prestamo || '').toLowerCase();
+  if (!['interno', 'externo'].includes(location)) {
+    return 'Debes seleccionar si usaras el equipo dentro o fuera de la universidad.';
+  }
+
+  const isClassLoan = String(payload?.tipo_prestamo || '').toLowerCase() === 'clase';
+  const ualAllowsLocation = isClassLoan
+    ? location === 'interno' && reglasPrestamo?.prestamoEquiposClase !== false
+    : location === 'interno'
+      ? reglasPrestamo?.prestamoEquiposInterno !== false
+      : reglasPrestamo?.prestamoEquiposExterno !== false;
+  const equipmentLocation = equipo?.ubicacion_prestamo || {};
+  const equipmentAllowsLocation = isClassLoan
+    ? location === 'interno' && equipmentLocation.dentro !== false
+    : location === 'interno'
+      ? equipmentLocation.dentro !== false
+      : Boolean(equipmentLocation.fuera);
+
+  if (!ualAllowsLocation || !equipmentAllowsLocation) {
+    return `El prestamo ${location} no esta habilitado para este laboratorio y equipo.`;
   }
 
   return '';
@@ -2886,8 +4311,56 @@ function isValidLoanRequestId(id) {
 function buildLoanDeliveryPayload(body = {}) {
   return {
     condicion_entrega: sanitizeText(body.condicion_entrega || body.condicionEntrega),
+    identificador_inventario:
+      sanitizeText(body.identificador_inventario || body.identificadorInventario) || '',
+    equipos_adicionales: Array.isArray(body.equipos_adicionales) ? body.equipos_adicionales : [],
     capacitacion_realizada_raw: body?.capacitacion_realizada ?? body?.capacitacionRealizada ?? null,
   };
+}
+
+async function insertLoanLifecycleHistoryEvent(client, equipoId, requestId, event) {
+  const result = await client.query(
+    `
+      INSERT INTO hoja_vida_historial (
+        hoja_vida_id,
+        equipo_id,
+        tipo_evento,
+        campo_modificado,
+        valor_anterior,
+        valor_nuevo,
+        referencia_tipo,
+        referencia_id,
+        descripcion,
+        usuario,
+        usuario_creacion
+      )
+      SELECT
+        hv.id,
+        hv.equipo_id,
+        'PRESTAMO',
+        'estado',
+        $2,
+        $3,
+        'PRESTAMO',
+        $4,
+        $5,
+        $6,
+        $6
+      FROM hoja_vida hv
+      WHERE hv.equipo_id = $1
+        AND hv.activo = TRUE
+      RETURNING equipo_id
+    `,
+    [
+      Number(equipoId),
+      event.estado_anterior,
+      event.estado_nuevo,
+      Number(requestId),
+      event.descripcion,
+      (sanitizeText(event.usuario) || '').slice(0, 50) || null,
+    ]
+  );
+  return result.rows.length > 0;
 }
 
 function buildLoanReturnPayload(body = {}) {
@@ -3243,6 +4716,21 @@ function buildPracticeReservationPayload(body = {}) {
     justificacion: sanitizeText(body.justificacion),
     firma_digital: sanitizeText(body.firma_digital),
     modalidad_libre: sanitizeText(body.modalidad_libre),
+    modalidad_solicitud: sanitizeText(body.modalidad_solicitud || body.modalidadSolicitud),
+    codigos_companeros: Array.isArray(body.codigos_companeros)
+      ? body.codigos_companeros.map((codigo) => sanitizeText(codigo)).filter(Boolean)
+      : [],
+    equipos_solicitados: Array.isArray(body.equipos_solicitados)
+      ? body.equipos_solicitados
+          .map((item) => ({
+            tipo: sanitizeText(item?.tipo),
+            id: sanitizeText(item?.id),
+            codigo: sanitizeText(item?.codigo),
+            nombre: sanitizeText(item?.nombre),
+          }))
+          .filter((item) => item.tipo && item.id)
+      : [],
+    acepta_reglamento: toBoolean(body.acepta_reglamento || body.aceptaReglamento),
     formato_archivo: sanitizeInstitutionalFormatFile(body.formato_archivo || body.formatoArchivo),
     formato_payload: sanitizeJsonObject(body.formato_payload || body.formatoPayload),
     practica_id: sanitizeText(body.practica_id || body.practicaId),
@@ -3323,11 +4811,42 @@ function validatePracticeReservationPayload(payload) {
     return 'La justificacion de la practica es obligatoria y debe tener al menos 10 caracteres.';
   }
 
-  if (
-    payload.modalidad_libre &&
-    !['uno_a_uno', 'uno_a_varios', 'varios_a_uno'].includes(payload.modalidad_libre)
-  ) {
-    return 'La modalidad libre de la practica no es valida.';
+  if (payload.tipo_practica === 'libre') {
+    if (!['uno_a_uno', 'uno_a_varios', 'varios_a_varios'].includes(payload.modalidad_solicitud)) {
+      return 'Selecciona una modalidad valida para la practica libre.';
+    }
+
+    const equipmentCount = payload.equipos_solicitados.length;
+    if (
+      (payload.modalidad_solicitud === 'uno_a_uno' && equipmentCount !== 1) ||
+      (payload.modalidad_solicitud !== 'uno_a_uno' && equipmentCount < 2)
+    ) {
+      return payload.modalidad_solicitud === 'uno_a_uno'
+        ? 'La modalidad uno a uno requiere seleccionar exactamente un equipo.'
+        : 'Esta modalidad requiere seleccionar al menos dos equipos.';
+    }
+
+    if (
+      payload.modalidad_solicitud === 'varios_a_varios' &&
+      payload.codigos_companeros.length < 1
+    ) {
+      return 'Agrega al menos un companero para la modalidad varios a varios.';
+    }
+
+    if (payload.modalidad_solicitud !== 'varios_a_varios' && payload.codigos_companeros.length) {
+      return 'Solo la modalidad varios a varios permite agregar companeros.';
+    }
+
+    if (
+      payload.codigos_companeros.some((codigo) => !/^\d+$/.test(String(codigo))) ||
+      new Set(payload.codigos_companeros).size !== payload.codigos_companeros.length
+    ) {
+      return 'Los codigos de companeros deben ser numericos y no repetirse.';
+    }
+
+    if (!payload.acepta_reglamento) {
+      return 'Debes aceptar el reglamento del laboratorio para continuar.';
+    }
   }
 
   if (!payload.firma_digital || payload.firma_digital.length < 5) {
@@ -3611,20 +5130,56 @@ function validateAcademicPracticePayload(payload, schema) {
 }
 
 function buildSalaPayload(body = {}) {
+  const modoUalInfo = toBoolean(body.modo_ual_info);
+  const facultad = sanitizeText(body.facultad);
+  const laboratorio = sanitizeText(body.laboratorio);
+  const nombre = sanitizeText(body.nombre) || (modoUalInfo ? laboratorio : '');
   return {
-    facultad: sanitizeText(body.facultad),
-    laboratorio: sanitizeText(body.laboratorio),
-    nombre: sanitizeText(body.nombre),
+    ual_id: sanitizeText(body.ual_id),
+    facultad,
+    laboratorio,
+    nombre,
     tipo_espacio: sanitizeText(body.tipo_espacio),
     capacidad: sanitizeText(body.capacidad),
     descripcion: sanitizeText(body.descripcion),
     equipos_nombres: sanitizeText(body.equipos_nombres),
     permite_practica_libre: toBoolean(body.permite_practica_libre),
     permite_practica_docente: toBoolean(body.permite_practica_docente),
+    prestamo_equipos_clase:
+      body.prestamo_equipos_clase === undefined ? true : toBoolean(body.prestamo_equipos_clase),
+    prestamo_equipos_interno:
+      body.prestamo_equipos_interno === undefined ? true : toBoolean(body.prestamo_equipos_interno),
+    prestamo_equipos_externo:
+      body.prestamo_equipos_externo === undefined ? true : toBoolean(body.prestamo_equipos_externo),
     formato_practica_libre: sanitizeText(body.formato_practica_libre),
     formato_practica_docente: sanitizeText(body.formato_practica_docente),
     activo: body.activo === undefined ? true : toBoolean(body.activo),
+    tiene_bancos: toBoolean(body.tiene_bancos),
+    cantidad_bancos: sanitizeText(body.cantidad_bancos),
+    capacidad_por_banco: sanitizeText(body.capacidad_por_banco),
+    quitar_reglamento_pdf: toBoolean(body.quitar_reglamento_pdf),
+    max_minutos_solicitud_despues_inicio:
+      body.max_minutos_solicitud_despues_inicio === undefined
+        ? String(DEFAULT_PRACTICE_REQUEST_DELAY_MINUTES)
+        : sanitizeText(body.max_minutos_solicitud_despues_inicio),
+    minutos_antes_fin_segundo_bloque:
+      body.minutos_antes_fin_segundo_bloque === undefined
+        ? String(DEFAULT_PRACTICE_RETURN_BUFFER_MINUTES)
+        : sanitizeText(body.minutos_antes_fin_segundo_bloque),
+    modo_ual_info: modoUalInfo,
   };
+}
+
+function buildSalaPayloadFromRequest(req) {
+  const body = req.body || {};
+  const query = req.query || {};
+  return buildSalaPayload({
+    ...body,
+    ual_id: body.ual_id || query.ual_id,
+    facultad: body.facultad || query.facultad,
+    laboratorio: body.laboratorio || query.laboratorio,
+    modo_ual_info: toBoolean(body.modo_ual_info) || query.mode === 'ual_info',
+  });
 }
 
 function validateSalaPayload(payload) {
@@ -3652,7 +5207,11 @@ function validateSalaPayload(payload) {
     return 'El nombre de la sala es obligatorio.';
   }
 
-  if (!['Aula', 'Laboratorio', 'Sala', 'Otro'].includes(payload.tipo_espacio || 'Sala')) {
+  if (
+    !['Aula', 'Laboratorio', 'Sala', 'Auditorio', 'Sala Multiple', 'Otro'].includes(
+      payload.tipo_espacio || 'Sala'
+    )
+  ) {
     return 'El tipo de espacio no es valido.';
   }
 
@@ -3661,7 +5220,139 @@ function validateSalaPayload(payload) {
     return 'La capacidad de la sala debe ser un numero entero mayor que cero.';
   }
 
+  const quantityRaw = String(payload.cantidad_bancos || '').trim();
+  const hasBanks = Boolean(payload.tiene_bancos);
+  if (hasBanks) {
+    const cantidadBancos = Number(quantityRaw);
+    if (!Number.isInteger(cantidadBancos) || cantidadBancos <= 0) {
+      return 'Debes indicar una cantidad de bancos valida cuando la UAL tiene bancos.';
+    }
+    const capacidadPorBanco = Number(payload.capacidad_por_banco);
+    if (!Number.isInteger(capacidadPorBanco) || capacidadPorBanco <= 0) {
+      return 'Debes indicar la capacidad en personas de cada banco.';
+    }
+  } else if (quantityRaw && Number(quantityRaw) < 0) {
+    return 'La cantidad de bancos no puede ser negativa.';
+  }
+
+  if (payload.modo_ual_info) {
+    const requestDelay = Number(payload.max_minutos_solicitud_despues_inicio);
+    if (!Number.isInteger(requestDelay) || requestDelay < 1 || requestDelay > 60) {
+      return 'El maximo para solicitar despues del inicio debe ser un numero entero entre 1 y 60.';
+    }
+
+    const returnBuffer = Number(payload.minutos_antes_fin_segundo_bloque);
+    if (!Number.isInteger(returnBuffer) || returnBuffer < 1 || returnBuffer > 60) {
+      return 'La anticipacion de devolucion debe ser un numero entero entre 1 y 60.';
+    }
+  }
+
   return '';
+}
+
+async function fetchUalLoanConfiguration(ualId, executor = pool) {
+  if (!Number.isInteger(Number(ualId)) || Number(ualId) <= 0) {
+    return null;
+  }
+
+  try {
+    const result = await executor.query(
+      `
+        SELECT
+          ual_id,
+          tiene_bancos,
+          cantidad_bancos,
+          capacidad_por_banco,
+          max_minutos_solicitud_despues_inicio,
+          minutos_antes_fin_segundo_bloque,
+          prestamo_equipos_clase,
+          prestamo_equipos_interno,
+          prestamo_equipos_externo,
+          reglamento_pdf IS NOT NULL AS tiene_reglamento_pdf
+        FROM prestamo_ual_configuracion
+        WHERE ual_id = $1
+        LIMIT 1
+      `,
+      [Number(ualId)]
+    );
+    return result.rows[0] || null;
+  } catch (error) {
+    if (error?.code === '42P01') {
+      return null;
+    }
+    throw error;
+  }
+}
+
+async function upsertUalLoanConfiguration(executor, ualId, payload) {
+  if (!Number.isInteger(Number(ualId)) || Number(ualId) <= 0) {
+    return;
+  }
+
+  const hasBanks = Boolean(payload?.tiene_bancos);
+  const quantityRaw = String(payload?.cantidad_bancos || '').trim();
+  const cantidadBancos = hasBanks ? Number(quantityRaw || 0) : 0;
+  const capacidadPorBanco = hasBanks ? Number(payload?.capacidad_por_banco || 0) : 0;
+  const windows = getUalPracticeLoanWindows(payload);
+  const prestamoEquiposClase =
+    payload?.prestamo_equipos_clase === undefined ? true : Boolean(payload.prestamo_equipos_clase);
+  const prestamoEquiposInterno =
+    payload?.prestamo_equipos_interno === undefined
+      ? true
+      : Boolean(payload.prestamo_equipos_interno);
+  const prestamoEquiposExterno =
+    payload?.prestamo_equipos_externo === undefined
+      ? true
+      : Boolean(payload.prestamo_equipos_externo);
+  const reglamentoPdf = Buffer.isBuffer(payload?.reglamento_pdf) ? payload.reglamento_pdf : null;
+  const updateReglamentoPdf = Boolean(reglamentoPdf || payload?.quitar_reglamento_pdf);
+
+  await executor.query(
+    `
+      INSERT INTO prestamo_ual_configuracion (
+        ual_id,
+        tiene_bancos,
+        cantidad_bancos,
+        capacidad_por_banco,
+        max_minutos_solicitud_despues_inicio,
+        minutos_antes_fin_segundo_bloque,
+        prestamo_equipos_clase,
+        prestamo_equipos_interno,
+        prestamo_equipos_externo,
+        reglamento_pdf,
+        fecha_modificacion
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CURRENT_TIMESTAMP)
+      ON CONFLICT (ual_id)
+      DO UPDATE SET
+        tiene_bancos = EXCLUDED.tiene_bancos,
+        cantidad_bancos = EXCLUDED.cantidad_bancos,
+        capacidad_por_banco = EXCLUDED.capacidad_por_banco,
+        max_minutos_solicitud_despues_inicio = EXCLUDED.max_minutos_solicitud_despues_inicio,
+        minutos_antes_fin_segundo_bloque = EXCLUDED.minutos_antes_fin_segundo_bloque,
+        prestamo_equipos_clase = EXCLUDED.prestamo_equipos_clase,
+        prestamo_equipos_interno = EXCLUDED.prestamo_equipos_interno,
+        prestamo_equipos_externo = EXCLUDED.prestamo_equipos_externo,
+        reglamento_pdf = CASE
+          WHEN $11 THEN EXCLUDED.reglamento_pdf
+          ELSE prestamo_ual_configuracion.reglamento_pdf
+        END,
+        fecha_modificacion = CURRENT_TIMESTAMP
+    `,
+    [
+      Number(ualId),
+      hasBanks,
+      Number.isInteger(cantidadBancos) ? cantidadBancos : 0,
+      Number.isInteger(capacidadPorBanco) ? capacidadPorBanco : 0,
+      windows.maxMinutosSolicitudDespuesInicio,
+      windows.minutosAntesFinSegundoBloque,
+      prestamoEquiposClase,
+      prestamoEquiposInterno,
+      prestamoEquiposExterno,
+      reglamentoPdf,
+      updateReglamentoPdf,
+    ]
+  );
 }
 
 function buildSalaSchedulePayload(body = {}) {
@@ -3731,7 +5422,7 @@ function normalizeSpreadsheetHeader(value) {
 }
 
 function normalizeScheduleDayValue(value) {
-  const raw = sanitizeText(value)
+  const raw = (sanitizeText(value) || '')
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
@@ -3815,7 +5506,7 @@ function normalizeHourTokenTo24h(token, meridiem) {
 }
 
 function parseTemplateHourRange(value) {
-  const raw = sanitizeText(value).toUpperCase().replace(/\s+/g, '');
+  const raw = (sanitizeText(value) || '').toUpperCase().replace(/\s+/g, '');
   const match = raw.match(/^(\d{1,2})(AM|PM)-(\d{1,2})(AM|PM)$/);
   if (!match) {
     return { hora_inicio: '', hora_fin: '' };
@@ -3828,7 +5519,7 @@ function parseTemplateHourRange(value) {
 }
 
 function parseSalaScheduleSpreadsheet(buffer, options = {}) {
-  const expectedSalaName = sanitizeText(options.expectedSalaName).toLowerCase();
+  const expectedSalaName = (sanitizeText(options.expectedSalaName) || '').toLowerCase();
   const workbook = XLSX.read(buffer, { type: 'buffer', cellDates: true, raw: false });
   const firstSheetName = workbook.SheetNames[0];
   const worksheet = firstSheetName ? workbook.Sheets[firstSheetName] : null;
@@ -3852,6 +5543,7 @@ function parseSalaScheduleSpreadsheet(buffer, options = {}) {
     hora_rango: ['hora'],
     sala: ['sala', 'salon'],
     asignatura: ['asignatura'],
+    docente: ['docente', 'profesor'],
     laboratorio: ['laboratorio', 'proyecto'],
   };
 
@@ -3875,10 +5567,11 @@ function parseSalaScheduleSpreadsheet(buffer, options = {}) {
     }
 
     const hourRange = parseTemplateHourRange(pick('hora_rango'));
-    const scheduleSalaName = sanitizeText(pick('sala'));
+    const scheduleSalaName = sanitizeText(pick('sala')) || '';
     const templateAsig = sanitizeText(pick('asignatura'));
     const templateLab = sanitizeText(pick('laboratorio'));
-    const rawTipoPractica = sanitizeText(pick('tipo_practica')).toLowerCase();
+    const rawTipoPractica = (sanitizeText(pick('tipo_practica')) || '').toLowerCase();
+    const activeValue = pick('activo');
     const inferredTipo = rawTipoPractica || (templateAsig ? 'docente' : 'libre');
     const normalizedScheduleSala = scheduleSalaName.toLowerCase();
     if (expectedSalaName && normalizedScheduleSala && normalizedScheduleSala !== expectedSalaName) {
@@ -3891,8 +5584,11 @@ function parseSalaScheduleSpreadsheet(buffer, options = {}) {
       hora_inicio: normalizeScheduleTimeValue(pick('hora_inicio')) || hourRange.hora_inicio,
       hora_fin: normalizeScheduleTimeValue(pick('hora_fin')) || hourRange.hora_fin,
       tipo_practica: inferredTipo || 'libre',
-      modalidad_libre: sanitizeText(pick('modalidad_libre')).toLowerCase(),
-      activo: pick('activo'),
+      modalidad_libre: (sanitizeText(pick('modalidad_libre')) || '').toLowerCase(),
+      activo:
+        activeValue === '' || activeValue === null || activeValue === undefined
+          ? true
+          : activeValue,
     });
 
     const validation = validateSalaSchedulePayload(payload);
@@ -3905,6 +5601,7 @@ function parseSalaScheduleSpreadsheet(buffer, options = {}) {
       ...payload,
       sala: scheduleSalaName,
       asignatura: templateAsig,
+      docente: sanitizeText(pick('docente')),
       laboratorio: templateLab,
       lineNumber: index + 2,
     });
@@ -3949,11 +5646,323 @@ function hasSalaScheduleOverlap(left, right) {
   return leftStart < rightEnd && leftEnd > rightStart;
 }
 
+function isExactSalaScheduleMatch(left, right) {
+  return (
+    buildSalaScheduleContextKey(left) === buildSalaScheduleContextKey(right) &&
+    String(left?.hora_inicio || '') === String(right?.hora_inicio || '') &&
+    String(left?.hora_fin || '') === String(right?.hora_fin || '')
+  );
+}
+
+function parseDateOnlyUtc(value) {
+  if (!isValidDateOnly(value)) return null;
+  const [yearRaw, monthRaw, dayRaw] = String(value).split('-');
+  const year = Number(yearRaw);
+  const month = Number(monthRaw);
+  const day = Number(dayRaw);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return null;
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return formatDateOnlyUtc(parsed) === value ? parsed : null;
+}
+
+function formatDateOnlyUtc(date) {
+  return [
+    String(date.getUTCFullYear()),
+    String(date.getUTCMonth() + 1).padStart(2, '0'),
+    String(date.getUTCDate()).padStart(2, '0'),
+  ].join('-');
+}
+
+function resolveSalaScheduleDateRange(body = {}) {
+  return {
+    fecha_inicio: sanitizeDateOnly(body.fecha_inicio || body.fechaInicio),
+    fecha_fin: sanitizeDateOnly(body.fecha_fin || body.fechaFin),
+  };
+}
+
+function validateSalaScheduleDateRange(range, todayDate = formatInstitutionalDate(new Date())) {
+  const start = parseDateOnlyUtc(range?.fecha_inicio);
+  const end = parseDateOnlyUtc(range?.fecha_fin);
+  if (!start || !end) {
+    return {
+      valid: false,
+      message:
+        'Debes indicar la fecha de inicio y fin del horario con formato valido (YYYY-MM-DD).',
+    };
+  }
+
+  const today = parseDateOnlyUtc(todayDate);
+  if (today && start < today) {
+    return {
+      valid: false,
+      message: 'La fecha de inicio no puede ser anterior a la fecha actual.',
+    };
+  }
+
+  if (end < start) {
+    return {
+      valid: false,
+      message: 'La fecha fin no puede ser anterior a la fecha inicio.',
+    };
+  }
+
+  if (start.getUTCDay() !== 1) {
+    return {
+      valid: false,
+      message: 'La fecha de inicio del horario debe ser un lunes.',
+    };
+  }
+
+  if (end.getUTCDay() !== 0) {
+    return {
+      valid: false,
+      message: 'La fecha de fin del horario debe ser un domingo.',
+    };
+  }
+
+  const diffDays = Math.floor((end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000)) + 1;
+  if (diffDays < 7) {
+    return {
+      valid: false,
+      message: 'La vigencia del horario debe ser de al menos una semana.',
+    };
+  }
+
+  if (diffDays > 183) {
+    return {
+      valid: false,
+      message: 'La vigencia del horario no puede superar seis meses.',
+    };
+  }
+
+  return { valid: true, start, end, diffDays };
+}
+
+function expandSalaScheduleRowsByRange(rows, rangeValidation) {
+  const expanded = [];
+  const start = rangeValidation.start;
+  const end = rangeValidation.end;
+
+  for (const row of rows || []) {
+    if (row.fecha) {
+      const explicitDate = parseDateOnlyUtc(row.fecha);
+      if (!explicitDate) {
+        continue;
+      }
+      if (explicitDate < start || explicitDate > end) {
+        continue;
+      }
+      expanded.push({
+        ...row,
+        dia_semana: '',
+        fecha: formatDateOnlyUtc(explicitDate),
+      });
+      continue;
+    }
+
+    const dayNumber = Number(row.dia_semana);
+    if (!Number.isInteger(dayNumber) || dayNumber < 0 || dayNumber > 6) {
+      continue;
+    }
+
+    for (
+      let cursor = new Date(start.getTime());
+      cursor <= end;
+      cursor = new Date(cursor.getTime() + 24 * 60 * 60 * 1000)
+    ) {
+      if (cursor.getUTCDay() !== dayNumber) {
+        continue;
+      }
+
+      expanded.push({
+        ...row,
+        dia_semana: '',
+        fecha: formatDateOnlyUtc(cursor),
+      });
+    }
+  }
+
+  return expanded;
+}
+
+function buildScheduleSlotKey(dayNumber, startTime, endTime) {
+  return `${dayNumber}|${startTime}|${endTime}`;
+}
+
+function parseScheduleSlotKey(value) {
+  const raw = sanitizeText(value);
+  const match = raw.match(/^([0-6])\|(\d{2}:\d{2})\|(\d{2}:\d{2})$/);
+  if (!match) return null;
+  if (match[2] >= match[3]) return null;
+  return {
+    dia_semana: Number(match[1]),
+    hora_inicio: match[2],
+    hora_fin: match[3],
+  };
+}
+
+function buildFreePracticeRowsFromSlotSelection(
+  slotKeys,
+  rangeValidation,
+  modalidadLibre = 'uno_a_uno'
+) {
+  const uniqueKeys = new Set(Array.isArray(slotKeys) ? slotKeys : []);
+  const rows = [];
+  const dedupe = new Set();
+
+  for (const slotKey of uniqueKeys) {
+    const parsed = parseScheduleSlotKey(slotKey);
+    if (!parsed) {
+      continue;
+    }
+
+    for (
+      let cursor = new Date(rangeValidation.start.getTime());
+      cursor <= rangeValidation.end;
+      cursor = new Date(cursor.getTime() + 24 * 60 * 60 * 1000)
+    ) {
+      if (cursor.getUTCDay() !== parsed.dia_semana) {
+        continue;
+      }
+      const fecha = formatDateOnlyUtc(cursor);
+      const dedupeKey = `${fecha}|${parsed.hora_inicio}|${parsed.hora_fin}`;
+      if (dedupe.has(dedupeKey)) {
+        continue;
+      }
+      dedupe.add(dedupeKey);
+      rows.push({
+        dia_semana: '',
+        fecha,
+        hora_inicio: parsed.hora_inicio,
+        hora_fin: parsed.hora_fin,
+        tipo_practica: 'libre',
+        modalidad_libre: modalidadLibre,
+        activo: true,
+        lineNumber: 'Libre',
+      });
+    }
+  }
+
+  return rows;
+}
+
+function buildSalaSchedulePreviewCalendar(rows, rangeValidation) {
+  const weekdayLabel = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+  const previewDays = [];
+  let cursor = new Date(rangeValidation.start.getTime());
+  while (previewDays.length < 7 && cursor <= rangeValidation.end) {
+    const date = formatDateOnlyUtc(cursor);
+    const dayNumber = cursor.getUTCDay();
+    previewDays.push({
+      date,
+      dayNumber,
+      label: `${weekdayLabel[dayNumber]} ${date}`,
+    });
+    cursor = new Date(cursor.getTime() + 24 * 60 * 60 * 1000);
+  }
+
+  const previewDateSet = new Set(previewDays.map((item) => item.date));
+  const previewRows = (rows || []).filter((row) => previewDateSet.has(row.fecha));
+  const allMinutes = [];
+  previewRows.forEach((row) => {
+    const start = timeKeyToMinutes(row.hora_inicio);
+    const end = timeKeyToMinutes(row.hora_fin);
+    if (start !== null) allMinutes.push(start);
+    if (end !== null) allMinutes.push(end);
+  });
+
+  const defaultStart = 7 * 60;
+  const defaultEnd = 20 * 60;
+  const minMinute = allMinutes.length
+    ? Math.max(0, Math.floor(Math.min(...allMinutes) / 60) * 60)
+    : defaultStart;
+  const maxMinute = allMinutes.length
+    ? Math.min(24 * 60, Math.ceil(Math.max(...allMinutes) / 60) * 60)
+    : defaultEnd;
+  const normalizedEnd = maxMinute > minMinute ? maxMinute : minMinute + 60;
+
+  const slotRows = [];
+  for (let minute = minMinute; minute < normalizedEnd; minute += 60) {
+    const slotStart = `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+    const slotEndMinute = minute + 60;
+    const slotEnd = `${String(Math.floor(slotEndMinute / 60)).padStart(2, '0')}:${String(slotEndMinute % 60).padStart(2, '0')}`;
+
+    const cells = previewDays.map((day) => {
+      const overlaps = previewRows.filter(
+        (item) =>
+          item.fecha === day.date &&
+          hasSalaScheduleOverlap(
+            { fecha: day.date, hora_inicio: slotStart, hora_fin: slotEnd },
+            item
+          )
+      );
+
+      if (overlaps.length) {
+        const hasDocente = overlaps.some((item) => item.tipo_practica === 'docente');
+        return {
+          occupied: true,
+          text: hasDocente ? 'Docente' : 'Libre',
+        };
+      }
+
+      return {
+        occupied: false,
+        key: buildScheduleSlotKey(day.dayNumber, slotStart, slotEnd),
+      };
+    });
+
+    slotRows.push({
+      hora_inicio: slotStart,
+      hora_fin: slotEnd,
+      label: `${slotStart} - ${slotEnd}`,
+      cells,
+    });
+  }
+
+  return {
+    days: previewDays,
+    slots: slotRows,
+  };
+}
+
+const SALA_SCHEDULE_DETAIL_MAX_LENGTH = 255;
+const SALA_SCHEDULE_DETAIL_RECHECK_MS = 60 * 1000;
+let salaScheduleDetailColumnsAvailable = false;
+let salaScheduleDetailColumnsCheckedAt = 0;
+
+// La ausencia de columnas se vuelve a consultar periodicamente para detectar la migracion sin reiniciar.
+async function hasSalaScheduleDetailColumns(client = pool) {
+  if (
+    salaScheduleDetailColumnsAvailable ||
+    Date.now() - salaScheduleDetailColumnsCheckedAt < SALA_SCHEDULE_DETAIL_RECHECK_MS
+  ) {
+    return salaScheduleDetailColumnsAvailable;
+  }
+
+  const result = await client.query(
+    `
+      SELECT COUNT(DISTINCT column_name)::int AS total
+      FROM information_schema.columns
+      WHERE table_schema = ANY (current_schemas(false))
+        AND table_name = 'horario_sala'
+        AND column_name IN ('asignatura', 'docente')
+    `
+  );
+  salaScheduleDetailColumnsAvailable = Number(result.rows?.[0]?.total || 0) === 2;
+  salaScheduleDetailColumnsCheckedAt = Date.now();
+  return salaScheduleDetailColumnsAvailable;
+}
+
+function normalizeSalaScheduleDetail(value) {
+  return (sanitizeText(value) || '').slice(0, SALA_SCHEDULE_DETAIL_MAX_LENGTH).trim() || null;
+}
+
 async function insertSalaSchedule(client, salaId, payload, options = {}) {
   const source = sanitizeText(options.source || 'manual').toLowerCase();
   const actorId = Number(options.actorId || 0) || null;
   const actorDocument = sanitizeText(options.actorDocument);
   const tableColumns = await fetchTableColumns('horario_sala', client);
+  const includeDetailColumns = await hasSalaScheduleDetailColumns(client);
   const insertColumns = [
     'sala_id',
     'dia_semana',
@@ -3973,7 +5982,7 @@ async function insertSalaSchedule(client, salaId, payload, options = {}) {
     payload.fecha || null,
     payload.activo !== false,
     payload.tipo_practica || 'libre',
-    payload.tipo_practica === 'libre' ? payload.modalidad_libre || 'uno_a_uno' : null,
+    payload.tipo_practica === 'libre' ? payload.modalidad_libre || null : null,
     new Date(),
   ];
 
@@ -3988,6 +5997,14 @@ async function insertSalaSchedule(client, salaId, payload, options = {}) {
   if (tableColumns.has('cargado_por_documento')) {
     insertColumns.push('cargado_por_documento');
     insertValues.push(actorDocument || null);
+  }
+  if (includeDetailColumns) {
+    const isTeacherPractice = payload.tipo_practica === 'docente';
+    insertColumns.push('asignatura', 'docente');
+    insertValues.push(
+      isTeacherPractice ? normalizeSalaScheduleDetail(payload.asignatura) : null,
+      isTeacherPractice ? normalizeSalaScheduleDetail(payload.docente) : null
+    );
   }
 
   const placeholders = insertValues.map(function (_, index) {
@@ -4216,6 +6233,14 @@ function resolveLoanDbErrorMessage(error, fallbackMessage) {
     if (
       String(error?.message || '')
         .toLowerCase()
+        .includes('prestamo_laboratorista_medalla')
+    ) {
+      return 'La tabla de medallas de laboratorios no existe. Actualiza la base con sql-scripts/preprod/db_structure_inventarios.sql.';
+    }
+
+    if (
+      String(error?.message || '')
+        .toLowerCase()
         .includes('parametrizacion')
     ) {
       return 'La tabla parametrizacion no existe aun. Actualiza la base con la definicion de prestamos en sql-scripts/prod/db_structure_prestamos.sql.';
@@ -4285,7 +6310,30 @@ function resolveLoanDbErrorMessage(error, fallbackMessage) {
       return 'La tabla sala no existe aun. Actualiza la base con la definicion de prestamos en sql-scripts/prod/db_structure_prestamos.sql.';
     }
 
-    return 'La tabla solicitud_prestamo no existe aun. Actualiza la base con la definicion de prestamos en sql-scripts/prod/db_structure_prestamos.sql.';
+    if (
+      String(error?.message || '')
+        .toLowerCase()
+        .includes('prestamo_ual_configuracion')
+    ) {
+      return 'La tabla prestamo_ual_configuracion no existe aun. Actualiza la base con la definicion en sql-scripts/preprod/db_structure_inventarios.sql.';
+    }
+
+    const databaseMessage = String(error?.message || '');
+    if (databaseMessage.toLowerCase().includes('solicitud_prestamo')) {
+      return 'La tabla solicitud_prestamo no existe aun. Actualiza la base con la definicion de prestamos en sql-scripts/prod/db_structure_prestamos.sql.';
+    }
+
+    const missingAlias = databaseMessage.match(/missing from-clause entry for table "([^"]+)"/i);
+    if (missingAlias) {
+      return 'La consulta del modulo de prestamos contiene una referencia inconsistente. Contacta al equipo de soporte.';
+    }
+
+    const missingRelation = databaseMessage.match(/relation "([^"]+)" does not exist/i);
+    if (missingRelation) {
+      return `No se encontro la tabla o vista ${missingRelation[1]} requerida por el modulo de prestamos.`;
+    }
+
+    return fallbackMessage;
   }
 
   if (error?.code === '23502') {
@@ -4359,6 +6407,7 @@ async function fetchSessionUsuario(req) {
       SELECT
         u.id,
         u.documento,
+        u.codigo,
         u.nombre,
         u.correo,
         COALESCE(
@@ -4393,6 +6442,7 @@ async function resolveLoanManagementScope(req) {
       unrestricted: true,
       facultyIds: [],
       laboratoryNames: [],
+      ualIds: [],
       restrictToLaboratories: false,
     };
   }
@@ -4402,6 +6452,7 @@ async function resolveLoanManagementScope(req) {
       unrestricted: false,
       facultyIds: [],
       laboratoryNames: [],
+      ualIds: [],
       restrictToLaboratories: false,
     };
   }
@@ -4420,6 +6471,7 @@ async function resolveLoanManagementScope(req) {
       unrestricted: false,
       facultyIds: scopedFacultyIds,
       laboratoryNames: [],
+      ualIds: [],
       restrictToLaboratories: false,
     };
   }
@@ -4429,7 +6481,8 @@ async function resolveLoanManagementScope(req) {
       `
         SELECT
           ARRAY_REMOVE(ARRAY_AGG(DISTINCT u.facultad_id), NULL) AS facultades,
-          ARRAY_REMOVE(ARRAY_AGG(DISTINCT UPPER(u.nombre)), NULL) AS laboratorios
+          ARRAY_REMOVE(ARRAY_AGG(DISTINCT UPPER(u.nombre)), NULL) AS laboratorios,
+          ARRAY_REMOVE(ARRAY_AGG(DISTINCT u.ual_id), NULL) AS ual_ids
         FROM (
           SELECT documento
           FROM laboratorista
@@ -4455,6 +6508,9 @@ async function resolveLoanManagementScope(req) {
     const laboratoryNames = Array.isArray(result.rows[0]?.laboratorios)
       ? result.rows[0].laboratorios.map((item) => sanitizeText(item)).filter(Boolean)
       : [];
+    const ualIds = Array.isArray(result.rows[0]?.ual_ids)
+      ? result.rows[0].ual_ids.map(Number).filter((item) => Number.isInteger(item) && item > 0)
+      : [];
 
     return {
       unrestricted: false,
@@ -4462,6 +6518,7 @@ async function resolveLoanManagementScope(req) {
         (facultyId) => !allowedFacultyIds.length || allowedFacultyIds.includes(facultyId)
       ),
       laboratoryNames,
+      ualIds,
       restrictToLaboratories: true,
     };
   }
@@ -4478,6 +6535,7 @@ async function resolveLoanManagementScope(req) {
         (facultyId) => !allowedFacultyIds.length || allowedFacultyIds.includes(facultyId)
       ),
       laboratoryNames: scope.laboratoryNames || [],
+      ualIds: scope.ualIds || [],
       restrictToLaboratories: true,
     };
   }
@@ -4486,6 +6544,7 @@ async function resolveLoanManagementScope(req) {
     unrestricted: false,
     facultyIds: [],
     laboratoryNames: [],
+    ualIds: [],
     restrictToLaboratories: false,
   };
 }
@@ -4530,6 +6589,21 @@ function resolveInventoryActivationStatus(rawState, sinInventario = false, optio
 }
 
 function buildLaboratoryActivationModel(row) {
+  const activationConfig = sanitizeJsonObject(row.activacion_configuracion_json) || {};
+  const hasPracticeChoice = typeof activationConfig.tiene_practicas === 'boolean';
+  const activePracticeCount = Number(row.total_practicas_activas || 0);
+  const loanActivated = row.estado_activacion === true;
+  const hasUalConfig =
+    row.ual_tiene_bancos === true ||
+    row.ual_tiene_bancos === false ||
+    (row.ual_cantidad_bancos !== null &&
+      row.ual_cantidad_bancos !== undefined &&
+      Number.isInteger(Number(row.ual_cantidad_bancos)));
+  const ualHasBanks = row.ual_tiene_bancos === true;
+  const ualBankCount = Number(row.ual_cantidad_bancos || 0);
+  const ualBankCapacity = Number(row.ual_capacidad_por_banco || 0);
+  const hasValidBanksConfig = !ualHasBanks || (ualBankCount > 0 && ualBankCapacity > 0);
+
   const inventory = {
     oficial: resolveInventoryActivationStatus(
       row.estado_oficial,
@@ -4551,10 +6625,25 @@ function buildLaboratoryActivationModel(row) {
   const checklist = {
     inventarioOficial: inventory.oficial.ready,
     inventarioComplementario: inventory.complementario.ready,
-    salasActivas: Number(row.total_salas_activas || 0) > 0,
-    horariosActivos: Number(row.total_horarios_activos || 0) > 0,
+    inventarioReactivo: inventory.reactivo.ready,
+    informacionUal: Number(row.total_salas_activas || 0) > 0 && hasUalConfig && hasValidBanksConfig,
+    horarioLaboratorio:
+      Number(row.total_horarios_activos || 0) > 0 &&
+      Number(row.total_salas_activas || 0) > 0 &&
+      hasUalConfig &&
+      hasValidBanksConfig,
+    practicasLaboratorio:
+      Number(row.total_horarios_activos || 0) > 0 &&
+      hasPracticeChoice &&
+      (activationConfig.tiene_practicas === false || activePracticeCount > 0),
     equiposListos: Number(row.total_equipos_listos || 0) > 0,
   };
+  const wizardHref = `/milab/prestamos/activacion/laboratorios/${encodeURIComponent(String(row.ual_id || ''))}`;
+  const infoUalHref = `/milab/prestamos/salas?ual_id=${encodeURIComponent(String(row.ual_id || ''))}&facultad=${encodeURIComponent(sanitizeText(row.facultad))}&laboratorio=${encodeURIComponent(sanitizeText(row.laboratorio))}&mode=ual_info&returnTo=${encodeURIComponent(wizardHref)}`;
+  const scheduleManagementHref = Number(row.sala_referencia_id || 0)
+    ? `/milab/prestamos/salas/${encodeURIComponent(String(row.sala_referencia_id))}/horarios?returnTo=${encodeURIComponent(wizardHref)}`
+    : infoUalHref;
+  const practicesHref = `/milab/prestamos/coordinador/practicas/config?ual_id=${encodeURIComponent(String(row.ual_id || ''))}`;
 
   let nextStep = {
     title: 'Completar inventario oficial',
@@ -4578,23 +6667,49 @@ function buildLaboratoryActivationModel(row) {
   const canActivateLoans =
     checklist.inventarioOficial &&
     checklist.inventarioComplementario &&
-    checklist.salasActivas &&
-    checklist.horariosActivos &&
-    checklist.equiposListos;
+    checklist.inventarioReactivo &&
+    checklist.equiposListos &&
+    checklist.informacionUal &&
+    checklist.horarioLaboratorio &&
+    checklist.practicasLaboratorio;
 
   if (canActivateLoans) {
     nextStep = {
-      title: 'Activar y parametrizar prestamos',
-      href: '/milab/prestamos/coordinador/practicas/config',
+      title: 'Activar préstamos',
+      href: wizardHref,
+    };
+  } else if (checklist.horarioLaboratorio && !hasPracticeChoice) {
+    nextStep = {
+      title: 'Indicar si el laboratorio tendrá prácticas',
+      href: wizardHref,
+    };
+  } else if (
+    checklist.horarioLaboratorio &&
+    activationConfig.tiene_practicas === true &&
+    activePracticeCount === 0
+  ) {
+    nextStep = {
+      title: 'Configurar prácticas del laboratorio',
+      href: practicesHref,
     };
   } else if (
     checklist.inventarioOficial &&
     checklist.inventarioComplementario &&
-    (!checklist.salasActivas || !checklist.horariosActivos)
+    !checklist.informacionUal
   ) {
     nextStep = {
-      title: 'Configurar salas y horarios',
-      href: '/milab/prestamos/salas',
+      title: 'Completar información de la UAL',
+      href: infoUalHref,
+    };
+  } else if (
+    checklist.inventarioOficial &&
+    checklist.inventarioComplementario &&
+    checklist.informacionUal &&
+    !checklist.horarioLaboratorio
+  ) {
+    nextStep = {
+      title: 'Cargar horario del laboratorio',
+      href: scheduleManagementHref,
     };
   }
 
@@ -4606,11 +6721,13 @@ function buildLaboratoryActivationModel(row) {
     inventory.reactivo.ready,
   ].filter((value) => !value).length;
 
-  const stateKey = canActivateLoans
+  const stateKey = loanActivated
     ? 'completo'
-    : checklist.inventarioOficial || checklist.inventarioComplementario
-      ? 'proceso'
-      : 'pendiente';
+    : canActivateLoans
+      ? 'listo'
+      : checklist.inventarioOficial || checklist.inventarioComplementario
+        ? 'proceso'
+        : 'pendiente';
 
   return {
     ualId: Number(row.ual_id),
@@ -4628,7 +6745,14 @@ function buildLaboratoryActivationModel(row) {
       aprobadosReactivo: Number(row.aprobados_reactivo || 0),
       totalCargasRecientes: Number(row.total_cargas_recientes || 0),
       cargasAtencion: Number(row.cargas_atencion || 0),
+      salaReferenciaId: Number(row.sala_referencia_id || 0),
       pendingInventories: pendingInventoryCount,
+      ualTieneBancos: ualHasBanks,
+      ualCantidadBancos: ualBankCount,
+      ualCapacidadPorBanco: ualBankCapacity,
+      ualConfigCompleta: hasUalConfig && hasValidBanksConfig,
+      tienePracticas: hasPracticeChoice ? activationConfig.tiene_practicas : null,
+      practicasActivas: activePracticeCount,
     },
     completion: {
       completedCount,
@@ -4638,9 +6762,16 @@ function buildLaboratoryActivationModel(row) {
     state: {
       key: stateKey,
       label:
-        stateKey === 'completo' ? 'Completo' : stateKey === 'proceso' ? 'En proceso' : 'Pendiente',
+        stateKey === 'completo'
+          ? 'Activado'
+          : stateKey === 'listo'
+            ? 'Listo para activar'
+            : stateKey === 'proceso'
+              ? 'En proceso'
+              : 'Pendiente',
     },
     canActivateLoans,
+    loanActivated,
     nextStep,
   };
 }
@@ -4648,37 +6779,121 @@ function buildLaboratoryActivationModel(row) {
 function buildLoanActivationChecklist(laboratorio) {
   const checks = laboratorio?.checklist || {};
   const counters = laboratorio?.counters || {};
+  const encodedUalId = encodeURIComponent(String(laboratorio?.ualId || ''));
+  const encodedFacultad = encodeURIComponent(sanitizeText(laboratorio?.facultad));
+  const encodedLaboratorio = encodeURIComponent(sanitizeText(laboratorio?.laboratorio));
+  const wizardHref = laboratorio?.ualId
+    ? `/milab/prestamos/activacion/laboratorios/${encodedUalId}`
+    : '/milab/prestamos/activacion/laboratorios';
+  const scheduleHref = `/milab/prestamos/salas?ual_id=${encodedUalId}&facultad=${encodedFacultad}&laboratorio=${encodedLaboratorio}&mode=ual_info&returnTo=${encodeURIComponent(wizardHref)}`;
+  const scheduleManagementHref = Number(counters.salaReferenciaId || 0)
+    ? `/milab/prestamos/salas/${encodeURIComponent(String(counters.salaReferenciaId))}/horarios?returnTo=${encodeURIComponent(wizardHref)}`
+    : scheduleHref;
+  const canManageSchedule = Boolean(checks.informacionUal);
+  const hasPracticeChoice = typeof counters.tienePracticas === 'boolean';
+  const practicesHref = `/milab/prestamos/coordinador/practicas/config?ual_id=${encodedUalId}`;
 
   return [
     {
       key: 'inventario_oficial',
-      label: 'Inventario oficial aprobado',
+      label: 'Inventario de equipos',
       ready: Boolean(checks.inventarioOficial),
-      detail: laboratorio?.inventory?.oficial?.label || 'Pendiente',
+      detail: `Estado de activación: ${laboratorio?.inventory?.oficial?.label || 'Pendiente'}`,
+      extraDetail: `${Number(counters.aprobadosOficial || 0)} registro(s) aprobado(s)`,
+      pendingDetail: checks.inventarioOficial
+        ? 'Sin tareas pendientes.'
+        : 'Aprobar inventario oficial.',
+      actionHref: `/milab/inventarios/gestion_inventario?ual_id=${encodedUalId}&panel=equipo_arka`,
+      actionLabel: 'Gestionar inventario',
     },
     {
       key: 'inventario_complementario',
-      label: 'Inventario complementario aprobado',
+      label: 'Inventario complementario',
       ready: Boolean(checks.inventarioComplementario),
-      detail: laboratorio?.inventory?.complementario?.label || 'Pendiente',
+      detail: `Estado de activación: ${laboratorio?.inventory?.complementario?.label || 'Pendiente'}`,
+      extraDetail: `${Number(counters.aprobadosComplementario || 0)} registro(s) aprobado(s)`,
+      pendingDetail: checks.inventarioComplementario
+        ? 'Sin tareas pendientes.'
+        : 'Aprobar inventario complementario.',
+      actionHref: `/milab/inventarios/gestion_inventario?ual_id=${encodedUalId}&panel=complementario`,
+      actionLabel: 'Gestionar inventario',
     },
     {
-      key: 'salas_activas',
-      label: 'Salas activas registradas',
-      ready: Boolean(checks.salasActivas),
-      detail: `${Number(counters.salasActivas || 0)} sala(s) activa(s)`,
-    },
-    {
-      key: 'horarios_activos',
-      label: 'Horarios activos configurados',
-      ready: Boolean(checks.horariosActivos),
-      detail: `${Number(counters.horariosActivos || 0)} horario(s) activo(s)`,
+      key: 'inventario_reactivo',
+      label: 'Inventario de reactivos',
+      ready: Boolean(checks.inventarioReactivo),
+      detail: `Estado de activación: ${laboratorio?.inventory?.reactivo?.label || 'Pendiente'}`,
+      extraDetail: `${Number(counters.aprobadosReactivo || 0)} registro(s) aprobado(s)`,
+      pendingDetail: checks.inventarioReactivo
+        ? 'Sin tareas pendientes.'
+        : 'Revisar inventario de reactivos.',
+      actionHref: `/milab/inventarios/gestion_inventario?ual_id=${encodedUalId}&panel=reactivo`,
+      actionLabel: 'Gestionar reactivos',
     },
     {
       key: 'equipos_listos',
-      label: 'Equipos listos para préstamo',
+      label: 'Equipos para préstamo',
       ready: Boolean(checks.equiposListos),
       detail: `${Number(counters.equiposListos || 0)} equipo(s) disponible(s)`,
+      extraDetail: 'Estado de activación: equipos habilitados para préstamo.',
+      pendingDetail: checks.equiposListos
+        ? 'Sin tareas pendientes.'
+        : 'Habilitar equipos para préstamo.',
+      actionHref: '/milab/prestamos/equipos',
+      actionLabel: 'Gestionar equipos',
+    },
+    {
+      key: 'informacion_ual',
+      label: 'Información de la UAL',
+      ready: Boolean(checks.informacionUal),
+      detail: `${Number(counters.salasActivas || 0)} sala(s) activa(s) registrada(s) · Bancos: ${counters.ualTieneBancos ? `${Number(counters.ualCantidadBancos || 0)} de ${Number(counters.ualCapacidadPorBanco || 0)} personas por banco` : 'No aplica'}`,
+      extraDetail:
+        'Completa la información de la UAL usando el mismo formulario de creación de sala.',
+      pendingDetail: checks.informacionUal
+        ? 'Sin tareas pendientes.'
+        : 'Registrar la información de la UAL, incluyendo cantidad de bancos y capacidad por banco.',
+      actionHref: scheduleHref,
+      actionLabel: 'Gestionar información UAL',
+    },
+    {
+      key: 'carga_horario',
+      label: 'Horario de laboratorio',
+      ready: canManageSchedule && Boolean(checks.horarioLaboratorio),
+      detail: `${Number(counters.horariosActivos || 0)} horario(s) activo(s)`,
+      extraDetail: 'Carga o ajusta los horarios del laboratorio desde Excel.',
+      pendingDetail: !canManageSchedule
+        ? 'Completa primero la Información de la UAL para habilitar este paso.'
+        : checks.horarioLaboratorio
+          ? 'Sin tareas pendientes.'
+          : 'Cargar horarios activos para el laboratorio.',
+      actionHref: canManageSchedule ? scheduleManagementHref : '',
+      actionLabel: 'Gestionar horario',
+    },
+    {
+      key: 'practicas_laboratorio',
+      label: 'Prácticas del laboratorio',
+      ready: Boolean(checks.practicasLaboratorio),
+      detail: !hasPracticeChoice
+        ? 'Indica si este laboratorio ofrecerá prácticas.'
+        : counters.tienePracticas
+          ? `${Number(counters.practicasActivas || 0)} práctica(s) activa(s) configurada(s).`
+          : 'El laboratorio se configuró sin prácticas.',
+      extraDetail: 'Este paso cuenta para completar la activación del laboratorio.',
+      pendingDetail: !checks.horarioLaboratorio
+        ? 'Completa primero el horario para habilitar esta decisión.'
+        : !hasPracticeChoice
+          ? 'Seleccionar si el laboratorio tendrá prácticas.'
+          : counters.tienePracticas && !checks.practicasLaboratorio
+            ? 'Configurar al menos una práctica activa.'
+            : 'Sin tareas pendientes.',
+      actionHref:
+        checks.horarioLaboratorio && counters.tienePracticas && !checks.practicasLaboratorio
+          ? practicesHref
+          : '',
+      actionLabel: 'Configurar prácticas',
+      showPracticeChoice: Boolean(checks.horarioLaboratorio) && !laboratorio?.loanActivated,
+      practiceChoice: hasPracticeChoice ? String(counters.tienePracticas) : '',
+      practiceChoiceAction: `/milab/prestamos/activacion/laboratorios/${encodedUalId}/practicas`,
     },
   ];
 }
@@ -4745,11 +6960,15 @@ function buildActivationWizardSteps(laboratorio) {
       title: 'Activar y parametrizar préstamos',
       description:
         'Con inventario oficial y complementario aprobados, configura salas, horarios y reglas para iniciar préstamos.',
-      statusLabel: laboratorio?.canActivateLoans ? 'Listo para activar' : 'Pendiente',
-      done: laboratorio?.canActivateLoans || false,
+      statusLabel: laboratorio?.loanActivated
+        ? 'Activado'
+        : laboratorio?.canActivateLoans
+          ? 'Listo para activar'
+          : 'Pendiente',
+      done: laboratorio?.loanActivated || false,
       blocked: !canProceedToLoans,
       actionHref: laboratorio?.canActivateLoans
-        ? `/milab/prestamos/coordinador/practicas/config?ual_id=${encodeURIComponent(String(ualId))}`
+        ? `/milab/prestamos/activacion/laboratorios/${encodeURIComponent(String(ualId))}`
         : salasBaseHref,
       actionLabel: laboratorio?.nextStep?.title || 'Continuar configuración',
     },
@@ -4757,6 +6976,7 @@ function buildActivationWizardSteps(laboratorio) {
 }
 
 async function fetchLaboratoryActivationOverview(req, options = {}) {
+  await ensureAcademicPracticeSchema();
   const selectedUalId = Number.parseInt(String(options.ualId || ''), 10);
   const scope = await resolveLoanManagementScope(req);
   const params = [];
@@ -4767,7 +6987,10 @@ async function fetchLaboratoryActivationOverview(req, options = {}) {
       params.push(scope.facultyIds);
       whereParts.push(`u.facultad_id = ANY($${params.length}::int[])`);
     }
-    if (scope.restrictToLaboratories && scope.laboratoryNames.length) {
+    if (scope.restrictToLaboratories && scope.ualIds?.length) {
+      params.push(scope.ualIds);
+      whereParts.push(`u.ual_id = ANY($${params.length}::int[])`);
+    } else if (scope.restrictToLaboratories && scope.laboratoryNames.length) {
       params.push(scope.laboratoryNames.map((name) => String(name || '').toUpperCase()));
       whereParts.push(`UPPER(u.nombre) = ANY($${params.length}::text[])`);
     }
@@ -4788,14 +7011,19 @@ async function fetchLaboratoryActivationOverview(req, options = {}) {
         SELECT
           u.ual_id,
           u.nombre AS laboratorio,
-          f.nombre AS facultad
+          CASE WHEN unidad.padre_id IS NULL THEN NULL ELSE unidad.nombre END AS dependencia,
+          COALESCE(facultad.nombre, unidad.nombre) AS facultad
         FROM ual u
-        JOIN dependencia_facultad f ON f.dependencia_facultad_id = u.facultad_id
+        JOIN dependencia_facultad unidad
+          ON unidad.dependencia_facultad_id = u.facultad_id
+        LEFT JOIN dependencia_facultad facultad
+          ON facultad.dependencia_facultad_id = unidad.padre_id
         WHERE ${whereParts.join(' AND ')}
       )
       SELECT
         labs.ual_id,
         labs.laboratorio,
+        labs.dependencia,
         labs.facultad,
         inv.estado_oficial,
         inv.oficial_sin_inventario,
@@ -4804,13 +7032,20 @@ async function fetchLaboratoryActivationOverview(req, options = {}) {
         inv.estado_reactivo,
         inv.reactivo_sin_inventario,
         COALESCE(salas.total_salas_activas, 0) AS total_salas_activas,
+        COALESCE(salas.sala_referencia_id, 0) AS sala_referencia_id,
         COALESCE(horarios.total_horarios_activos, 0) AS total_horarios_activos,
         COALESCE(equipos.total_equipos_listos, 0) AS total_equipos_listos,
         COALESCE(inventarios.aprobados_oficial, 0) AS aprobados_oficial,
         COALESCE(inventarios.aprobados_complementario, 0) AS aprobados_complementario,
         COALESCE(inventarios.aprobados_reactivo, 0) AS aprobados_reactivo,
         COALESCE(cargas.total_cargas_recientes, 0) AS total_cargas_recientes,
-        COALESCE(cargas.cargas_atencion, 0) AS cargas_atencion
+        COALESCE(cargas.cargas_atencion, 0) AS cargas_atencion,
+        config_ual.tiene_bancos AS ual_tiene_bancos,
+        config_ual.cantidad_bancos AS ual_cantidad_bancos,
+        config_ual.capacidad_por_banco AS ual_capacidad_por_banco,
+        activation.estado_activacion,
+        activation.configuracion_json AS activacion_configuracion_json,
+        COALESCE(practicas.total_practicas_activas, 0) AS total_practicas_activas
       FROM labs
       LEFT JOIN LATERAL (
         SELECT
@@ -4824,10 +7059,11 @@ async function fetchLaboratoryActivationOverview(req, options = {}) {
         WHERE ual_id = labs.ual_id
       ) inv ON TRUE
       LEFT JOIN LATERAL (
-        SELECT COUNT(*)::int AS total_salas_activas
+        SELECT
+          COUNT(*) FILTER (WHERE s.activo = TRUE)::int AS total_salas_activas,
+          MIN(s.id) FILTER (WHERE s.activo = TRUE)::int AS sala_referencia_id
         FROM sala s
         WHERE s.ual_id = labs.ual_id
-          AND s.activo = TRUE
       ) salas ON TRUE
       LEFT JOIN LATERAL (
         SELECT COUNT(*)::int AS total_horarios_activos
@@ -4884,6 +7120,28 @@ async function fetchLaboratoryActivationOverview(req, options = {}) {
         FROM inventario_carga c
         WHERE c.ual_id = labs.ual_id
       ) cargas ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT
+          puc.tiene_bancos,
+          puc.cantidad_bancos,
+          puc.capacidad_por_banco
+        FROM prestamo_ual_configuracion puc
+        WHERE puc.ual_id = labs.ual_id
+        LIMIT 1
+      ) config_ual ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT estado_activacion, configuracion_json
+        FROM prestamo_activacion_laboratorio
+        WHERE ual_id = labs.ual_id
+        LIMIT 1
+      ) activation ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT COUNT(*)::int AS total_practicas_activas
+        FROM practica p
+        WHERE p.ual_id = labs.ual_id
+          AND p.activo = TRUE
+          AND p.estado = 'activa'
+      ) practicas ON TRUE
       ORDER BY labs.facultad ASC, labs.laboratorio ASC
     `,
     params
@@ -5239,6 +7497,45 @@ function resolveReportDateRange(query = {}) {
   };
 }
 
+function isValidCalendarDateOnly(value) {
+  if (!isValidDateOnly(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function resolveStaffActivityReportRange(query = {}) {
+  const defaultFechaFin = getCurrentDateKey();
+  const defaultFechaInicio = `${defaultFechaFin.slice(0, 7)}-01`;
+  if (toBoolean(query.todo_historico)) {
+    return {
+      fechaInicio: null,
+      fechaFin: null,
+      isValid: true,
+      todoHistorico: true,
+      defaultFechaInicio,
+      defaultFechaFin,
+      label: 'Todo el histórico',
+    };
+  }
+
+  const fechaInicio = sanitizeDateOnly(query.actividad_desde) || defaultFechaInicio;
+  const fechaFin = sanitizeDateOnly(query.actividad_hasta) || defaultFechaFin;
+  const isValid =
+    isValidCalendarDateOnly(fechaInicio) &&
+    isValidCalendarDateOnly(fechaFin) &&
+    fechaInicio <= fechaFin;
+
+  return {
+    fechaInicio,
+    fechaFin,
+    isValid,
+    todoHistorico: false,
+    defaultFechaInicio,
+    defaultFechaFin,
+    label: isValid ? `${fechaInicio} a ${fechaFin}` : '',
+  };
+}
+
 const PRACTICAS_FORMATOS = {
   PL_REGLAMENTO_GENERAL: {
     tituloComprobante: 'COMPROBANTE DE RESERVA - PRACTICA LIBRE',
@@ -5366,13 +7663,31 @@ function getMilabAppUrlFromRequest(req) {
 }
 
 function buildByRequestLoanPath(laboratorio) {
-  const params = new URLSearchParams({
-    facultad: sanitizeText(laboratorio?.facultad),
-    laboratorio: sanitizeText(laboratorio?.laboratorio),
-    auto_consultar: '1',
-    origen: 'by_request',
-  });
-  return `/prestamos/solicitar?${params.toString()}`;
+  const ualCode = encodePublicUalCode(laboratorio?.ualId);
+  const params = new URLSearchParams({ origen: 'by_request' });
+  if (ualCode) {
+    params.set('ual', ualCode);
+  } else {
+    params.set('facultad', sanitizeText(laboratorio?.facultad));
+    params.set('laboratorio', sanitizeText(laboratorio?.laboratorio));
+  }
+  return `/prestamos?${params.toString()}`;
+}
+
+function encodePublicUalCode(ualId) {
+  const id = Number(ualId);
+  return Number.isSafeInteger(id) && id > 0 ? `UAL-${id.toString(36).toUpperCase()}` : '';
+}
+
+function decodePublicUalCode(value) {
+  const code = String(value || '')
+    .trim()
+    .toUpperCase();
+  const match = /^UAL-([0-9A-Z]+)$/.exec(code);
+  if (!match) return null;
+
+  const id = Number.parseInt(match[1], 36);
+  return Number.isSafeInteger(id) && id > 0 && encodePublicUalCode(id) === code ? id : null;
 }
 
 async function fetchUserNotificationProfile(userId) {
@@ -6447,14 +8762,16 @@ async function fetchLoanDocumentRecord(req, loanId) {
           sp.fecha_inicio,
           sp.fecha_fin,
           sp.justificacion_academica,
+          sp.ambito_prestamo,
           sp.categoria_practica,
           sp.estado,
-          sp.firma_digital,
+          sp.formato_payload,
+          BTRIM(COALESCE(sp.firma_digital, '')) <> '' AS reglamento_firmado,
           sp.fecha_firma,
           sp.fecha_creacion,
           e.codigo AS equipo_codigo,
           e.nombre AS equipo_nombre,
-          e.laboratorio,
+          COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio') AS laboratorio,
           COALESCE(e.facultad, f.nombre) AS facultad,
           u.nombre AS usuario_nombre,
           u.codigo AS usuario_codigo,
@@ -6468,14 +8785,15 @@ async function fetchLoanDocumentRecord(req, loanId) {
           ee.condicion_devolucion,
           ee.firma_digital AS entrega_firma_digital
         FROM solicitud_prestamo sp
-        JOIN equipo_catalogo e
+        LEFT JOIN equipo_catalogo e
           ON e.id = sp.equipo_id
         JOIN usuario u
           ON u.id = sp.usuario_id
         LEFT JOIN entrega_equipo ee
           ON ee.solicitud_prestamo_id = sp.id
         LEFT JOIN ual ul
-          ON UPPER(ul.nombre) = UPPER(e.laboratorio)
+          ON ul.ual_id = NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int
+          OR UPPER(ul.nombre) = UPPER(e.laboratorio)
         LEFT JOIN dependencia_facultad f
           ON f.dependencia_facultad_id = ul.facultad_id
         LEFT JOIN LATERAL (
@@ -6514,7 +8832,11 @@ async function fetchLoanDocumentRecord(req, loanId) {
 
   const params = [loanId];
   const scopeClause = buildFacultyIdScopeClause('f.dependencia_facultad_id', scope, params);
-  const laboratoryClause = buildLaboratoryNameScopeClause('e.laboratorio', scope, params);
+  const laboratoryClause = buildLaboratoryNameScopeClause(
+    "COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio')",
+    scope,
+    params
+  );
   const result = await pool.query(
     `
       SELECT
@@ -6523,8 +8845,10 @@ async function fetchLoanDocumentRecord(req, loanId) {
         sp.fecha_inicio,
         sp.fecha_fin,
         sp.justificacion_academica,
+        sp.ambito_prestamo,
         sp.categoria_practica,
         sp.estado,
+        sp.formato_payload,
         sp.firma_digital,
         sp.fecha_firma,
         sp.firma_digital,
@@ -6532,7 +8856,7 @@ async function fetchLoanDocumentRecord(req, loanId) {
         sp.fecha_creacion,
         e.codigo AS equipo_codigo,
         e.nombre AS equipo_nombre,
-        e.laboratorio,
+        COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio') AS laboratorio,
         COALESCE(e.facultad, f.nombre) AS facultad,
         u.nombre AS usuario_nombre,
         u.codigo AS usuario_codigo,
@@ -6546,14 +8870,15 @@ async function fetchLoanDocumentRecord(req, loanId) {
         ee.condicion_devolucion,
         ee.firma_digital AS entrega_firma_digital
       FROM solicitud_prestamo sp
-      JOIN equipo_catalogo e
+      LEFT JOIN equipo_catalogo e
         ON e.id = sp.equipo_id
       JOIN usuario u
         ON u.id = sp.usuario_id
       LEFT JOIN entrega_equipo ee
         ON ee.solicitud_prestamo_id = sp.id
       LEFT JOIN ual ul
-        ON UPPER(ul.nombre) = UPPER(e.laboratorio)
+        ON ul.ual_id = NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int
+        OR UPPER(ul.nombre) = UPPER(e.laboratorio)
       LEFT JOIN dependencia_facultad f
         ON f.dependencia_facultad_id = ul.facultad_id
       LEFT JOIN LATERAL (
@@ -6726,12 +9051,32 @@ async function fetchPracticeDocumentRecord(req, reservationId) {
 }
 
 function sendLoanComprobantePdf(res, loan) {
+  const solicitudGrupo = loan.solicitud_grupo || null;
+  const isPendingDeferredSchedule =
+    ['interno', 'externo'].includes(solicitudGrupo?.tipo) &&
+    solicitudGrupo.horario?.pendienteAsignacion;
+  const modeData = parseLoanModeAndJustification(loan.justificacion_academica);
+  const modeLabel =
+    solicitudGrupo?.tipo === 'interno' || solicitudGrupo?.tipo === 'externo'
+      ? `Prestamo de equipos ${solicitudGrupo.tipo}`
+      : loan.tipo_prestamo_label ||
+        resolveLoanModeLabel(loan.tipo_prestamo || modeData.tipo_prestamo);
   const doc = new PDFDocument({ margin: 50 });
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `inline; filename="Comprobante_Prestamo_${loan.id}.pdf"`);
+  res.setHeader(
+    'Content-Disposition',
+    `inline; filename="${solicitudGrupo ? 'Formato_Solicitud' : 'Comprobante'}_Prestamo_${loan.id}.pdf"`
+  );
   doc.pipe(res);
 
-  drawLegacyTemplateHeader(doc, 'COMPROBANTE DE PRESTAMO DE EQUIPO');
+  drawLegacyTemplateHeader(
+    doc,
+    solicitudGrupo?.tipo === 'externo'
+      ? 'FORMATO DE SOLICITUD DE PRESTAMO EXTERNO DE EQUIPOS'
+      : solicitudGrupo
+        ? 'FORMATO DE SOLICITUD DE PRESTAMO DE EQUIPOS'
+        : 'COMPROBANTE DE PRESTAMO DE EQUIPO'
+  );
 
   try {
     doc.font(PDF_FONT_REGULAR);
@@ -6753,6 +9098,16 @@ function sendLoanComprobantePdf(res, loan) {
   doc.text(`Nombre: ${loan.usuario_nombre || '-'}`);
   doc.text(`Codigo: ${loan.usuario_codigo || '-'}`);
   doc.text(`Documento: ${loan.usuario_documento || '-'}`);
+  if (solicitudGrupo?.tipo === 'externo') {
+    const contacto = solicitudGrupo.contactoExterno || {};
+    doc.text(`Correo personal: ${contacto.correoPersonal || '-'}`);
+    doc.text(`Direccion: ${contacto.direccion || '-'}`);
+    doc.text(`Barrio: ${contacto.barrio || '-'}`);
+    doc.text(`Celular: ${contacto.celular || '-'}`);
+  }
+  if (solicitudGrupo?.codigo) {
+    doc.text(`Codigo de reserva: ${solicitudGrupo.codigo}`);
+  }
   doc.moveDown();
 
   try {
@@ -6760,14 +9115,47 @@ function sendLoanComprobantePdf(res, loan) {
   } catch {
     // Keep PDF generation working even if the custom font is unavailable.
   }
-  doc.text('Informacion del Equipo:');
+  doc.text(solicitudGrupo ? 'Equipos solicitados:' : 'Informacion del Equipo:');
   try {
     doc.font(PDF_FONT_REGULAR);
   } catch {
     // Keep PDF generation working even if the custom font is unavailable.
   }
-  doc.text(`Equipo: ${loan.equipo_nombre || '-'}`);
-  doc.text(`Codigo Inventario: ${loan.equipo_codigo || '-'}`);
+  if (solicitudGrupo) {
+    (solicitudGrupo.equipos || []).forEach((equipo) => {
+      doc.text(`- ${equipo.nombre || 'Equipo'}${equipo.codigo ? ` (${equipo.codigo})` : ''}`);
+    });
+    if (solicitudGrupo.complementarios?.length) {
+      doc.moveDown(0.5);
+      doc.text('Inventario complementario solicitado (una unidad por elemento):');
+      solicitudGrupo.complementarios.forEach((elemento) => {
+        doc.text(
+          `- ${elemento.nombre || 'Elemento'}${elemento.codigo ? ` (${elemento.codigo})` : ''}`
+        );
+      });
+    }
+    doc.moveDown(0.5);
+    if (['interno', 'externo'].includes(solicitudGrupo.tipo)) {
+      if (isPendingDeferredSchedule) {
+        doc.text('Horario: pendiente de asignación por el laboratorista');
+      } else {
+        doc.text(`Fecha de uso: ${solicitudGrupo.horario?.fecha || '-'}`);
+        doc.text(
+          `Horario: ${solicitudGrupo.horario?.horaInicio || '-'} - ${solicitudGrupo.horario?.horaFin || '-'}`
+        );
+      }
+      if (solicitudGrupo.tipo === 'externo') {
+        doc.text('Lugar de uso: Fuera de la Universidad Distrital');
+      }
+    } else {
+      doc.text(`Asignatura: ${solicitudGrupo.clase?.asignatura || 'Clase programada'}`);
+      doc.text(`Docente: ${solicitudGrupo.clase?.docente || '-'}`);
+      doc.text(`Sala: ${solicitudGrupo.clase?.sala || '-'}`);
+    }
+  } else {
+    doc.text(`Equipo: ${loan.equipo_nombre || '-'}`);
+    doc.text(`Codigo Inventario: ${loan.equipo_codigo || '-'}`);
+  }
   doc.moveDown();
 
   try {
@@ -6781,9 +9169,17 @@ function sendLoanComprobantePdf(res, loan) {
   } catch {
     // Keep PDF generation working even if the custom font is unavailable.
   }
-  doc.text(`Fecha Inicio: ${formatPdfDateTime(loan.fecha_inicio)}`);
-  doc.text(`Fecha Fin (Devolucion): ${formatPdfDateTime(loan.fecha_fin)}`);
-  doc.text(`Modalidad: ${loan.tipo_prestamo_label || resolveLoanModeLabel(loan.tipo_prestamo)}`);
+  doc.text(
+    `Fecha Inicio: ${isPendingDeferredSchedule ? 'Pendiente de asignacion' : formatPdfDateTime(loan.fecha_inicio)}`
+  );
+  doc.text(
+    `Fecha Fin (Devolucion): ${isPendingDeferredSchedule ? 'Pendiente de asignacion' : formatPdfDateTime(loan.fecha_fin)}`
+  );
+  doc.text(`Modalidad: ${modeLabel}`);
+  doc.text(`Estado: ${loan.estado || '-'}`);
+  if (solicitudGrupo) {
+    doc.text(`Reglamento aceptado: ${solicitudGrupo.reglamentoAceptado ? 'Si' : 'No'}`);
+  }
   doc.text(`Justificacion: ${loan.justificacion_academica || '-'}`);
   doc.moveDown(2);
 
@@ -6795,7 +9191,11 @@ function sendLoanComprobantePdf(res, loan) {
   doc
     .fontSize(10)
     .text(
-      'Declaro que recibo el equipo descrito en perfectas condiciones de funcionamiento y me hago responsable por su cuidado y devolucion en la fecha establecida. Acepto el reglamento de prestamos de laboratorio.',
+      solicitudGrupo?.tipo === 'externo' && ['pendiente', 'en_cola'].includes(loan.estado)
+        ? 'Declaro que los equipos relacionados serán retirados temporalmente de la Universidad Distrital para el uso autorizado indicado en la solicitud. Me comprometo a custodiar los elementos y devolverlos en el horario aprobado, junto con los documentos de autorización externa exigidos por la Universidad.'
+        : solicitudGrupo && ['pendiente', 'en_cola'].includes(loan.estado)
+          ? 'Declaro que la informacion y los elementos solicitados son correctos. Acepto el reglamento de prestamos de laboratorio; la entrega de los equipos queda sujeta a la aprobacion del laboratorista.'
+          : 'Declaro que recibo el equipo descrito en perfectas condiciones de funcionamiento y me hago responsable por su cuidado y devolucion en la fecha establecida. Acepto el reglamento de prestamos de laboratorio.',
       { align: 'justify' }
     );
   doc.moveDown(2);
@@ -6913,6 +9313,11 @@ function sendLoanGeneralReglamentoPdf(res) {
 }
 
 function sendPracticeComprobantePdf(res, reservation) {
+  const solicitudLibre = reservation.detalle_practica_json?.solicitud_libre;
+  const gestionPractica = reservation.detalle_practica_json?.gestion_practica;
+  const modalidadLibre = solicitudLibre?.modalidad || reservation.modalidad_libre || 'No aplica';
+  const bancoAsignado = gestionPractica?.banco || solicitudLibre?.banco;
+  const equiposEntregados = gestionPractica?.asistencia?.equipos_entregados || [];
   const formato = getPracticePdfFormat(reservation.formato_aplicado);
   const doc = new PDFDocument({ margin: 50 });
   res.setHeader('Content-Type', 'application/pdf');
@@ -6938,7 +9343,17 @@ function sendPracticeComprobantePdf(res, reservation) {
     `Estado: ${reservation.estado || '-'}`,
     `Tipo de practica: ${reservation.tipo_practica || '-'}`,
     `Categoria: ${reservation.categoria_practica || '-'}`,
-    `Modalidad libre: ${reservation.modalidad_libre || 'No aplica'}`,
+    `Modalidad libre: ${modalidadLibre}`,
+    `Estudiantes participantes: ${
+      (solicitudLibre?.estudiantes || [])
+        .map((student) => student.nombre + (student.codigo ? ` (${student.codigo})` : ''))
+        .join(', ') || 'No aplica'
+    }`,
+    `Equipos solicitados: ${
+      (solicitudLibre?.equipos || []).map((equipment) => equipment.nombre).join(', ') || 'No aplica'
+    }`,
+    `Banco asignado: ${bancoAsignado?.numero ? `Banco ${bancoAsignado.numero}` : 'No aplica'}`,
+    `Equipos entregados: ${equiposEntregados.map((equipment) => equipment.nombre).join(', ') || 'No registrado'}`,
     `Facultad: ${reservation.facultad || '-'}`,
     `Laboratorio: ${reservation.laboratorio || '-'}`,
     `Sala: ${reservation.sala_nombre || 'Sin sala asignada'}`,
@@ -7414,7 +9829,7 @@ async function fetchManagedLoanRequest(id, scope, executor = pool) {
   }
 
   const laboratoryCondition = buildLaboratoryNameScopeClause(
-    'COALESCE(e.laboratorio, rp.laboratorio)',
+    "COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio')",
     scope,
     params
   );
@@ -7425,23 +9840,28 @@ async function fetchManagedLoanRequest(id, scope, executor = pool) {
         sp.id,
         sp.usuario_id,
         sp.equipo_id,
+        sp.formato_payload,
         sp.fecha_inicio,
         sp.fecha_fin,
         sp.justificacion_academica,
         sp.categoria_practica,
+        sp.firma_digital,
         sp.estado,
         sp.tipo_aprobacion,
         sp.motivo_rechazo,
+        sp.formato_payload,
         e.codigo AS equipo_codigo,
         e.nombre AS equipo_nombre,
-        e.laboratorio,
+        COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio') AS laboratorio,
+        COALESCE(u.ual_id, NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int) AS laboratorio_ual_id,
         COALESCE(e.facultad, f.nombre) AS facultad,
         f.dependencia_facultad_id AS facultad_id
       FROM solicitud_prestamo sp
-      JOIN equipo_catalogo e
+      LEFT JOIN equipo_catalogo e
         ON e.id = sp.equipo_id
       LEFT JOIN ual u
-        ON UPPER(u.nombre) = UPPER(e.laboratorio)
+        ON u.ual_id = NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int
+        OR UPPER(u.nombre) = UPPER(e.laboratorio)
       LEFT JOIN dependencia_facultad f
         ON f.dependencia_facultad_id = u.facultad_id
       WHERE sp.id = $1
@@ -7452,7 +9872,55 @@ async function fetchManagedLoanRequest(id, scope, executor = pool) {
     params
   );
 
-  return result.rows[0] || null;
+  const record = result.rows[0] || null;
+  if (!record) return null;
+  const formatPayload = sanitizeJsonObject(record.formato_payload) || {};
+  return {
+    ...record,
+    solicitud_grupo:
+      formatPayload.solicitudGrupo && typeof formatPayload.solicitudGrupo === 'object'
+        ? formatPayload.solicitudGrupo
+        : null,
+  };
+}
+
+async function fetchManagedGroupedLoanRequests(group, request, scope, executor) {
+  const params = [group.id, request.usuario_id];
+  const facultyCondition = scope?.unrestricted
+    ? ''
+    : buildFacultyIdScopeClause('f.dependencia_facultad_id', scope, params);
+  const laboratoryCondition = buildLaboratoryNameScopeClause(
+    "COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio')",
+    scope,
+    params
+  );
+  const result = await executor.query(
+    `
+      SELECT
+        sp.id,
+        sp.usuario_id,
+        sp.equipo_id,
+        sp.formato_payload,
+        sp.fecha_inicio,
+        sp.fecha_fin,
+        sp.estado,
+        e.nombre AS equipo_nombre
+      FROM solicitud_prestamo sp
+      LEFT JOIN equipo_catalogo e ON e.id = sp.equipo_id
+      LEFT JOIN ual u
+        ON u.ual_id = NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int
+        OR UPPER(u.nombre) = UPPER(e.laboratorio)
+      LEFT JOIN dependencia_facultad f ON f.dependencia_facultad_id = u.facultad_id
+      WHERE sp.usuario_id = $2
+        AND sp.formato_payload->'solicitudGrupo'->>'id' = $1
+        ${facultyCondition}
+        ${laboratoryCondition}
+      ORDER BY sp.id ASC
+      FOR UPDATE OF sp
+    `,
+    params
+  );
+  return result.rows || [];
 }
 
 async function fetchManagedDeliveryLoanRequest(id, scope, executor = pool) {
@@ -7469,7 +9937,7 @@ async function fetchManagedDeliveryLoanRequest(id, scope, executor = pool) {
   }
 
   const laboratoryCondition = buildLaboratoryNameScopeClause(
-    'COALESCE(e.laboratorio, rp.laboratorio)',
+    "COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio')",
     scope,
     params
   );
@@ -7480,6 +9948,7 @@ async function fetchManagedDeliveryLoanRequest(id, scope, executor = pool) {
         sp.id,
         sp.usuario_id,
         sp.equipo_id,
+        sp.formato_payload,
         sp.fecha_inicio,
         sp.fecha_fin,
         sp.justificacion_academica,
@@ -7489,8 +9958,11 @@ async function fetchManagedDeliveryLoanRequest(id, scope, executor = pool) {
         sp.firma_digital,
         e.codigo AS equipo_codigo,
         e.nombre AS equipo_nombre,
-        e.laboratorio,
+        COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio') AS laboratorio,
+        COALESCE(u.ual_id, NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int) AS laboratorio_ual_id,
         e.estado AS equipo_estado,
+        e.inventario_id,
+        inv.tipo_inventario,
         EXISTS (
           SELECT 1
           FROM incidencia i
@@ -7507,12 +9979,15 @@ async function fetchManagedDeliveryLoanRequest(id, scope, executor = pool) {
         ee.condicion_devolucion,
         ee.lista_componentes
       FROM solicitud_prestamo sp
-      JOIN equipo_catalogo e
+      LEFT JOIN equipo_catalogo e
         ON e.id = sp.equipo_id
+      LEFT JOIN inventario inv
+        ON inv.id = COALESCE(e.inventario_id, NULLIF(sp.formato_payload->'solicitudGrupo'->'complementarios'->0->>'id', '')::int)
       LEFT JOIN entrega_equipo ee
         ON ee.solicitud_prestamo_id = sp.id
       LEFT JOIN ual u
-        ON UPPER(u.nombre) = UPPER(e.laboratorio)
+        ON u.ual_id = NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int
+        OR UPPER(u.nombre) = UPPER(e.laboratorio)
       LEFT JOIN dependencia_facultad f
         ON f.dependencia_facultad_id = u.facultad_id
       WHERE sp.id = $1
@@ -7637,6 +10112,7 @@ async function fetchManagedPracticeReservation(id, scope) {
         rp.tipo_practica,
         rp.categoria_practica,
         rp.modalidad_libre,
+        rp.detalle_practica_json,
         rp.estado,
         rp.justificacion,
         rp.formato_archivo,
@@ -7649,6 +10125,7 @@ async function fetchManagedPracticeReservation(id, scope) {
         END AS formato_aplicado,
         s.nombre AS sala_nombre,
         s.capacidad AS sala_capacidad,
+        s.ual_id,
         u.nombre AS usuario_nombre,
         u.documento AS usuario_documento,
         u.correo AS usuario_correo,
@@ -7671,18 +10148,73 @@ async function fetchManagedPracticeReservation(id, scope) {
   return result.rows[0] || null;
 }
 
+function getPracticeAttendanceEquipmentItems(reservation) {
+  const details = sanitizeJsonObject(reservation?.detalle_practica_json) || {};
+  const freePracticeItems = details.solicitud_libre?.equipos;
+
+  if (Array.isArray(freePracticeItems)) {
+    return freePracticeItems
+      .map((equipment) => {
+        const type = sanitizeText(equipment?.tipo);
+        const id = String(equipment?.id || '').trim();
+        const name = sanitizeText(equipment?.nombre);
+        if (!type || !/^\d+$/.test(id) || !name) return null;
+        return {
+          key: `${type}:${id}`,
+          tipo: type,
+          id: Number(id),
+          nombre: name,
+        };
+      })
+      .filter(Boolean);
+  }
+
+  const academicItems = Array.isArray(details.equipos) ? details.equipos : [];
+  return academicItems
+    .map((name, index) => {
+      const cleanName = sanitizeText(name);
+      return cleanName
+        ? {
+            key: `practica:${index}`,
+            tipo: 'practica',
+            id: index,
+            nombre: cleanName,
+          }
+        : null;
+    })
+    .filter(Boolean);
+}
+
 async function resolveManagedUal(payload, scope) {
-  if (!scope?.unrestricted && (!scope?.facultyIds || !scope.facultyIds.length)) {
+  const facultyIds = Array.isArray(scope?.facultyIds) ? scope.facultyIds : [];
+  const ualIds = Array.isArray(scope?.ualIds) ? scope.ualIds : [];
+
+  if (
+    !scope?.unrestricted &&
+    !facultyIds.length &&
+    !(scope?.restrictToLaboratories && ualIds.length)
+  ) {
     return null;
   }
 
   const params = [payload.facultad, payload.laboratorio];
-  const facultyCondition = scope?.unrestricted
-    ? ''
-    : 'AND f.dependencia_facultad_id = ANY($3::int[])';
+  const scopeConditions = [];
 
-  if (!scope?.unrestricted) {
-    params.push(scope.facultyIds);
+  if (!scope?.unrestricted && facultyIds.length) {
+    params.push(facultyIds);
+    scopeConditions.push(`f.dependencia_facultad_id = ANY($${params.length}::int[])`);
+  }
+
+  if (!scope?.unrestricted && scope?.restrictToLaboratories) {
+    if (ualIds.length) {
+      params.push(ualIds);
+      scopeConditions.push(`u.ual_id = ANY($${params.length}::int[])`);
+    } else if (Array.isArray(scope.laboratoryNames) && scope.laboratoryNames.length) {
+      params.push(scope.laboratoryNames);
+      scopeConditions.push(`UPPER(u.nombre) = ANY($${params.length}::text[])`);
+    } else {
+      return null;
+    }
   }
 
   const result = await pool.query(
@@ -7692,7 +10224,7 @@ async function resolveManagedUal(payload, scope) {
       JOIN dependencia_facultad f ON f.dependencia_facultad_id = u.facultad_id
       WHERE UPPER(f.nombre) = UPPER($1::text)
         AND UPPER(u.nombre) = UPPER($2::text)
-        ${facultyCondition}
+        ${scopeConditions.map((condition) => `AND ${condition}`).join('\n        ')}
       LIMIT 1
     `,
     params
@@ -7706,25 +10238,35 @@ async function fetchManagedUalById(ualId, scope) {
     return null;
   }
 
-  if (!scope?.unrestricted && (!scope?.facultyIds || !scope.facultyIds.length)) {
+  const facultyIds = Array.isArray(scope?.facultyIds) ? scope.facultyIds : [];
+  const ualIds = Array.isArray(scope?.ualIds) ? scope.ualIds : [];
+
+  if (
+    !scope?.unrestricted &&
+    !facultyIds.length &&
+    !(scope?.restrictToLaboratories && ualIds.length)
+  ) {
     return null;
   }
 
   const params = [Number(ualId)];
   const whereParts = ['u.ual_id = $1'];
 
-  if (!scope.unrestricted) {
-    params.push(scope.facultyIds);
+  if (!scope.unrestricted && facultyIds.length) {
+    params.push(facultyIds);
     whereParts.push(`f.dependencia_facultad_id = ANY($${params.length}::int[])`);
   }
 
-  if (
-    scope.restrictToLaboratories &&
-    Array.isArray(scope.laboratoryNames) &&
-    scope.laboratoryNames.length
-  ) {
-    params.push(scope.laboratoryNames);
-    whereParts.push(`UPPER(u.nombre) = ANY($${params.length}::text[])`);
+  if (scope.restrictToLaboratories) {
+    if (ualIds.length) {
+      params.push(ualIds);
+      whereParts.push(`u.ual_id = ANY($${params.length}::int[])`);
+    } else if (Array.isArray(scope.laboratoryNames) && scope.laboratoryNames.length) {
+      params.push(scope.laboratoryNames);
+      whereParts.push(`UPPER(u.nombre) = ANY($${params.length}::text[])`);
+    } else {
+      return null;
+    }
   }
 
   const result = await pool.query(
@@ -7775,6 +10317,7 @@ async function fetchPracticeRoomAvailability(payload, scope) {
     `
       SELECT
         s.id,
+        s.ual_id,
         s.nombre,
         s.tipo_espacio,
         s.capacidad,
@@ -7785,7 +10328,7 @@ async function fetchPracticeRoomAvailability(payload, scope) {
         s.formato_practica_libre,
         s.formato_practica_docente,
         hs.modalidad_libre,
-        COALESCE(occ.total_reservas, 0) AS total_reservas
+        COALESCE(occ.total_participantes, 0) AS total_participantes
       FROM sala s
       JOIN horario_sala hs
         ON hs.sala_id = s.id
@@ -7798,7 +10341,16 @@ async function fetchPracticeRoomAvailability(payload, scope) {
        AND hs.hora_inicio <= $4::time
        AND hs.hora_fin >= $5::time
       LEFT JOIN LATERAL (
-        SELECT COUNT(*)::int AS total_reservas
+        SELECT COALESCE(
+          SUM(
+            CASE
+              WHEN jsonb_typeof(rp.detalle_practica_json->'solicitud_libre'->'estudiantes') = 'array'
+                THEN jsonb_array_length(rp.detalle_practica_json->'solicitud_libre'->'estudiantes')
+              ELSE 1
+            END
+          ),
+          0
+        )::int AS total_participantes
         FROM reserva_practica rp
         WHERE rp.sala_id = s.id
           AND rp.estado IN ('pendiente', 'por_aprobacion', 'con_comentarios', 'aprobada', 'activa', 'iniciada')
@@ -7828,7 +10380,10 @@ async function fetchPracticeRoomAvailability(payload, scope) {
   return (result.rows || [])
     .map((row) => ({
       ...row,
-      cupos_disponibles: Math.max(0, Number(row.capacidad || 0) - Number(row.total_reservas || 0)),
+      cupos_disponibles: Math.max(
+        0,
+        Number(row.capacidad || 0) - Number(row.total_participantes || 0)
+      ),
       formato_requerido:
         payload.tipo_practica === 'docente'
           ? row.formato_practica_docente || 'DOC_PRACTICA_DOCENTE_SOLICITUD'
@@ -7861,6 +10416,7 @@ async function fetchPracticeRoomAvailabilityByDate(payload, scope) {
     `
       SELECT
         s.id,
+        s.ual_id,
         s.nombre,
         s.tipo_espacio,
         s.capacidad,
@@ -7924,7 +10480,12 @@ async function fetchPracticeRoomAvailabilityByDate(payload, scope) {
         SELECT
           rp.fecha_inicio::time AS hora_inicio,
           rp.fecha_fin::time AS hora_fin,
-          rp.tipo_practica
+          rp.tipo_practica,
+          CASE
+            WHEN jsonb_typeof(rp.detalle_practica_json->'solicitud_libre'->'estudiantes') = 'array'
+              THEN jsonb_array_length(rp.detalle_practica_json->'solicitud_libre'->'estudiantes')
+            ELSE 1
+          END AS total_participantes
         FROM reserva_practica rp
         WHERE rp.sala_id = $1
           AND rp.estado IN ('pendiente', 'por_aprobacion', 'con_comentarios', 'aprobada', 'activa', 'iniciada')
@@ -7952,6 +10513,10 @@ async function fetchPracticeRoomAvailabilityByDate(payload, scope) {
           const reservationEnd = String(reservation.hora_fin || '').slice(0, 5);
           return reservationStart < slotEnd && reservationEnd > slotStart;
         });
+        const overlappingParticipants = overlapping.reduce(
+          (total, reservation) => total + Number(reservation.total_participantes || 1),
+          0
+        );
 
         if (payload.tipo_practica === 'docente') {
           availableSlots.push({
@@ -7981,7 +10546,7 @@ async function fetchPracticeRoomAvailabilityByDate(payload, scope) {
         availableSlots.push({
           hora_inicio: slotStart,
           hora_fin: slotEnd,
-          cupos_disponibles: Math.max(0, roomCapacity - overlapping.length),
+          cupos_disponibles: Math.max(0, roomCapacity - overlappingParticipants),
           modalidad_libre: schedule.modalidad_libre || null,
         });
       }
@@ -8149,10 +10714,16 @@ async function fetchAffectedPracticeReservationsBySchedule(scheduleId, scope) {
 async function fetchPrestamoFacultades() {
   const result = await pool.query(
     `
-      SELECT DISTINCT nombre AS facultad
-      FROM dependencia_facultad
-      WHERE activo = TRUE
-      ORDER BY nombre ASC
+      SELECT DISTINCT f.nombre AS facultad
+      FROM ual u
+      JOIN dependencia_facultad f
+        ON f.dependencia_facultad_id = u.facultad_id
+      JOIN prestamo_activacion_laboratorio activacion
+        ON activacion.ual_id = u.ual_id
+       AND activacion.estado_activacion = TRUE
+      WHERE u.activo = TRUE
+        AND f.activo = TRUE
+      ORDER BY f.nombre ASC
     `
   );
 
@@ -8166,6 +10737,9 @@ async function fetchPrestamoLaboratorios(facultad) {
       FROM ual u
       JOIN dependencia_facultad f
         ON f.dependencia_facultad_id = u.facultad_id
+      JOIN prestamo_activacion_laboratorio activacion
+        ON activacion.ual_id = u.ual_id
+       AND activacion.estado_activacion = TRUE
       WHERE u.activo = TRUE
         AND f.activo = TRUE
         AND UPPER(f.nombre) = UPPER($1)
@@ -8177,56 +10751,365 @@ async function fetchPrestamoLaboratorios(facultad) {
   return result.rows || [];
 }
 
-async function fetchPrestamoEquipos(facultad, laboratorio) {
+async function fetchPrestamoEquipos(ualId) {
   const result = await pool.query(
     `
       SELECT
         e.id,
+        e.inventario_id,
         e.codigo,
         e.nombre,
         e.descripcion,
         e.categoria,
         e.laboratorio,
-        COALESCE(
-          e.facultad,
-          (
-            SELECT f.nombre
-            FROM ual u
-            JOIN dependencia_facultad f
-              ON f.dependencia_facultad_id = u.facultad_id
-            WHERE UPPER(u.nombre) = UPPER(e.laboratorio)
-            ORDER BY f.nombre ASC
-            LIMIT 1
-          )
-        ) AS facultad,
+        COALESCE(e.facultad, f.nombre) AS facultad,
         e.estado,
         e.ubicacion,
         e.ubicacion_prestamo,
         e.especificaciones
       FROM equipo_catalogo e
+      JOIN inventario i ON i.id = e.inventario_id
+      JOIN ual u ON u.ual_id = $1::integer
+      JOIN dependencia_facultad f
+        ON f.dependencia_facultad_id = u.facultad_id
+      JOIN prestamo_activacion_laboratorio activacion
+        ON activacion.ual_id = u.ual_id
+       AND activacion.estado_activacion = TRUE
       WHERE e.estado = 'disponible'
-        AND UPPER(
-          COALESCE(
-            e.facultad,
-            (
-              SELECT f.nombre
-              FROM ual u
-              JOIN dependencia_facultad f
-                ON f.dependencia_facultad_id = u.facultad_id
-              WHERE UPPER(u.nombre) = UPPER(e.laboratorio)
-              ORDER BY f.nombre ASC
-              LIMIT 1
-            ),
-            ''
+        AND i.activo = TRUE
+        AND i.estado_aprobacion = 'aprobado'
+        AND u.activo = TRUE
+        AND f.activo = TRUE
+        AND (
+        i.laboratorio_ual_id = u.ual_id
+        OR (
+          i.laboratorio_ual_id IS NULL
+          AND TRANSLATE(UPPER(BTRIM(COALESCE(e.laboratorio, ''))), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+              TRANSLATE(UPPER(BTRIM(u.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+          AND (
+            e.facultad IS NULL
+            OR TRANSLATE(UPPER(BTRIM(e.facultad)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+               TRANSLATE(UPPER(BTRIM(f.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
           )
-        ) = UPPER($1)
-        AND UPPER(COALESCE(e.laboratorio, '')) LIKE UPPER($2)
+        )
+        )
       ORDER BY e.nombre ASC
     `,
-    [facultad, `%${laboratorio}%`]
+    [ualId]
   );
 
   return result.rows || [];
+}
+
+function getCurrentLoanWeekRange(now = new Date()) {
+  const today = formatLocalDateKey(now);
+  const [year, month, day] = today.split('-').map(Number);
+  const monday = new Date(Date.UTC(year, month - 1, day));
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+  const sunday = new Date(monday);
+  sunday.setUTCDate(sunday.getUTCDate() + 13);
+  return {
+    today,
+    start: monday.toISOString().slice(0, 10),
+    end: sunday.toISOString().slice(0, 10),
+  };
+}
+
+async function fetchClassSchedulesForWeek(ualId) {
+  const range = getCurrentLoanWeekRange();
+  const columns = await fetchTableColumns('horario_sala');
+  const asignaturaSelect = columns.has('asignatura') ? 'hs.asignatura' : 'NULL::text AS asignatura';
+  const docenteSelect = columns.has('docente') ? 'hs.docente' : 'NULL::text AS docente';
+  const result = await pool.query(
+    `
+      WITH date_range AS (
+        SELECT $2::date AS range_start, $3::date AS range_end
+      ),
+      schedule_dates AS (
+        SELECT generate_series(range_start, range_end, INTERVAL '1 day')::date AS schedule_date
+        FROM date_range
+      )
+      SELECT
+        hs.id,
+        hs.sala_id,
+        s.nombre AS sala_nombre,
+        hs.dia_semana,
+        hs.fecha,
+        COALESCE(
+          hs.fecha,
+          schedule_dates.schedule_date
+        )::date AS fecha_clase,
+        hs.hora_inicio::text AS hora_inicio,
+        hs.hora_fin::text AS hora_fin,
+        ${asignaturaSelect},
+        ${docenteSelect}
+      FROM horario_sala hs
+      JOIN sala s ON s.id = hs.sala_id
+      LEFT JOIN schedule_dates ON (
+        hs.fecha IS NOT NULL AND hs.fecha = schedule_dates.schedule_date
+      ) OR (
+        hs.fecha IS NULL
+        AND hs.dia_semana = EXTRACT(DOW FROM schedule_dates.schedule_date)::int
+      )
+      WHERE s.ual_id = $1
+        AND s.activo = TRUE
+        AND hs.activo = TRUE
+        AND hs.tipo_practica = 'docente'
+        AND (
+          hs.fecha BETWEEN $2::date AND $3::date
+          OR hs.fecha IS NULL
+        )
+        AND (hs.fecha IS NOT NULL OR schedule_dates.schedule_date IS NOT NULL)
+        AND (
+          hs.fecha IS NOT NULL
+          OR NOT EXISTS (
+            SELECT 1
+            FROM horario_sala override
+            WHERE override.sala_id = hs.sala_id
+              AND override.fecha = schedule_dates.schedule_date
+              AND override.activo = FALSE
+          )
+        )
+      ORDER BY fecha_clase ASC, hs.hora_inicio ASC, s.nombre ASC
+    `,
+    [ualId, range.start, range.end]
+  );
+
+  const schedules = (result.rows || [])
+    .map((schedule) => ({
+      ...schedule,
+      fecha_clase:
+        typeof schedule.fecha_clase === 'string'
+          ? schedule.fecha_clase
+          : schedule.fecha_clase?.toISOString?.().slice(0, 10),
+      hora_inicio: String(schedule.hora_inicio || '').slice(0, 5),
+      hora_fin: String(schedule.hora_fin || '').slice(0, 5),
+    }))
+    .filter((schedule) => schedule.fecha_clase >= range.today);
+
+  return {
+    ...range,
+    schedules: mergeAdjacentClassScheduleBlocks(schedules),
+  };
+}
+
+function mergeAdjacentClassScheduleBlocks(schedules) {
+  const orderedSchedules = [...schedules].sort(
+    (left, right) =>
+      left.fecha_clase.localeCompare(right.fecha_clase) ||
+      Number(left.sala_id) - Number(right.sala_id) ||
+      String(left.asignatura || '')
+        .trim()
+        .localeCompare(String(right.asignatura || '').trim()) ||
+      String(left.docente || '')
+        .trim()
+        .localeCompare(String(right.docente || '').trim()) ||
+      left.hora_inicio.localeCompare(right.hora_inicio)
+  );
+  const mergedSchedules = [];
+
+  for (let index = 0; index < orderedSchedules.length; index += 1) {
+    const current = orderedSchedules[index];
+    const next = orderedSchedules[index + 1];
+    const currentStart = timeKeyToMinutes(current.hora_inicio);
+    const currentEnd = timeKeyToMinutes(current.hora_fin);
+    const nextStart = next ? timeKeyToMinutes(next.hora_inicio) : null;
+    const nextEnd = next ? timeKeyToMinutes(next.hora_fin) : null;
+    const currentSubject = String(current.asignatura || '')
+      .trim()
+      .toLocaleLowerCase();
+    const nextSubject = String(next?.asignatura || '')
+      .trim()
+      .toLocaleLowerCase();
+    const currentTeacher = String(current.docente || '')
+      .trim()
+      .toLocaleLowerCase();
+    const nextTeacher = String(next?.docente || '')
+      .trim()
+      .toLocaleLowerCase();
+    const sameClass =
+      next &&
+      current.fecha_clase === next.fecha_clase &&
+      Number(current.sala_id) === Number(next.sala_id) &&
+      (currentSubject || currentTeacher) &&
+      currentSubject === nextSubject &&
+      currentTeacher === nextTeacher;
+
+    if (
+      sameClass &&
+      currentStart !== null &&
+      currentEnd !== null &&
+      nextStart !== null &&
+      nextEnd !== null &&
+      currentEnd - currentStart === 60 &&
+      nextEnd - nextStart === 60 &&
+      currentEnd === nextStart
+    ) {
+      mergedSchedules.push({
+        ...current,
+        hora_fin: next.hora_fin,
+        horario_sala_ids: [Number(current.id), Number(next.id)],
+      });
+      index += 1;
+      continue;
+    }
+
+    mergedSchedules.push({
+      ...current,
+      horario_sala_ids: [Number(current.id)],
+    });
+  }
+
+  return mergedSchedules.sort(
+    (left, right) =>
+      left.fecha_clase.localeCompare(right.fecha_clase) ||
+      left.hora_inicio.localeCompare(right.hora_inicio) ||
+      String(left.sala_nombre || '').localeCompare(String(right.sala_nombre || ''))
+  );
+}
+
+async function fetchComplementaryLoanReferences(ualId, equipmentInventoryIds = []) {
+  const result = await pool.query(
+    `
+      SELECT
+        i.id,
+        i.nombre_bien AS nombre,
+        i.modo_control,
+        COALESCE(
+          NULLIF(i.atributos->>'codigoInterno', ''),
+          NULLIF(i.atributos->>'referencia', ''),
+          NULLIF(i.placa, ''),
+          NULLIF(i.serie, '')
+        ) AS codigo,
+        COALESCE((
+          SELECT SUM(ie.cantidad)
+          FROM inventario_existencia ie
+          WHERE ie.inventario_id = i.id
+            AND ie.ubicacion = 'EXISTENCIA'
+        ), 0) AS cantidad_disponible,
+        (
+          SELECT ie.unidad
+          FROM inventario_existencia ie
+          WHERE ie.inventario_id = i.id
+            AND ie.ubicacion = 'EXISTENCIA'
+          ORDER BY ie.id
+          LIMIT 1
+        ) AS unidad
+      FROM inventario i
+      JOIN ual u ON u.ual_id = $1
+      JOIN dependencia_facultad f
+        ON f.dependencia_facultad_id = u.facultad_id
+      WHERE (
+        i.laboratorio_ual_id = $1
+        OR (
+          i.laboratorio_ual_id IS NULL
+          AND TRANSLATE(
+            UPPER(BTRIM(COALESCE(i.atributos->>'laboratorioLegacy', ''))),
+            'ÁÉÍÓÚÜÑ',
+            'AEIOUUN'
+          ) = TRANSLATE(UPPER(BTRIM(u.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+          AND (
+            i.atributos->>'facultadLegacy' IS NULL
+            OR TRANSLATE(
+              UPPER(BTRIM(i.atributos->>'facultadLegacy')),
+              'ÁÉÍÓÚÜÑ',
+              'AEIOUUN'
+            ) = TRANSLATE(UPPER(BTRIM(f.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+          )
+        )
+      )
+        AND i.tipo_inventario = 'complementario'
+        AND i.estado_aprobacion = 'aprobado'
+        AND i.disponible_prestamo = TRUE
+        AND i.activo = TRUE
+        AND NOT (i.id = ANY($2::int[]))
+      ORDER BY i.nombre_bien ASC, i.id ASC
+    `,
+    [ualId, equipmentInventoryIds]
+  );
+
+  return result.rows || [];
+}
+
+async function fetchOatiPracticeStudent(codigo) {
+  const data = await requestOati(
+    getAcademicServicePath(`datos_basicos_estudiante/${encodeURIComponent(codigo)}`)
+  );
+  const nested = data?.datosEstudianteCollection?.datosBasicosEstudiante;
+  const flat = data?.datosBasicosEstudiante;
+  const records = Array.isArray(nested)
+    ? nested
+    : nested
+      ? [nested]
+      : Array.isArray(flat)
+        ? flat
+        : flat
+          ? [flat]
+          : [];
+  const student = records.find((item) => String(item?.codigo || '').trim() === codigo);
+  if (!student) return null;
+  return {
+    codigo,
+    nombre: sanitizeText(student.nombre),
+    programa: sanitizeText(student.programa || student.nombre_programa),
+  };
+}
+
+async function fetchRequestedPracticeEquipment(facultad, laboratorio, requestedEquipment) {
+  const managedUal = await resolveManagedUal(
+    { facultad, laboratorio },
+    { unrestricted: true, facultyIds: [] }
+  );
+  if (!managedUal?.ual_id) return [];
+
+  const officialIds = requestedEquipment
+    .filter((item) => item.tipo === 'oficial')
+    .map((item) => Number(item.id))
+    .filter(Number.isInteger);
+  const complementaryIds = requestedEquipment
+    .filter((item) => item.tipo === 'complementario')
+    .map((item) => Number(item.id))
+    .filter(Number.isInteger);
+
+  const [officialResult, complementary] = await Promise.all([
+    officialIds.length
+      ? pool.query(
+          `
+            SELECT e.id, e.codigo, e.nombre, 'oficial'::text AS tipo
+            FROM equipo e
+            WHERE e.id = ANY($1::int[])
+              AND e.activo = TRUE
+              AND LOWER(COALESCE(e.estado, '')) = 'disponible'
+              AND TRANSLATE(UPPER(BTRIM(COALESCE(e.laboratorio, ''))), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+                  TRANSLATE(UPPER(BTRIM($2)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+              AND (
+                e.facultad IS NULL
+                OR TRANSLATE(UPPER(BTRIM(e.facultad)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+                   TRANSLATE(UPPER(BTRIM($3)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+              )
+          `,
+          [officialIds, laboratorio, facultad]
+        )
+      : Promise.resolve({ rows: [] }),
+    complementaryIds.length
+      ? fetchComplementaryLoanReferences(managedUal.ual_id, []).then((items) =>
+          items
+            .filter(
+              (item) =>
+                complementaryIds.includes(Number(item.id)) &&
+                (String(item.modo_control || '').toLowerCase() !== 'cantidad' ||
+                  Number(item.cantidad_disponible || 0) > 0)
+            )
+            .map((item) => ({
+              id: item.id,
+              codigo: item.codigo,
+              nombre: item.nombre,
+              tipo: 'complementario',
+            }))
+        )
+      : Promise.resolve([]),
+  ]);
+  return [...(officialResult.rows || []), ...complementary];
 }
 
 async function fetchActiveSanctionsCount(usuarioId) {
@@ -8242,6 +11125,175 @@ async function fetchActiveSanctionsCount(usuarioId) {
   );
 
   return result.rows[0]?.total || 0;
+}
+
+async function fetchStudentSanctionsStatus(usuarioId) {
+  const result = await pool.query(
+    `
+      SELECT
+        COUNT(*)::int AS total,
+        COUNT(*) FILTER (
+          WHERE EXISTS (
+            SELECT 1
+            FROM incidencia i
+            WHERE i.paz_y_salvo_multa_id = m.id
+              AND i.paz_y_salvo_bloquea = TRUE
+          )
+        )::int AS bloqueos_recibo_pago
+      FROM multa m
+      WHERE m.usuario_sancionado_id = $1
+        AND m.activo = TRUE
+        AND UPPER(COALESCE(m.con_estado_multa, '')) IN ('ACTIVA', 'PENDIENTE', 'POR SALDAR')
+    `,
+    [usuarioId]
+  );
+  const row = result.rows[0] || {};
+  return {
+    total: Number(row.total || 0),
+    bloqueaReciboPago: Number(row.bloqueos_recibo_pago || 0) > 0,
+  };
+}
+
+async function fetchUalLoanConfigurationByNames(facultad, laboratorio) {
+  const result = await pool.query(
+    `
+      SELECT u.ual_id
+      FROM ual u
+      JOIN dependencia_facultad f
+        ON f.dependencia_facultad_id = u.facultad_id
+      WHERE TRANSLATE(UPPER(BTRIM(f.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+            TRANSLATE(UPPER(BTRIM($1)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+        AND TRANSLATE(UPPER(BTRIM(u.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+            TRANSLATE(UPPER(BTRIM($2)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+      LIMIT 1
+    `,
+    [facultad, laboratorio]
+  );
+  const ualId = result.rows[0]?.ual_id;
+  return ualId
+    ? {
+        ualId: Number(ualId),
+        configuration: await fetchUalLoanConfiguration(ualId),
+      }
+    : null;
+}
+
+async function fetchByRequestLoanOptions(facultad, laboratorio, roles = [], ualId = null) {
+  const result = await pool.query(
+    `
+      SELECT
+        f.nombre AS facultad,
+        u.nombre AS laboratorio,
+        COALESCE(puc.prestamo_equipos_clase, TRUE) AS prestamo_equipos_clase,
+        COALESCE(puc.prestamo_equipos_interno, TRUE) AS prestamo_equipos_interno,
+        COALESCE(puc.prestamo_equipos_externo, TRUE) AS prestamo_equipos_externo,
+        EXISTS (
+          SELECT 1
+          FROM sala s
+          JOIN horario_sala hs
+            ON hs.sala_id = s.id
+           AND hs.activo = TRUE
+           AND hs.tipo_practica = 'libre'
+           AND (hs.fecha IS NULL OR hs.fecha >= CURRENT_DATE)
+          WHERE s.ual_id = u.ual_id
+            AND s.activo = TRUE
+            AND s.permite_practica_libre = TRUE
+        ) AS practica_libre_activa,
+        EXISTS (
+          SELECT 1
+          FROM sala s
+          JOIN horario_sala hs
+            ON hs.sala_id = s.id
+           AND hs.activo = TRUE
+           AND hs.tipo_practica = 'docente'
+           AND (hs.fecha IS NULL OR hs.fecha >= CURRENT_DATE)
+          WHERE s.ual_id = u.ual_id
+            AND s.activo = TRUE
+            AND s.permite_practica_docente = TRUE
+        ) AS practica_docente_activa
+      FROM ual u
+      JOIN dependencia_facultad f
+        ON f.dependencia_facultad_id = u.facultad_id
+      LEFT JOIN prestamo_ual_configuracion puc
+        ON puc.ual_id = u.ual_id
+      JOIN prestamo_activacion_laboratorio activacion
+        ON activacion.ual_id = u.ual_id
+       AND activacion.estado_activacion = TRUE
+      WHERE u.activo = TRUE
+        AND f.activo = TRUE
+        AND (
+          ($3::integer IS NOT NULL AND u.ual_id = $3::integer)
+          OR (
+            $3::integer IS NULL
+            AND TRANSLATE(UPPER(BTRIM(f.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+                TRANSLATE(UPPER(BTRIM($1)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+            AND TRANSLATE(UPPER(BTRIM(u.nombre)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+                TRANSLATE(UPPER(BTRIM($2)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+          )
+        )
+      LIMIT 1
+    `,
+    [facultad, laboratorio, ualId]
+  );
+  const activeUal = result.rows[0] || null;
+  const selectedFacultad = activeUal?.facultad || facultad;
+  const selectedLaboratorio = activeUal?.laboratorio || laboratorio;
+  const params = new URLSearchParams({
+    facultad: selectedFacultad,
+    laboratorio: selectedLaboratorio,
+  }).toString();
+  const solicitudOpciones = [];
+  const isDocente = normalizeRoles(roles).includes('docente');
+  if (
+    activeUal &&
+    (activeUal.prestamo_equipos_clase !== false ||
+      activeUal.prestamo_equipos_interno !== false ||
+      activeUal.prestamo_equipos_externo !== false)
+  ) {
+    solicitudOpciones.push({
+      titulo: 'Préstamos de equipos',
+      descripcion: 'Elige una modalidad de préstamo habilitada para este laboratorio.',
+      imagen: '/milab/public/img/prestamo-equipos.svg',
+      tono: 'equipos',
+      accion: 'Solicitar préstamo',
+      href: `/milab/prestamos/solicitar/consultar?${params}&origen=by_request`,
+    });
+  }
+  if (activeUal?.practica_libre_activa) {
+    solicitudOpciones.push({
+      titulo: 'Práctica libre',
+      descripcion:
+        'Reserva un espacio para práctica libre dentro de las instalaciones del laboratorio.',
+      imagen: '/milab/public/img/practica-libre.svg',
+      tono: 'practica',
+      accion: 'Reservar práctica',
+      href: `/milab/prestamos/practicas/solicitar?${params}`,
+    });
+  }
+  if (isDocente && activeUal?.practica_docente_activa) {
+    solicitudOpciones.push({
+      titulo: 'Práctica docente',
+      descripcion: 'Solicita una reserva de práctica docente como usuario con rol docente.',
+      imagen: '/milab/public/img/practica-docente.svg',
+      tono: 'practica',
+      accion: 'Reservar práctica docente',
+      href: `/milab/prestamos/practicas/solicitar?${params}&tipo_practica=docente`,
+    });
+  }
+
+  return {
+    facultad: selectedFacultad,
+    laboratorio: selectedLaboratorio,
+    solicitudOpciones,
+    laboratorioActivo: Boolean(activeUal),
+    configuracionPrestamo: activeUal
+      ? {
+          prestamoEquiposClase: activeUal.prestamo_equipos_clase,
+          prestamoEquiposInterno: activeUal.prestamo_equipos_interno,
+          prestamoEquiposExterno: activeUal.prestamo_equipos_externo,
+        }
+      : null,
+  };
 }
 
 async function fetchGlobalLoanPracticeParameters() {
@@ -8274,6 +11326,24 @@ async function fetchGlobalLoanPracticeParameters() {
 
     throw error;
   }
+}
+
+async function fetchUalRegulationPdf(ualId, executor = pool) {
+  if (!Number.isInteger(Number(ualId)) || Number(ualId) <= 0) {
+    return null;
+  }
+
+  const result = await executor.query(
+    `
+      SELECT reglamento_pdf
+      FROM prestamo_ual_configuracion
+      WHERE ual_id = $1
+      LIMIT 1
+    `,
+    [Number(ualId)]
+  );
+  const pdf = result.rows[0]?.reglamento_pdf;
+  return Buffer.isBuffer(pdf) ? pdf : null;
 }
 
 async function fetchPracticeConfigurationByFacultyId(facultyId) {
@@ -8426,8 +11496,13 @@ async function fetchScopedPracticeConfigurationFaculties(req) {
 
 async function fetchScopedPracticeConfigurationLaboratories(req, facultyId) {
   const scope = await resolveLoanManagementScope(req);
-  const params = [facultyId];
-  const whereParts = ['u.activo = TRUE', 'u.facultad_id = $1'];
+  const params = [];
+  const whereParts = ['u.activo = TRUE'];
+
+  if (facultyId) {
+    params.push(facultyId);
+    whereParts.push(`u.facultad_id = $${params.length}`);
+  }
 
   if (!scope.unrestricted) {
     if (!scope.facultyIds.length) {
@@ -8907,12 +11982,21 @@ async function calculateMonthlyLoanHours(usuarioId) {
   }
   const result = await pool.query(
     `
-      SELECT COALESCE(SUM(EXTRACT(EPOCH FROM (fecha_fin - fecha_inicio)) / 3600), 0) AS horas
-      FROM solicitud_prestamo
-      WHERE usuario_id = $1
-        AND estado NOT IN ('cancelado', 'rechazado')
-        AND fecha_inicio >= date_trunc('month', CURRENT_TIMESTAMP)
-        AND fecha_inicio < date_trunc('month', CURRENT_TIMESTAMP) + interval '1 month'
+      SELECT COALESCE(SUM(EXTRACT(EPOCH FROM (sp.fecha_fin - sp.fecha_inicio)) / 3600), 0) AS horas
+      FROM solicitud_prestamo sp
+      WHERE sp.usuario_id = $1
+        AND sp.estado NOT IN ('cancelado', 'rechazado')
+        AND sp.fecha_inicio >= date_trunc('month', CURRENT_TIMESTAMP)
+        AND sp.fecha_inicio < date_trunc('month', CURRENT_TIMESTAMP) + interval '1 month'
+        AND (
+          NULLIF(sp.formato_payload->'solicitudGrupo'->>'id', '') IS NULL
+          OR sp.id = (
+            SELECT MIN(grouped.id)
+            FROM solicitud_prestamo grouped
+            WHERE grouped.formato_payload->'solicitudGrupo'->>'id' =
+              sp.formato_payload->'solicitudGrupo'->>'id'
+          )
+        )
     `,
     [usuarioId]
   );
@@ -8984,6 +12068,15 @@ async function buildEquipmentLoanAvailability(equipmentId) {
     return null;
   }
 
+  const ualConfiguration = equipment.ual_id
+    ? await fetchUalLoanConfiguration(equipment.ual_id)
+    : null;
+  const reglasPrestamo = {
+    ...getUalPracticeLoanWindows(ualConfiguration),
+    prestamoEquiposClase: ualConfiguration?.prestamo_equipos_clase !== false,
+    prestamoEquiposInterno: ualConfiguration?.prestamo_equipos_interno !== false,
+    prestamoEquiposExterno: ualConfiguration?.prestamo_equipos_externo !== false,
+  };
   const configuredSchedules = await fetchEquipmentSchedules(equipmentId);
   const schedules = configuredSchedules.length
     ? configuredSchedules.map((schedule) => ({
@@ -8999,7 +12092,6 @@ async function buildEquipmentLoanAvailability(equipmentId) {
 
   const now = new Date();
   const todayKey = formatLocalDateKey(now);
-  const nowTimeKey = formatLocalTimeKey(now);
   const upcomingSchedules = schedules.filter((schedule) => {
     if (!schedule.fecha) {
       return false;
@@ -9013,7 +12105,12 @@ async function buildEquipmentLoanAvailability(equipmentId) {
       return false;
     }
 
-    return String(schedule.hora_inicio || '') > nowTimeKey;
+    const scheduleStart = parseBogotaDateTime(`${schedule.fecha}T${schedule.hora_inicio}`);
+    return (
+      scheduleStart &&
+      now.getTime() <=
+        scheduleStart.getTime() + reglasPrestamo.maxMinutosSolicitudDespuesInicio * 60 * 1000
+    );
   });
 
   const requestsResult = await pool.query(
@@ -9054,18 +12151,27 @@ async function buildEquipmentLoanAvailability(equipmentId) {
         (interval) =>
           schedule.hora_inicio < interval.hora_fin && schedule.hora_fin > interval.hora_inicio
       );
-      const horaFinClase = subtractMinutesFromTimeKey(
+      const horaFinPrestamo = subtractMinutesFromTimeKey(
         schedule.hora_fin,
-        CLASS_RETURN_CUTOFF_MINUTES
+        reglasPrestamo.minutosAntesFinSegundoBloque
       );
+      const scheduleStart = parseBogotaDateTime(`${schedule.fecha}T${schedule.hora_inicio}`);
+      const permiteSolicitudLibre = scheduleStart && scheduleStart.getTime() > now.getTime();
+      const permiteSolicitudClase =
+        scheduleStart &&
+        now.getTime() <=
+          scheduleStart.getTime() + reglasPrestamo.maxMinutosSolicitudDespuesInicio * 60 * 1000;
 
       return {
         fecha: schedule.fecha,
         horaInicio: schedule.hora_inicio,
         horaFin: schedule.hora_fin,
-        horaFinClase,
+        horaFinPrestamo,
+        permiteSolicitudLibre: Boolean(permiteSolicitudLibre),
+        permiteSolicitudClase: Boolean(permiteSolicitudClase),
         permitePrestamoClase:
-          Boolean(horaFinClase) && String(horaFinClase) > String(schedule.hora_inicio),
+          Boolean(horaFinPrestamo) && String(horaFinPrestamo) > String(schedule.hora_inicio),
+        horaFinClase: horaFinPrestamo,
         disponible: !hasConflict,
       };
     });
@@ -9073,8 +12179,39 @@ async function buildEquipmentLoanAvailability(equipmentId) {
   return {
     equipo: normalizeEquipmentForView(equipment),
     horariosDisponibles,
+    busyIntervalsByDate,
+    reglasPrestamo,
     usaHorariosConfigurados: configuredSchedules.length > 0,
   };
+}
+
+function findEquipmentSlotCoveringWindow(availability, date, startTime, endTime) {
+  const matchingSlots = (availability.horariosDisponibles || [])
+    .filter((slot) => slot.fecha === date && slot.horaInicio < endTime && slot.horaFin > startTime)
+    .sort((left, right) => left.horaInicio.localeCompare(right.horaInicio));
+  let coveredUntil = startTime;
+
+  for (const slot of matchingSlots) {
+    if (slot.horaInicio > coveredUntil || !slot.disponible) {
+      return null;
+    }
+
+    if (slot.horaFin > coveredUntil) {
+      coveredUntil = slot.horaFin;
+    }
+    if (coveredUntil >= endTime) {
+      return slot;
+    }
+  }
+
+  return null;
+}
+
+function hasEquipmentRequestConflict(availability, date, startTime, endTime) {
+  const intervals = availability.busyIntervalsByDate?.get(date) || [];
+  return intervals.some(
+    (interval) => startTime < interval.hora_fin && endTime > interval.hora_inicio
+  );
 }
 
 async function fetchInventoryItem(id) {
@@ -9123,7 +12260,12 @@ async function fetchEquipmentItem(id) {
         ubicacion,
         ubicacion_prestamo,
         fecha_creacion,
-        fecha_modificacion
+        fecha_modificacion,
+        (
+          SELECT inventario.laboratorio_ual_id
+          FROM inventario
+          WHERE inventario.id = equipo_catalogo.inventario_id
+        ) AS ual_id
       FROM equipo_catalogo
       WHERE id = $1
       LIMIT 1
@@ -9879,9 +13021,45 @@ router.get('/solicitar', requireSolicitudesAuthorized, async function (req, res)
   const selectedFacultad = sanitizeText(req.query.facultad);
   const selectedLaboratorio = sanitizeText(req.query.laboratorio);
   const autoConsultar = toBoolean(req.query.auto_consultar);
+  const isQrRequest = sanitizeText(req.query.origen) === 'by_request';
+  const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+  const esEstudiante = roles.includes('estudiante');
+  if (isQrRequest && esEstudiante) {
+    const params = new URLSearchParams({ origen: 'by_request' });
+    const ualCode = sanitizeText(req.query.ual);
+    if (ualCode) {
+      params.set('ual', ualCode);
+    } else {
+      params.set('facultad', selectedFacultad);
+      params.set('laboratorio', selectedLaboratorio);
+    }
+    return res.redirect(`/milab/prestamos?${params.toString()}`);
+  }
+
+  let estadoSanciones = { total: 0, bloqueaReciboPago: false };
+  let estadoSancionesResuelto = !esEstudiante;
   try {
     const usuario = await fetchSessionUsuario(req);
-    const sancionesActivas = usuario ? await fetchActiveSanctionsCount(usuario.id) : 0;
+    if (esEstudiante) {
+      if (!usuario) {
+        throw new Error('No fue posible identificar al estudiante para verificar sus sanciones.');
+      }
+      estadoSanciones = await fetchStudentSanctionsStatus(usuario.id);
+      estadoSancionesResuelto = true;
+    }
+    const sancionesActivas = estadoSanciones.total;
+    if (isQrRequest && selectedFacultad && selectedLaboratorio) {
+      const options = await fetchByRequestLoanOptions(selectedFacultad, selectedLaboratorio, roles);
+
+      return res.render('home/prestamos/solicitudes/solicitar-opciones', {
+        ...options,
+        sancionesActivas,
+        bloqueoReciboPago: estadoSanciones.bloqueaReciboPago,
+        errorMessage: options.laboratorioActivo
+          ? ''
+          : 'Este laboratorio no tiene los prestamos activos o ya no esta disponible.',
+      });
+    }
 
     return res.render('home/prestamos/solicitudes/solicitar', {
       successMessage: sanitizeText(req.query.success),
@@ -9890,16 +13068,35 @@ router.get('/solicitar', requireSolicitudesAuthorized, async function (req, res)
       selectedFacultad,
       selectedLaboratorio,
       autoConsultar,
+      bloqueoReciboPago: estadoSanciones.bloqueaReciboPago,
+      esSolicitudQr: isQrRequest,
+      bloqueoBusquedaPorError: false,
     });
   } catch (error) {
     console.error('Error cargando formulario de solicitudes MiLab:', error);
+    if (isQrRequest && selectedFacultad && selectedLaboratorio) {
+      return res.render('home/prestamos/solicitudes/solicitar-opciones', {
+        facultad: selectedFacultad,
+        laboratorio: selectedLaboratorio,
+        solicitudOpciones: [],
+        sancionesActivas: estadoSanciones.total,
+        bloqueoReciboPago: estadoSanciones.bloqueaReciboPago,
+        errorMessage: 'No fue posible cargar las modalidades de solicitud. Intenta nuevamente.',
+      });
+    }
+
     return res.render('home/prestamos/solicitudes/solicitar', {
       successMessage: '',
-      errorMessage: 'No fue posible cargar el formulario de solicitudes.',
-      sancionesActivas: 0,
+      errorMessage: estadoSancionesResuelto
+        ? 'No fue posible cargar el formulario de solicitudes.'
+        : 'No fue posible verificar tus sanciones. Intenta nuevamente más tarde.',
+      sancionesActivas: estadoSanciones.total,
       selectedFacultad,
       selectedLaboratorio,
       autoConsultar: false,
+      bloqueoReciboPago: estadoSanciones.bloqueaReciboPago,
+      esSolicitudQr: isQrRequest,
+      bloqueoBusquedaPorError: !estadoSancionesResuelto,
     });
   }
 });
@@ -9907,6 +13104,16 @@ router.get('/solicitar', requireSolicitudesAuthorized, async function (req, res)
 router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function (req, res) {
   const facultad = sanitizeText(req.query.facultad);
   const laboratorio = sanitizeText(req.query.laboratorio);
+  const requestedTipoPrestamo = sanitizeText(req.query.tipo_prestamo);
+  const tipoPrestamoInicial = ['libre', 'clase'].includes(requestedTipoPrestamo)
+    ? requestedTipoPrestamo
+    : '';
+  const requestedAmbitoPrestamo = sanitizeText(req.query.ambito_prestamo);
+  const ambitoPrestamoInicial = ['interno', 'externo'].includes(requestedAmbitoPrestamo)
+    ? requestedAmbitoPrestamo
+    : tipoPrestamoInicial === 'clase'
+      ? 'interno'
+      : '';
 
   if (!facultad || !laboratorio) {
     return res.redirect(
@@ -9915,12 +13122,175 @@ router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function 
   }
 
   try {
-    const equipos = await fetchPrestamoEquipos(facultad, laboratorio);
+    const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+    const isQrRequest = sanitizeText(req.query.origen) === 'by_request';
+    let estadoSanciones = { total: 0, bloqueaReciboPago: false };
+    if (roles.includes('estudiante') && !isQrRequest) {
+      const usuario = await fetchSessionUsuario(req);
+      if (!usuario) {
+        return res.redirect(
+          `/milab/prestamos/solicitar?error=${encodeURIComponent(
+            'No fue posible verificar tus sanciones. Intenta nuevamente más tarde.'
+          )}`
+        );
+      }
+      estadoSanciones = await fetchStudentSanctionsStatus(usuario.id);
+      if (estadoSanciones.bloqueaReciboPago) {
+        return res.redirect(
+          `/milab/prestamos/solicitar?error=${encodeURIComponent(
+            'Tienes una sancion activa con bloqueo de recibo de pago. No puedes buscar laboratorios.'
+          )}`
+        );
+      }
+    }
 
+    if (!isQrRequest) {
+      const options = await fetchByRequestLoanOptions(facultad, laboratorio, roles);
+      return res.render('home/prestamos/solicitudes/solicitar-opciones', {
+        ...options,
+        sancionesActivas: estadoSanciones.total,
+        bloqueoReciboPago: estadoSanciones.bloqueaReciboPago,
+        errorMessage: options.laboratorioActivo
+          ? ''
+          : 'Este laboratorio no tiene los préstamos activos o ya no está disponible.',
+      });
+    }
+
+    const ualContext = await fetchUalLoanConfigurationByNames(facultad, laboratorio);
+    const ualId = ualContext?.ualId;
+    const ualConfiguration = ualContext?.configuration;
+    const configuracionPrestamo = {
+      prestamoEquiposClase: ualConfiguration?.prestamo_equipos_clase !== false,
+      prestamoEquiposInterno: ualConfiguration?.prestamo_equipos_interno !== false,
+      prestamoEquiposExterno: ualConfiguration?.prestamo_equipos_externo !== false,
+    };
+
+    const equipmentLoanOptions = [];
+    const buildEquipmentLoanUrl = function (tipoPrestamo, ambitoPrestamo = '') {
+      const params = new URLSearchParams({
+        facultad,
+        laboratorio,
+        tipo_prestamo: tipoPrestamo,
+        origen: 'by_request',
+      });
+      if (ambitoPrestamo) params.set('ambito_prestamo', ambitoPrestamo);
+      return `/milab/prestamos/solicitar/consultar?${params.toString()}`;
+    };
+
+    if (configuracionPrestamo.prestamoEquiposClase) {
+      equipmentLoanOptions.push({
+        titulo: 'Préstamo de equipos en clase',
+        descripcion: 'Solicita equipos para desarrollar actividades asociadas a una clase.',
+        tono: 'equipos-clase',
+        imagen: '/milab/public/img/prestamo-clase.svg',
+        accion: 'Iniciar solicitud',
+        href: buildEquipmentLoanUrl('clase', 'interno'),
+      });
+    }
+    if (configuracionPrestamo.prestamoEquiposInterno) {
+      equipmentLoanOptions.push({
+        titulo: 'Préstamo de equipos interno',
+        descripcion: 'Utiliza los equipos dentro de las instalaciones de la Universidad.',
+        tono: 'equipos-interno',
+        imagen: '/milab/public/img/prestamo-interno.svg',
+        accion: 'Iniciar solicitud',
+        href: buildEquipmentLoanUrl('libre', 'interno'),
+      });
+    }
+    if (configuracionPrestamo.prestamoEquiposExterno) {
+      equipmentLoanOptions.push({
+        titulo: 'Préstamo de equipos externo',
+        descripcion: 'Solicita equipos para utilizarlos fuera de la Universidad.',
+        tono: 'equipos-externo',
+        imagen: '/milab/public/img/prestamo-externo.svg',
+        accion: 'Iniciar solicitud',
+        href: buildEquipmentLoanUrl('libre', 'externo'),
+      });
+    }
+
+    const renderEquipmentLoanOptions = function (errorMessage = '') {
+      const backParams = new URLSearchParams({ facultad, laboratorio });
+      return res.render('home/prestamos/solicitudes/solicitar-opciones', {
+        facultad,
+        laboratorio,
+        solicitudOpciones: equipmentLoanOptions,
+        equiposModeSelection: true,
+        volverHref: `/milab/prestamos/solicitar/consultar?${backParams.toString()}`,
+        sancionesActivas: estadoSanciones.total,
+        bloqueoReciboPago: estadoSanciones.bloqueaReciboPago,
+        errorMessage,
+      });
+    };
+
+    if (!ualId) {
+      return renderEquipmentLoanOptions(
+        'No fue posible identificar la UAL seleccionada. Vuelve a consultar el laboratorio.'
+      );
+    }
+
+    if (!tipoPrestamoInicial || (tipoPrestamoInicial === 'libre' && !ambitoPrestamoInicial)) {
+      return renderEquipmentLoanOptions();
+    }
+    const selectedModeEnabled =
+      tipoPrestamoInicial === 'clase'
+        ? configuracionPrestamo.prestamoEquiposClase && ambitoPrestamoInicial === 'interno'
+        : ambitoPrestamoInicial === 'interno'
+          ? configuracionPrestamo.prestamoEquiposInterno
+          : configuracionPrestamo.prestamoEquiposExterno;
+    if (!selectedModeEnabled) {
+      return renderEquipmentLoanOptions(
+        'La modalidad seleccionada ya no está habilitada para este laboratorio.'
+      );
+    }
+
+    const equiposRegistrados = await fetchPrestamoEquipos(ualId);
+    const equipos = equiposRegistrados.filter((equipo) => {
+      const ubicacionesPermitidas = equipo.ubicacion_prestamo || {};
+      if (ambitoPrestamoInicial === 'interno') {
+        return (
+          (tipoPrestamoInicial === 'clase'
+            ? configuracionPrestamo.prestamoEquiposClase
+            : configuracionPrestamo.prestamoEquiposInterno) &&
+          ubicacionesPermitidas.dentro !== false
+        );
+      }
+      if (ambitoPrestamoInicial === 'externo') {
+        return configuracionPrestamo.prestamoEquiposExterno && Boolean(ubicacionesPermitidas.fuera);
+      }
+      return (
+        (configuracionPrestamo.prestamoEquiposInterno && ubicacionesPermitidas.dentro !== false) ||
+        (configuracionPrestamo.prestamoEquiposExterno && Boolean(ubicacionesPermitidas.fuera))
+      );
+    });
+    const classWeek =
+      tipoPrestamoInicial === 'clase' ? await fetchClassSchedulesForWeek(ualId) : null;
+    const complementarios =
+      tipoPrestamoInicial === 'clase' ||
+      (tipoPrestamoInicial === 'libre' && ['interno', 'externo'].includes(ambitoPrestamoInicial))
+        ? await fetchComplementaryLoanReferences(
+            ualId,
+            equipos.map((equipo) => Number(equipo.inventario_id)).filter(Number.isInteger)
+          )
+        : [];
     return res.render('home/prestamos/solicitudes/equipos-disponibles', {
+      ualId,
       equipos,
+      complementarios,
+      classSchedules: classWeek?.schedules || [],
+      classWeekStart: classWeek?.start || '',
+      classWeekEnd: classWeek?.end || '',
       facultad,
       laboratorio,
+      tipoPrestamoInicial,
+      ambitoPrestamoInicial,
+      configuracionPrestamo,
+      classLoanWindows: getUalPracticeLoanWindows(ualConfiguration),
+      opcionesEquiposHabilitadas:
+        tipoPrestamoInicial === 'clase'
+          ? configuracionPrestamo.prestamoEquiposClase
+          : ambitoPrestamoInicial === 'interno'
+            ? configuracionPrestamo.prestamoEquiposInterno
+            : configuracionPrestamo.prestamoEquiposExterno,
       successMessage: sanitizeText(req.query.success),
       errorMessage: sanitizeText(req.query.error),
     });
@@ -9936,6 +13306,28 @@ router.get('/solicitar/consultar', requireSolicitudesAuthorized, async function 
 
 router.get('/api/facultades', requireSolicitudesAuthorized, async function (req, res) {
   try {
+    const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+    if (roles.includes('estudiante')) {
+      const usuario = await fetchSessionUsuario(req);
+      if (!usuario) {
+        return res.status(401).json({
+          success: false,
+          facultades: [],
+          message: 'No fue posible identificar al estudiante para verificar sus sanciones.',
+        });
+      }
+      const estadoSanciones = await fetchStudentSanctionsStatus(usuario.id);
+      if (estadoSanciones.bloqueaReciboPago) {
+        return res.status(403).json({
+          success: false,
+          facultades: [],
+          bloqueo_recibo_pago: true,
+          message:
+            'Tienes una sancion activa con bloqueo de recibo de pago. No puedes buscar laboratorios.',
+        });
+      }
+    }
+
     const facultades = await fetchPrestamoFacultades();
     return res.json({ success: true, facultades });
   } catch (error) {
@@ -9958,6 +13350,28 @@ router.get('/api/laboratorios/:facultad', requireSolicitudesAuthorized, async fu
   }
 
   try {
+    const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+    if (roles.includes('estudiante')) {
+      const usuario = await fetchSessionUsuario(req);
+      if (!usuario) {
+        return res.status(401).json({
+          success: false,
+          laboratorios: [],
+          message: 'No fue posible identificar al estudiante para verificar sus sanciones.',
+        });
+      }
+      const estadoSanciones = await fetchStudentSanctionsStatus(usuario.id);
+      if (estadoSanciones.bloqueaReciboPago) {
+        return res.status(403).json({
+          success: false,
+          laboratorios: [],
+          bloqueo_recibo_pago: true,
+          message:
+            'Tienes una sancion activa con bloqueo de recibo de pago. No puedes buscar laboratorios.',
+        });
+      }
+    }
+
     const laboratorios = await fetchPrestamoLaboratorios(facultad);
     return res.json({ success: true, laboratorios });
   } catch (error) {
@@ -10069,12 +13483,19 @@ router.get(
           message: 'El equipo no existe.',
         });
       }
+      if (String(disponibilidad.equipo.estado || '').toLowerCase() !== 'disponible') {
+        return res.status(409).json({
+          success: false,
+          message: 'El equipo no está disponible para nuevas solicitudes de préstamo.',
+        });
+      }
 
       return res.json({
         success: true,
         disponibilidad: {
           equipo: disponibilidad.equipo,
           horariosDisponibles: disponibilidad.horariosDisponibles,
+          reglasPrestamo: disponibilidad.reglasPrestamo,
           mensaje: disponibilidad.usaHorariosConfigurados
             ? 'Se encontraron horarios configurados para este equipo.'
             : 'El equipo no tiene horarios configurados, se muestran franjas sugeridas por defecto.',
@@ -10107,13 +13528,140 @@ async function equipoBloqueadoPorMantenimiento(cliente, equipoId) {
   return result.rows.length > 0;
 }
 
+async function transferComplementaryInventoryUnit(
+  client,
+  inventoryId,
+  fromLocation,
+  toLocation,
+  balance
+) {
+  const sourceResult = await client.query(
+    `
+      SELECT grado, unidad
+      FROM inventario_existencia
+      WHERE inventario_id = $1
+        AND ubicacion = $2
+        AND cantidad >= 1
+        AND ($3::text IS NULL OR grado = $3)
+        AND ($4::text IS NULL OR unidad = $4)
+      ORDER BY grado, id
+      LIMIT 1
+      FOR UPDATE
+    `,
+    [inventoryId, fromLocation, balance?.grado || null, balance?.unidad || null]
+  );
+  const source = sourceResult.rows[0];
+  if (!source) return null;
+
+  const updateResult = await client.query(
+    `
+      UPDATE inventario_existencia
+      SET cantidad = cantidad - 1
+      WHERE inventario_id = $1
+        AND grado = $2
+        AND ubicacion = $3
+        AND unidad = $4
+        AND cantidad >= 1
+      RETURNING cantidad
+    `,
+    [inventoryId, source.grado, fromLocation, source.unidad]
+  );
+  if (!updateResult.rows.length) return null;
+
+  await client.query(
+    `
+      INSERT INTO inventario_existencia (
+        inventario_id, grado, ubicacion, cantidad, unidad
+      )
+      VALUES ($1, $2, $3, 1, $4)
+      ON CONFLICT (inventario_id, grado, ubicacion)
+      DO UPDATE SET cantidad = inventario_existencia.cantidad + 1
+    `,
+    [inventoryId, source.grado, toLocation, source.unidad]
+  );
+
+  return { grado: source.grado, unidad: source.unidad };
+}
+
 const MENSAJE_EQUIPO_EN_MANTENIMIENTO =
   'Equipo no disponible para préstamo. El activo tiene un mantenimiento en ejecución.';
+const PENDING_GROUPED_LOAN_START = '9999-12-31T00:00';
+const PENDING_GROUPED_LOAN_END = '9999-12-31T00:01';
 
 router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (req, res) {
   const payload = buildLoanRequestPayload(req.body);
   payload.tipo_prestamo = String(payload.tipo_prestamo || '').toLowerCase();
-  const validationError = validateLoanRequestPayload(payload);
+  const isGroupedClassRequest =
+    payload.tipo_prestamo === 'clase' && Boolean(payload.horario_sala_id);
+  const isGroupedInternalRequest =
+    payload.tipo_prestamo === 'libre' &&
+    payload.ambito_prestamo === 'interno' &&
+    payload.solicitud_agrupada;
+  const isGroupedExternalRequest =
+    payload.tipo_prestamo === 'libre' &&
+    payload.ambito_prestamo === 'externo' &&
+    payload.solicitud_agrupada;
+  const isDeferredScheduleGroupRequest = isGroupedInternalRequest || isGroupedExternalRequest;
+  const isGroupedLoanRequest = isGroupedClassRequest || isDeferredScheduleGroupRequest;
+  if (payload.tipo_prestamo === 'clase' && !isGroupedClassRequest) {
+    return res.status(400).json({
+      success: false,
+      message: 'Selecciona una clase programada y los equipos para crear la solicitud agrupada.',
+    });
+  }
+  if (isGroupedLoanRequest) {
+    const equipmentIds = payload.equipo_ids;
+    const complementaryIds = payload.inventario_complementario_ids;
+    if (
+      (isGroupedClassRequest && !/^\d+$/.test(payload.horario_sala_id)) ||
+      (equipmentIds.length < 1 && complementaryIds.length < 1) ||
+      equipmentIds.length > 20 ||
+      equipmentIds.some((id) => !/^\d+$/.test(id)) ||
+      new Set(equipmentIds).size !== equipmentIds.length ||
+      complementaryIds.length > 100 ||
+      complementaryIds.some((id) => !/^\d+$/.test(id)) ||
+      new Set(complementaryIds).size !== complementaryIds.length
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Los elementos seleccionados no tienen un formato válido.',
+      });
+    }
+    if (!payload.acepta_reglamento) {
+      return res.status(400).json({
+        success: false,
+        message: 'Debes aceptar el reglamento de préstamos antes de enviar la solicitud.',
+      });
+    }
+    if (isGroupedExternalRequest) {
+      const { correo_personal, direccion, barrio, celular } = payload.contacto_externo;
+      if (
+        !correo_personal ||
+        correo_personal.length > 255 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo_personal) ||
+        !direccion ||
+        direccion.length > 300 ||
+        !barrio ||
+        barrio.length > 120 ||
+        !celular ||
+        celular.length > 20 ||
+        !/^\+?[\d\s().-]{7,20}$/.test(celular)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Para el préstamo externo ingresa un correo personal válido, dirección, barrio y celular.',
+        });
+      }
+    }
+    payload.equipo_id = equipmentIds[0] || '';
+    payload.ambito_prestamo = isGroupedExternalRequest ? 'externo' : 'interno';
+    if (isDeferredScheduleGroupRequest) {
+      payload.fecha_inicio = PENDING_GROUPED_LOAN_START;
+      payload.fecha_fin = PENDING_GROUPED_LOAN_END;
+    }
+  }
+  const validationError = isGroupedClassRequest ? '' : validateLoanRequestPayload(payload);
 
   if (validationError) {
     return res.status(400).json({
@@ -10123,6 +13671,16 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
   }
 
   try {
+    if (!isGroupedClassRequest && !isDeferredScheduleGroupRequest) {
+      const holiday = await findColombianHoliday(payload.fecha_inicio.slice(0, 10));
+      if (holiday) {
+        return res.status(400).json({
+          success: false,
+          message: `No se admiten solicitudes en el festivo nacional ${holiday.nombre}.`,
+        });
+      }
+    }
+
     const usuario = await fetchSessionUsuario(req);
 
     if (!usuario) {
@@ -10140,104 +13698,366 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
       });
     }
 
-    const onErrorTecnicoAudit = async function (msg) {
+    const onErrorTecnicoAudit = async function (equipmentId, msg) {
       try {
         await registerPrestamosAuditEntry({
           req,
           accion: 'error tecnico validacion capacitacion equipo (crear solicitud)',
-          persona: `equipo=${payload.equipo_id} | usuario=${usuario.id} | ${msg}`,
+          persona: `equipo=${equipmentId} | usuario=${usuario.id} | ${msg}`,
         });
       } catch {
         /* no-op */
       }
     };
-    try {
-      await validarCertificacionesParaReserva({
-        pool,
-        usuario,
-        idEquipo: payload.equipo_id,
-        onErrorTecnico: onErrorTecnicoAudit,
-      });
-    } catch (bloqueo) {
-      const cert = bloqueo?.bloqueoCert || null;
-      if (cert?.tipo === 'pendientes') {
-        return res.status(403).json({
-          success: false,
-          message: cert.mensaje,
-          bloqueo_cert: {
-            tipo: 'pendientes',
-            cursos_pendientes: cert.cursos,
-            cursos_todos: cert.cursos_todos,
-          },
+    const certificationEquipmentIds = isGroupedLoanRequest
+      ? payload.equipo_ids
+      : [payload.equipo_id];
+    for (const certificationEquipmentId of certificationEquipmentIds) {
+      try {
+        await validarCertificacionesParaReserva({
+          pool,
+          usuario,
+          idEquipo: certificationEquipmentId,
+          onErrorTecnico: (message) => onErrorTecnicoAudit(certificationEquipmentId, message),
         });
+      } catch (bloqueo) {
+        const cert = bloqueo?.bloqueoCert || null;
+        if (cert?.tipo === 'pendientes') {
+          return res.status(403).json({
+            success: false,
+            message: cert.mensaje,
+            bloqueo_cert: {
+              tipo: 'pendientes',
+              cursos_pendientes: cert.cursos,
+              cursos_todos: cert.cursos_todos,
+            },
+          });
+        }
+        if (cert?.tipo === 'error_tecnico') {
+          return res.status(503).json({
+            success: false,
+            message: cert.mensaje,
+            bloqueo_cert: {
+              tipo: 'error_tecnico',
+              cursos_requeridos: cert.cursos,
+              causas: cert.causas || [],
+            },
+          });
+        }
+        throw bloqueo;
       }
-      if (cert?.tipo === 'error_tecnico') {
-        return res.status(503).json({
-          success: false,
-          message: cert.mensaje,
-          bloqueo_cert: {
-            tipo: 'error_tecnico',
-            cursos_requeridos: cert.cursos,
-            causas: cert.causas || [],
-          },
-        });
-      }
-      throw bloqueo;
     }
 
-    const disponibilidad = await buildEquipmentLoanAvailability(payload.equipo_id);
+    const disponibilidad = payload.equipo_id
+      ? await buildEquipmentLoanAvailability(payload.equipo_id)
+      : null;
 
-    if (!disponibilidad) {
+    if (payload.equipo_id && !disponibilidad) {
       return res.status(404).json({
         success: false,
         message: 'El equipo no existe.',
       });
     }
-
-    if (await equipoBloqueadoPorMantenimiento(pool, payload.equipo_id)) {
+    if (
+      disponibilidad &&
+      String(disponibilidad.equipo.estado || '').toLowerCase() !== 'disponible'
+    ) {
       return res.status(409).json({
         success: false,
-        message: MENSAJE_EQUIPO_EN_MANTENIMIENTO,
+        message: 'El equipo no está disponible para nuevas solicitudes de préstamo.',
       });
     }
 
-    const selectedDate = payload.fecha_inicio.slice(0, 10);
-    const selectedStartTime = payload.fecha_inicio.slice(11, 16);
-    const selectedEndTime = payload.fecha_fin.slice(11, 16);
+    let selectedSlot = null;
+    let classSchedule = null;
+    let groupedEquipment = [];
+    let complementaryReferences = [];
+    let selectedGroupedSlot = null;
+    let groupedLaboratory = null;
+    if (isGroupedLoanRequest) {
+      const ualId = Number(disponibilidad?.equipo.ual_id || payload.ual_id);
+      if (!Number.isInteger(ualId) || ualId < 1) {
+        return res.status(409).json({
+          success: false,
+          message: 'No fue posible identificar el laboratorio de los elementos seleccionados.',
+        });
+      }
+      const laboratoryResult = await pool.query(
+        `
+          SELECT u.ual_id, u.nombre AS laboratorio, f.nombre AS facultad
+          FROM ual u
+          LEFT JOIN dependencia_facultad f
+            ON f.dependencia_facultad_id = u.facultad_id
+          WHERE u.ual_id = $1
+          LIMIT 1
+        `,
+        [ualId]
+      );
+      groupedLaboratory = laboratoryResult.rows[0];
+      if (!groupedLaboratory) {
+        return res.status(409).json({
+          success: false,
+          message: 'No fue posible identificar el laboratorio de los elementos seleccionados.',
+        });
+      }
+      if (
+        disponibilidad &&
+        Number(disponibilidad.equipo.ual_id) !== Number(groupedLaboratory.ual_id)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'Los elementos deben pertenecer al mismo laboratorio.',
+        });
+      }
 
-    let selectedSlot = disponibilidad.horariosDisponibles.find(
-      (slot) =>
-        slot.fecha === selectedDate &&
-        slot.horaInicio === selectedStartTime &&
-        slot.horaFin === selectedEndTime
-    );
+      if (isGroupedClassRequest) {
+        const classWeek = await fetchClassSchedulesForWeek(ualId);
+        classSchedule = classWeek.schedules.find(
+          (schedule) => String(schedule.id) === payload.horario_sala_id
+        );
+        if (!classSchedule) {
+          return res.status(400).json({
+            success: false,
+            message: 'La clase seleccionada ya no está programada para las semanas disponibles.',
+          });
+        }
 
-    if (!selectedSlot && payload.tipo_prestamo === 'clase') {
+        const returnTime = subtractMinutesFromTimeKey(
+          classSchedule.hora_fin,
+          disponibilidad?.reglasPrestamo?.minutosAntesFinSegundoBloque ??
+            DEFAULT_PRACTICE_RETURN_BUFFER_MINUTES
+        );
+        payload.fecha_inicio = `${classSchedule.fecha_clase}T${classSchedule.hora_inicio}`;
+        payload.fecha_fin = `${classSchedule.fecha_clase}T${returnTime}`;
+        const groupedValidationError = validateLoanRequestPayload(payload);
+        if (groupedValidationError) {
+          return res.status(400).json({
+            success: false,
+            message: groupedValidationError,
+          });
+        }
+
+        const holiday = await findColombianHoliday(classSchedule.fecha_clase);
+        if (holiday) {
+          return res.status(400).json({
+            success: false,
+            message: `No se admiten solicitudes en el festivo nacional ${holiday.nombre}.`,
+          });
+        }
+
+        selectedGroupedSlot = {
+          fecha: classSchedule.fecha_clase,
+          horaInicio: classSchedule.hora_inicio,
+          horaFin: classSchedule.hora_fin,
+          disponible: true,
+        };
+      }
+
+      const equipmentAvailability = [];
+      for (const equipmentId of payload.equipo_ids) {
+        const equipmentLoan =
+          String(equipmentId) === String(payload.equipo_id)
+            ? disponibilidad
+            : await buildEquipmentLoanAvailability(equipmentId);
+        if (!equipmentLoan) {
+          return res.status(404).json({
+            success: false,
+            message: 'Uno de los equipos seleccionados ya no está disponible.',
+          });
+        }
+        if (String(equipmentLoan.equipo.estado || '').toLowerCase() !== 'disponible') {
+          return res.status(409).json({
+            success: false,
+            message: `El equipo ${equipmentLoan.equipo.nombre || ''} no está disponible para nuevas solicitudes de préstamo.`,
+          });
+        }
+        if (Number(equipmentLoan.equipo.ual_id) !== ualId) {
+          return res.status(400).json({
+            success: false,
+            message: 'Todos los equipos deben pertenecer al mismo laboratorio.',
+          });
+        }
+        if (await equipoBloqueadoPorMantenimiento(pool, equipmentId)) {
+          return res.status(409).json({
+            success: false,
+            message: MENSAJE_EQUIPO_EN_MANTENIMIENTO,
+          });
+        }
+
+        let equipmentSlot;
+        if (isGroupedClassRequest) {
+          equipmentSlot = findEquipmentSlotCoveringWindow(
+            equipmentLoan,
+            classSchedule.fecha_clase,
+            classSchedule.hora_inicio,
+            classSchedule.hora_fin
+          );
+          if (
+            !equipmentSlot &&
+            !equipmentLoan.usaHorariosConfigurados &&
+            !hasEquipmentRequestConflict(
+              equipmentLoan,
+              classSchedule.fecha_clase,
+              classSchedule.hora_inicio,
+              classSchedule.hora_fin
+            )
+          ) {
+            equipmentSlot = selectedGroupedSlot;
+          }
+        } else if (!isDeferredScheduleGroupRequest) {
+          equipmentSlot = findEquipmentSlotCoveringWindow(
+            equipmentLoan,
+            payload.fecha_inicio.slice(0, 10),
+            payload.fecha_inicio.slice(11, 16),
+            payload.fecha_fin.slice(11, 16)
+          );
+        }
+        if (!isDeferredScheduleGroupRequest && (!equipmentSlot || !equipmentSlot.disponible)) {
+          return res.status(409).json({
+            success: false,
+            message: isGroupedClassRequest
+              ? `El equipo ${equipmentLoan.equipo.nombre || ''} no está disponible durante esa clase.`
+              : `El equipo ${equipmentLoan.equipo.nombre || ''} no está disponible en el horario seleccionado.`,
+          });
+        }
+
+        if (!isDeferredScheduleGroupRequest) {
+          const modeValidationError = evaluateLoanModeConstraints({
+            payload,
+            selectedSlot: selectedGroupedSlot,
+            reglasPrestamo: equipmentLoan.reglasPrestamo,
+          });
+          if (modeValidationError) {
+            return res.status(400).json({
+              success: false,
+              message: modeValidationError,
+            });
+          }
+        }
+        const locationValidationError = evaluateLoanLocationConstraints({
+          payload,
+          equipo: equipmentLoan.equipo,
+          reglasPrestamo: equipmentLoan.reglasPrestamo,
+        });
+        if (locationValidationError) {
+          return res.status(400).json({
+            success: false,
+            message: locationValidationError,
+          });
+        }
+        equipmentAvailability.push({ equipmentLoan, equipmentSlot });
+      }
+
+      const equipmentInventoryResult = payload.equipo_ids.length
+        ? await pool.query(
+            `
+              SELECT id, inventario_id
+              FROM equipo_catalogo
+              WHERE id = ANY($1::int[])
+            `,
+            [payload.equipo_ids.map(Number)]
+          )
+        : { rows: [] };
+      if (equipmentInventoryResult.rows.length !== payload.equipo_ids.length) {
+        return res.status(400).json({
+          success: false,
+          message: 'Uno o más equipos seleccionados ya no existen.',
+        });
+      }
+      const equipmentInventoryIds = equipmentInventoryResult.rows
+        .map((item) => Number(item.inventario_id))
+        .filter(Number.isInteger);
+      const availableComplementaryReferences = await fetchComplementaryLoanReferences(
+        ualId,
+        equipmentInventoryIds
+      );
+      const complementaryById = new Map(
+        availableComplementaryReferences.map((item) => [String(item.id), item])
+      );
+      complementaryReferences = payload.inventario_complementario_ids.map((id) =>
+        complementaryById.get(id)
+      );
+      if (complementaryReferences.some((item) => !item)) {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Uno o más elementos complementarios ya no pertenecen al inventario aprobado del laboratorio.',
+        });
+      }
+      if (
+        complementaryReferences.some(
+          (item) => item.modo_control === 'cantidad' && Number(item.cantidad_disponible || 0) < 1
+        )
+      ) {
+        return res.status(409).json({
+          success: false,
+          message: 'Uno o más elementos complementarios no tienen unidades disponibles.',
+        });
+      }
+
+      groupedEquipment = equipmentAvailability.map(({ equipmentLoan }) => ({
+        id: Number(equipmentLoan.equipo.id),
+        codigo: equipmentLoan.equipo.codigo || '',
+        nombre: equipmentLoan.equipo.nombre || 'Equipo',
+      }));
+      selectedSlot = equipmentAvailability[0]?.equipmentSlot || null;
+    } else {
+      if (await equipoBloqueadoPorMantenimiento(pool, payload.equipo_id)) {
+        return res.status(409).json({
+          success: false,
+          message: MENSAJE_EQUIPO_EN_MANTENIMIENTO,
+        });
+      }
+
+      const selectedDate = payload.fecha_inicio.slice(0, 10);
+      const selectedStartTime = payload.fecha_inicio.slice(11, 16);
+      const selectedEndTime = payload.fecha_fin.slice(11, 16);
       selectedSlot = disponibilidad.horariosDisponibles.find(
         (slot) =>
           slot.fecha === selectedDate &&
           slot.horaInicio === selectedStartTime &&
-          selectedEndTime <= slot.horaFin &&
-          selectedEndTime > slot.horaInicio
+          slot.horaFin === selectedEndTime
       );
-    }
-
-    if (!selectedSlot) {
-      return res.status(400).json({
-        success: false,
-        message: 'El horario seleccionado no coincide con la disponibilidad del equipo.',
+      if (!selectedSlot) {
+        selectedSlot = disponibilidad.horariosDisponibles.find(
+          (slot) =>
+            slot.fecha === selectedDate &&
+            slot.horaInicio === selectedStartTime &&
+            selectedEndTime <= slot.horaFin &&
+            selectedEndTime > slot.horaInicio
+        );
+      }
+      if (!selectedSlot) {
+        return res.status(400).json({
+          success: false,
+          message: 'El horario seleccionado no coincide con la disponibilidad del equipo.',
+        });
+      }
+      const modeValidationError = evaluateLoanModeConstraints({
+        payload,
+        selectedSlot,
+        reglasPrestamo: disponibilidad.reglasPrestamo,
       });
-    }
-
-    const modeValidationError = evaluateLoanModeConstraints({ payload, selectedSlot });
-    if (modeValidationError) {
-      return res.status(400).json({
-        success: false,
-        message: modeValidationError,
+      if (modeValidationError) {
+        return res.status(400).json({
+          success: false,
+          message: modeValidationError,
+        });
+      }
+      const locationValidationError = evaluateLoanLocationConstraints({
+        payload,
+        equipo: disponibilidad.equipo,
+        reglasPrestamo: disponibilidad.reglasPrestamo,
       });
+      if (locationValidationError) {
+        return res.status(400).json({
+          success: false,
+          message: locationValidationError,
+        });
+      }
     }
 
-    const shouldQueueRequest = !selectedSlot.disponible;
+    const shouldQueueRequest = isGroupedLoanRequest ? false : !selectedSlot.disponible;
 
     const fechaInicio = parseBogotaDateTime(payload.fecha_inicio);
     const fechaFin = parseBogotaDateTime(payload.fecha_fin);
@@ -10249,7 +14069,11 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
 
     const globalParameters = await fetchGlobalLoanPracticeParameters();
     const monthlyLoanLimit = Number(globalParameters.max_horas_mes_prestamos || 0);
-    if (Number.isFinite(monthlyLoanLimit) && monthlyLoanLimit > 0) {
+    if (
+      !isDeferredScheduleGroupRequest &&
+      Number.isFinite(monthlyLoanLimit) &&
+      monthlyLoanLimit > 0
+    ) {
       const usedHoursThisMonth = await calculateMonthlyLoanHours(usuario.id);
       if (usedHoursThisMonth + requestedHours > monthlyLoanLimit) {
         return res.status(400).json({
@@ -10264,85 +14088,164 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
     try {
       await client.query('BEGIN');
 
+      const equipmentIdsToInsert = isGroupedLoanRequest
+        ? payload.equipo_ids.map(Number)
+        : [Number(payload.equipo_id)];
       const equipmentResult = await client.query(
         `
           SELECT id, codigo, nombre, facultad, laboratorio
           FROM equipo_catalogo
-          WHERE id = $1
-          LIMIT 1
+          WHERE id = ANY($1::int[])
+          ORDER BY id ASC
         `,
-        [Number(payload.equipo_id)]
+        [equipmentIdsToInsert]
       );
-
+      if (equipmentResult.rows.length !== equipmentIdsToInsert.length) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message:
+            'Uno o más equipos dejaron de estar disponibles. Actualiza la página e inténtalo nuevamente.',
+        });
+      }
       const equipo = equipmentResult.rows[0] || null;
+      const groupId = isGroupedLoanRequest ? crypto.randomUUID() : null;
+      const reservationCode = groupId ? `MILAB-${groupId.slice(0, 12).toUpperCase()}` : null;
+      const solicitudGrupo = isGroupedLoanRequest
+        ? {
+            id: groupId,
+            codigo: reservationCode,
+            tipo: isGroupedClassRequest
+              ? 'clase'
+              : isGroupedInternalRequest
+                ? 'interno'
+                : 'externo',
+            reglamentoAceptado: true,
+            fechaAceptacionReglamento: new Date().toISOString(),
+            ...(isGroupedClassRequest
+              ? {
+                  clase: {
+                    horarioSalaId: Number(classSchedule.id),
+                    horarioSalaIds: classSchedule.horario_sala_ids || [Number(classSchedule.id)],
+                    fecha: classSchedule.fecha_clase,
+                    horaInicio: classSchedule.hora_inicio,
+                    horaFin: classSchedule.hora_fin,
+                    sala: classSchedule.sala_nombre || '',
+                    asignatura: classSchedule.asignatura || '',
+                    docente: classSchedule.docente || '',
+                  },
+                }
+              : { horario: { pendienteAsignacion: true } }),
+            equipos: groupedEquipment,
+            ualId: Number(groupedLaboratory.ual_id),
+            laboratorio: groupedLaboratory.laboratorio || '',
+            facultad: groupedLaboratory.facultad || '',
+            complementarios: complementaryReferences.map((item) => ({
+              id: Number(item.id),
+              codigo: item.codigo || '',
+              nombre: item.nombre || 'Inventario complementario',
+              cantidad: 1,
+              modoControl: item.modo_control || 'individual',
+              unidad: item.unidad || '',
+            })),
+            ...(isGroupedExternalRequest
+              ? {
+                  contactoExterno: {
+                    correoPersonal: payload.contacto_externo.correo_personal,
+                    direccion: payload.contacto_externo.direccion,
+                    barrio: payload.contacto_externo.barrio,
+                    celular: payload.contacto_externo.celular,
+                  },
+                }
+              : {}),
+          }
+        : null;
+      const formatPayload = solicitudGrupo ? { solicitudGrupo } : null;
       const insertColumns = [
         'usuario_id',
         'equipo_id',
         'fecha_inicio',
         'fecha_fin',
         'justificacion_academica',
+        'ambito_prestamo',
         'categoria_practica',
         'estado',
         'tipo_aprobacion',
         'firma_digital',
         'fecha_firma',
       ];
-      const insertValues = [
-        usuario.id,
-        Number(payload.equipo_id),
-        fechaInicio,
-        fechaFin,
-        justificacionPersistida,
-        payload.categoria_practica,
-        shouldQueueRequest ? 'en_cola' : 'pendiente',
-        'manual',
-        payload.firma_digital,
-        payload.firma_digital ? new Date() : null,
-      ];
-
-      const insertPlaceholders = insertValues.map(function (_, index) {
-        return `$${index + 1}`;
-      });
-      const result = await client.query(
-        `
-          INSERT INTO solicitud_prestamo (
-            ${insertColumns.join(', ')}
-          )
-          VALUES (${insertPlaceholders.join(', ')})
-          RETURNING id, fecha_creacion
-        `,
-        insertValues
-      );
-
-      if (shouldQueueRequest) {
-        await client.query(
+      if (isGroupedLoanRequest) insertColumns.push('formato_payload');
+      const insertedRequests = [];
+      for (const equipmentId of equipmentIdsToInsert.length ? equipmentIdsToInsert : [null]) {
+        const insertValues = [
+          usuario.id,
+          equipmentId,
+          fechaInicio,
+          fechaFin,
+          justificacionPersistida,
+          payload.ambito_prestamo,
+          payload.categoria_practica,
+          shouldQueueRequest ? 'en_cola' : 'pendiente',
+          'manual',
+          payload.firma_digital,
+          payload.firma_digital ? new Date() : null,
+        ];
+        if (isGroupedLoanRequest) insertValues.push(JSON.stringify(formatPayload));
+        const insertPlaceholders = insertValues.map(function (_, index) {
+          const placeholder = `$${index + 1}`;
+          return isGroupedLoanRequest && index === insertValues.length - 1
+            ? `${placeholder}::jsonb`
+            : placeholder;
+        });
+        const result = await client.query(
           `
-            INSERT INTO cola_solicitud (
-              tipo,
-              estado,
-              usuario_id,
-              equipo_id,
-              laboratorio,
-              fecha_inicio,
-              fecha_fin,
-              observaciones,
-              referencia_id
+            INSERT INTO solicitud_prestamo (
+              ${insertColumns.join(', ')}
             )
-            VALUES ('prestamo', 'pendiente', $1, $2, $3, $4, $5, $6, $7)
+            VALUES (${insertPlaceholders.join(', ')})
+            RETURNING id, fecha_creacion
           `,
-          [
-            usuario.id,
-            Number(payload.equipo_id),
-            sanitizeText(equipo?.laboratorio),
-            fechaInicio,
-            fechaFin,
-            justificacionPersistida,
-            result.rows[0]?.id || null,
-          ]
+          insertValues
         );
+        const insertedRequest = result.rows[0] || null;
+        if (insertedRequest) insertedRequests.push(insertedRequest);
+
+        if (shouldQueueRequest) {
+          await client.query(
+            `
+              INSERT INTO cola_solicitud (
+                tipo,
+                estado,
+                usuario_id,
+                equipo_id,
+                laboratorio,
+                fecha_inicio,
+                fecha_fin,
+                observaciones,
+                referencia_id
+              )
+              VALUES ('prestamo', 'pendiente', $1, $2, $3, $4, $5, $6, $7)
+            `,
+            [
+              usuario.id,
+              equipmentId,
+              sanitizeText(equipo?.laboratorio),
+              fechaInicio,
+              fechaFin,
+              justificacionPersistida,
+              insertedRequest?.id || null,
+            ]
+          );
+        }
       }
 
       await client.query('COMMIT');
+
+      publishIncomingRequest({
+        ualId: groupedLaboratory?.ual_id || disponibilidad?.equipo?.ual_id,
+        type: 'prestamo',
+        requestId: insertedRequests[0]?.id,
+      });
 
       sendPrestamosNotification({
         sourceSystem: 'prestamos',
@@ -10355,24 +14258,40 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
           : 'Solicitud de prestamo registrada',
         variables: {
           usuarioNombre: usuario.nombre || 'Usuario',
-          solicitudId: result.rows[0]?.id || '',
-          equipoNombre: equipo?.nombre || 'Equipo',
-          fechaInicio: formatPdfDateTime(fechaInicio),
-          fechaFin: formatPdfDateTime(fechaFin),
+          solicitudId: insertedRequests[0]?.id || '',
+          equipoNombre: isGroupedLoanRequest
+            ? groupedEquipment
+                .map((item) => item.nombre)
+                .concat(complementaryReferences.map((item) => item.nombre))
+                .join(', ')
+            : equipo?.nombre || 'Equipo',
+          fechaInicio: isDeferredScheduleGroupRequest
+            ? 'Pendiente de asignación por el laboratorista'
+            : formatPdfDateTime(fechaInicio),
+          fechaFin: isDeferredScheduleGroupRequest
+            ? 'Pendiente de asignación por el laboratorista'
+            : formatPdfDateTime(fechaFin),
+          codigoReserva: reservationCode || '',
           appUrl: getMilabAppUrl(),
           seguimientoPath: '/prestamos/mis-solicitudes',
         },
-        correlationId: `prestamo-solicitud-${result.rows[0]?.id || 'nuevo'}`,
+        correlationId: `prestamo-solicitud-${insertedRequests[0]?.id || 'nuevo'}`,
       });
 
       return res.json({
         success: true,
         en_cola: shouldQueueRequest,
         tipo_prestamo: payload.tipo_prestamo,
+        codigo_reserva: reservationCode,
         message: shouldQueueRequest
           ? 'Horario ocupado. Tu solicitud quedo en cola de espera.'
-          : 'Solicitud de prestamo creada exitosamente',
-        solicitud: result.rows[0] || null,
+          : isGroupedLoanRequest
+            ? isGroupedClassRequest
+              ? 'Solicitud agrupada creada y enviada para aprobación.'
+              : `Solicitud ${isGroupedInternalRequest ? 'interna' : 'externa'} agrupada creada y pendiente de asignación de horario por el laboratorista.`
+            : 'Solicitud de prestamo creada exitosamente',
+        solicitud: insertedRequests[0] || null,
+        elementos_solicitados: isGroupedLoanRequest ? solicitudGrupo : null,
       });
     } catch (error) {
       await client.query('ROLLBACK');
@@ -10388,6 +14307,187 @@ router.post('/solicitudes/crear', requireSolicitudesAuthorized, async function (
     });
   }
 });
+
+router.get(
+  '/api/notificaciones-estudiante',
+  requireStudentNotificationsAuthorized,
+  async function (req, res) {
+    res.setHeader('Cache-Control', 'no-store');
+
+    try {
+      const usuario = await fetchSessionUsuario(req);
+      if (!usuario?.id) {
+        return res.status(401).json({
+          success: false,
+          message: 'No fue posible identificar al estudiante autenticado.',
+        });
+      }
+
+      const [loansResult, practicesResult, returnsResult] = await Promise.all([
+        pool.query(
+          `
+            SELECT
+              sp.id,
+              sp.estado,
+              sp.motivo_rechazo,
+              sp.fecha_creacion,
+              sp.fecha_modificacion,
+              sp.formato_payload->'solicitudGrupo'->>'codigo' AS codigo_grupo,
+              e.nombre AS equipo_nombre
+            FROM solicitud_prestamo sp
+            LEFT JOIN equipo_catalogo e ON e.id = sp.equipo_id
+            WHERE sp.usuario_id = $1
+              AND sp.fecha_modificacion >= CURRENT_TIMESTAMP - INTERVAL '30 days'
+              AND (
+                sp.estado <> 'pendiente'
+                OR sp.fecha_modificacion > sp.fecha_creacion + INTERVAL '1 minute'
+              )
+            ORDER BY sp.fecha_modificacion DESC, sp.id DESC
+            LIMIT 50
+          `,
+          [usuario.id]
+        ),
+        pool.query(
+          `
+            SELECT
+              rp.id,
+              rp.estado,
+              rp.motivo_rechazo,
+              rp.fecha_creacion,
+              rp.fecha_modificacion,
+              rp.tipo_practica,
+              rp.laboratorio
+            FROM reserva_practica rp
+            WHERE rp.usuario_id = $1
+              AND rp.fecha_modificacion >= CURRENT_TIMESTAMP - INTERVAL '30 days'
+              AND (
+                rp.estado NOT IN ('pendiente', 'por_aprobacion')
+                OR rp.fecha_modificacion > rp.fecha_creacion + INTERVAL '1 minute'
+              )
+            ORDER BY rp.fecha_modificacion DESC, rp.id DESC
+            LIMIT 50
+          `,
+          [usuario.id]
+        ),
+        pool.query(
+          `
+            SELECT
+              sp.id AS solicitud_id,
+              ee.id AS entrega_id,
+              ee.fecha_devolucion_esperada,
+              e.nombre AS equipo_nombre
+            FROM entrega_equipo ee
+            JOIN solicitud_prestamo sp ON sp.id = ee.solicitud_prestamo_id
+            LEFT JOIN equipo_catalogo e ON e.id = sp.equipo_id
+            WHERE sp.usuario_id = $1
+              AND sp.activo = TRUE
+              AND sp.estado = 'activo'
+              AND ee.activo = TRUE
+              AND ee.fecha_devolucion_real IS NULL
+              AND ee.fecha_devolucion_esperada IS NOT NULL
+              AND ee.fecha_devolucion_esperada <= CURRENT_TIMESTAMP + INTERVAL '24 hours'
+            ORDER BY ee.fecha_devolucion_esperada ASC, ee.id DESC
+            LIMIT 50
+          `,
+          [usuario.id]
+        ),
+      ]);
+
+      const statusLabels = {
+        prestamo: {
+          aprobado: 'aprobado',
+          activo: 'activo',
+          finalizado: 'finalizado',
+          completado: 'completado',
+          rechazado: 'rechazado',
+          cancelado: 'cancelado',
+        },
+        practica: {
+          aprobada: 'aprobada',
+          activa: 'activa',
+          iniciada: 'iniciada',
+          con_comentarios: 'con comentarios',
+          en_cola: 'en lista de espera',
+          por_aprobacion: 'pendiente de aprobación',
+          completada: 'completada',
+          finalizada: 'finalizada',
+          rechazada: 'rechazada',
+          cancelada: 'cancelada',
+          no_asistio: 'marcada como inasistencia',
+        },
+      };
+      const notifications = new Map();
+      const formatDate = (value) => {
+        const date = value ? new Date(value) : null;
+        return date && !Number.isNaN(date.getTime()) ? date.toISOString() : null;
+      };
+      const addRequestNotification = (item, type) => {
+        const status = String(item.estado || '').toLowerCase();
+        const modifiedAt = formatDate(item.fecha_modificacion || item.fecha_creacion);
+        if (!modifiedAt) return;
+
+        const identifier =
+          type === 'prestamo' && item.codigo_grupo ? String(item.codigo_grupo) : String(item.id);
+        const key = `${type}-${identifier}-${status}-${modifiedAt}`;
+        if (notifications.has(key)) return;
+
+        const kind = type === 'practica' ? 'Práctica' : 'Préstamo';
+        const statusLabel = statusLabels[type][status] || status.replaceAll('_', ' ');
+        const itemName =
+          type === 'practica' ? item.laboratorio : item.equipo_nombre || `solicitud #${item.id}`;
+        const message = item.motivo_rechazo
+          ? `${kind} ${statusLabel}: ${item.motivo_rechazo}`
+          : `${kind} ${statusLabel}${itemName ? ` · ${itemName}` : ''}.`;
+
+        notifications.set(key, {
+          key,
+          type,
+          title: `${kind}: ${statusLabel}`,
+          message,
+          createdAt: modifiedAt,
+          href:
+            type === 'practica'
+              ? `/milab/prestamos/practicas/mis-reservas#reserva-${encodeURIComponent(item.id)}`
+              : `/milab/prestamos/mis-solicitudes#solicitud-${encodeURIComponent(item.id)}`,
+        });
+      };
+
+      (loansResult.rows || []).forEach((item) => addRequestNotification(item, 'prestamo'));
+      (practicesResult.rows || []).forEach((item) => addRequestNotification(item, 'practica'));
+
+      (returnsResult.rows || []).forEach((item) => {
+        const dueAt = formatDate(item.fecha_devolucion_esperada);
+        if (!dueAt) return;
+        const overdue = new Date(dueAt).getTime() <= Date.now();
+        const key = `devolucion-${item.entrega_id}-${dueAt}`;
+        const dueDateLabel = new Date(dueAt).toLocaleString('es-CO', {
+          timeZone: 'America/Bogota',
+        });
+        notifications.set(key, {
+          key,
+          type: 'devolucion',
+          title: overdue ? 'Devolución vencida' : 'Devolución próxima',
+          message: `${overdue ? 'Debes devolver' : 'Recuerda devolver'} ${item.equipo_nombre || 'el equipo'} ${overdue ? 'lo antes posible' : 'antes de la fecha límite'}: ${dueDateLabel}.`,
+          createdAt: dueAt,
+          href: `/milab/prestamos/mis-solicitudes#solicitud-${encodeURIComponent(item.solicitud_id)}`,
+        });
+      });
+
+      return res.json({
+        success: true,
+        notifications: [...notifications.values()].sort(
+          (left, right) => new Date(right.createdAt) - new Date(left.createdAt)
+        ),
+      });
+    } catch (error) {
+      console.error('Error consultando notificaciones del estudiante:', error);
+      return res.status(500).json({
+        success: false,
+        message: 'No fue posible cargar tus notificaciones.',
+      });
+    }
+  }
+);
 
 router.get('/mis-solicitudes', requireMisSolicitudesAuthorized, async function (req, res) {
   try {
@@ -10443,27 +14543,31 @@ router.get('/mis-solicitudes', requireMisSolicitudesAuthorized, async function (
       `
         SELECT
           sp.id,
+          sp.formato_payload,
           sp.fecha_inicio,
           sp.fecha_fin,
           sp.justificacion_academica,
+          sp.ambito_prestamo,
           sp.categoria_practica,
           sp.estado,
           sp.motivo_rechazo,
           sp.fecha_creacion,
+          sp.formato_payload,
           e.codigo AS equipo_codigo,
           e.nombre AS equipo_nombre,
           e.descripcion AS equipo_descripcion,
-          e.laboratorio,
+          COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio') AS laboratorio,
           COALESCE(e.facultad, f.nombre) AS facultad
         FROM solicitud_prestamo sp
-        JOIN equipo_catalogo e
+        LEFT JOIN equipo_catalogo e
           ON e.id = sp.equipo_id
         LEFT JOIN LATERAL (
           SELECT f.nombre
           FROM ual u
           JOIN dependencia_facultad f
             ON f.dependencia_facultad_id = u.facultad_id
-          WHERE UPPER(u.nombre) = UPPER(e.laboratorio)
+          WHERE u.ual_id = NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int
+             OR UPPER(u.nombre) = UPPER(e.laboratorio)
           ORDER BY u.ual_id ASC
           LIMIT 1
         ) f
@@ -10474,7 +14578,9 @@ router.get('/mis-solicitudes', requireMisSolicitudesAuthorized, async function (
       [usuario.id]
     );
 
-    const solicitudes = (result.rows || []).map((item) => normalizeLoanRecordForDisplay(item));
+    const solicitudes = collapseGroupedLoanRecords(
+      (result.rows || []).map((item) => normalizeLoanRecordForDisplay(item))
+    );
 
     return res.render('home/prestamos/solicitudes/mis-solicitudes', {
       solicitudes,
@@ -10524,12 +14630,80 @@ router.get(
   }
 );
 
+router.get(
+  '/solicitudes/:id/formato-pdf',
+  requirePrestamosDocumentAccess,
+  async function (req, res) {
+    if (!isValidLoanRequestId(req.params.id)) {
+      return res.status(400).send('La solicitud seleccionada no es valida.');
+    }
+
+    try {
+      const loan = await fetchLoanDocumentRecord(req, req.params.id);
+      if (!loan?.solicitud_grupo) {
+        return res.status(404).send('No se encontro el formato de la solicitud agrupada.');
+      }
+      return sendLoanComprobantePdf(res, loan);
+    } catch (error) {
+      console.error('Error generando formato SIGUD de solicitud de prestamo:', error);
+      return res.status(500).send('No fue posible generar el formato de la solicitud.');
+    }
+  }
+);
+
 router.get('/api/reglamento/descargar', requireSolicitudesAuthorized, async function (req, res) {
   try {
+    let ualId = Number(req.query.ual_id);
+    if ((!Number.isInteger(ualId) || ualId <= 0) && req.query.facultad && req.query.laboratorio) {
+      const ual = await fetchUalLoanConfigurationByNames(
+        sanitizeText(req.query.facultad),
+        sanitizeText(req.query.laboratorio)
+      );
+      ualId = Number(ual?.ualId || 0);
+    }
+
+    if (Number.isInteger(ualId) && ualId > 0) {
+      const customRegulationPdf = await fetchUalRegulationPdf(ualId);
+      if (customRegulationPdf) {
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `inline; filename="Reglamento_UAL_${ualId}.pdf"`);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        return res.send(customRegulationPdf);
+      }
+    }
+
     return sendLoanGeneralReglamentoPdf(res);
   } catch (error) {
     console.error('Error generando reglamento general de prestamos MiLab:', error);
     return res.status(500).send('No fue posible generar el reglamento.');
+  }
+});
+
+router.get('/salas/ual/:id/reglamento-pdf', requireSalasAuthorized, async function (req, res) {
+  const ualId = Number(req.params.id);
+  if (!Number.isInteger(ualId) || ualId <= 0) {
+    return res.status(400).send('La UAL seleccionada no es valida.');
+  }
+
+  try {
+    const scope = await resolveLoanManagementScope(req);
+    const managedUal = await fetchManagedUalById(ualId, scope);
+    if (!managedUal) {
+      return res.status(404).send('La UAL no existe o no pertenece a tu alcance de gestion.');
+    }
+
+    const regulationPdf = await fetchUalRegulationPdf(ualId);
+    if (!regulationPdf) {
+      return res.status(404).send('Esta UAL no tiene un reglamento propio cargado.');
+    }
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="Reglamento_UAL_${ualId}.pdf"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(regulationPdf);
+  } catch (error) {
+    console.error('Error consultando reglamento PDF de UAL MiLab:', error);
+    return res.status(500).send('No fue posible consultar el reglamento de la UAL.');
   }
 });
 
@@ -10559,6 +14733,11 @@ router.get(
 router.get('/gestion-solicitudes', requireGestionSolicitudesAuthorized, async function (req, res) {
   try {
     const capabilities = buildPrestamosCapabilities(req.session?.user || null);
+    const liveRequestKeys = await safeFetch(
+      async () => fetchIncomingRequestKeysForManagement(req),
+      [],
+      'fetchIncomingRequestKeysForManagement'
+    );
     const scope = await resolveLoanManagementScope(req);
     let solicitudes = [];
 
@@ -10571,7 +14750,11 @@ router.get('/gestion-solicitudes', requireGestionSolicitudesAuthorized, async fu
         whereParts.push(`f.dependencia_facultad_id = ANY($${params.length}::int[])`);
       }
 
-      const laboratoryClause = buildLaboratoryNameScopeClause('e.laboratorio', scope, params);
+      const laboratoryClause = buildLaboratoryNameScopeClause(
+        "COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio')",
+        scope,
+        params
+      );
       if (laboratoryClause) {
         whereParts.push(laboratoryClause.replace(/^\s*AND\s+/i, ''));
       }
@@ -10584,26 +14767,29 @@ router.get('/gestion-solicitudes', requireGestionSolicitudesAuthorized, async fu
             sp.fecha_inicio,
             sp.fecha_fin,
             sp.justificacion_academica,
+            sp.ambito_prestamo,
             sp.categoria_practica,
             sp.estado,
             sp.tipo_aprobacion,
             sp.fecha_creacion,
             sp.firma_digital,
+            sp.formato_payload,
             e.codigo AS equipo_codigo,
             e.nombre AS equipo_nombre,
             e.descripcion AS equipo_descripcion,
-            e.laboratorio,
+            COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio') AS laboratorio,
             COALESCE(e.facultad, f.nombre) AS facultad,
             u.nombre AS usuario_nombre,
             u.documento AS usuario_documento,
             u.correo AS usuario_correo
           FROM solicitud_prestamo sp
-          JOIN equipo_catalogo e
+          LEFT JOIN equipo_catalogo e
             ON e.id = sp.equipo_id
           JOIN usuario u
             ON u.id = sp.usuario_id
           LEFT JOIN ual ul
-            ON UPPER(ul.nombre) = UPPER(e.laboratorio)
+            ON ul.ual_id = NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int
+            OR UPPER(ul.nombre) = UPPER(e.laboratorio)
           LEFT JOIN dependencia_facultad f
             ON f.dependencia_facultad_id = ul.facultad_id
           WHERE ${whereParts.join(' AND ')}
@@ -10612,7 +14798,9 @@ router.get('/gestion-solicitudes', requireGestionSolicitudesAuthorized, async fu
         params
       );
 
-      solicitudes = (result.rows || []).map((item) => normalizeLoanRecordForDisplay(item));
+      solicitudes = collapseGroupedLoanRecords(
+        (result.rows || []).map((item) => normalizeLoanRecordForDisplay(item))
+      );
       const now = new Date();
 
       for (const solicitud of solicitudes) {
@@ -10685,6 +14873,7 @@ router.get('/gestion-solicitudes', requireGestionSolicitudesAuthorized, async fu
     return res.render('home/prestamos/solicitudes/gestion-solicitudes', {
       solicitudes,
       capabilities,
+      liveRequestKeys,
       successMessage: sanitizeText(req.query.success),
       errorMessage: sanitizeText(req.query.error),
     });
@@ -10693,6 +14882,7 @@ router.get('/gestion-solicitudes', requireGestionSolicitudesAuthorized, async fu
     return res.render('home/prestamos/solicitudes/gestion-solicitudes', {
       solicitudes: [],
       capabilities: buildPrestamosCapabilities(req.session?.user || null),
+      liveRequestKeys: [],
       successMessage: '',
       errorMessage: resolveLoanDbErrorMessage(
         error,
@@ -10735,6 +14925,326 @@ router.post(
         return res.status(409).json({
           success: false,
           message: 'La solicitud ya fue procesada.',
+        });
+      }
+
+      if (solicitud.solicitud_grupo?.id) {
+        const isPendingDeferredSchedule =
+          ['interno', 'externo'].includes(solicitud.solicitud_grupo.tipo) &&
+          solicitud.solicitud_grupo.horario?.pendienteAsignacion;
+        const approvalAmbito = solicitud.solicitud_grupo.tipo === 'externo' ? 'externo' : 'interno';
+        let approvalFechaInicio = null;
+        let approvalFechaFin = null;
+        let approvedHorario = null;
+        let groupedUalId = Number(solicitud.laboratorio_ual_id) || null;
+        if (isPendingDeferredSchedule) {
+          const fechaInicioInput = sanitizeLocalDateTime(
+            req.body.fechaInicio || req.body.fecha_inicio
+          );
+          const fechaFinInput = sanitizeLocalDateTime(req.body.fechaFin || req.body.fecha_fin);
+          const approvalValidationError = validateLoanRequestPayload({
+            equipo_id: solicitud.equipo_id,
+            fecha_inicio: fechaInicioInput,
+            fecha_fin: fechaFinInput,
+            tipo_prestamo: 'libre',
+            ambito_prestamo: approvalAmbito,
+            justificacion_academica: parseLoanModeAndJustification(
+              solicitud.justificacion_academica
+            ).justificacion_academica,
+            categoria_practica: solicitud.categoria_practica,
+            firma_digital: solicitud.firma_digital,
+            inventario_complementario_ids: (solicitud.solicitud_grupo.complementarios || []).map(
+              (item) => String(item.id)
+            ),
+          });
+          if (approvalValidationError) {
+            return res.status(400).json({
+              success: false,
+              message: approvalValidationError,
+            });
+          }
+
+          const holiday = await findColombianHoliday(fechaInicioInput.slice(0, 10));
+          if (holiday) {
+            return res.status(400).json({
+              success: false,
+              message: `No se admiten préstamos en el festivo nacional ${holiday.nombre}.`,
+            });
+          }
+
+          for (const equipment of solicitud.solicitud_grupo.equipos || []) {
+            const equipmentAvailability = await buildEquipmentLoanAvailability(equipment.id);
+            if (
+              !equipmentAvailability ||
+              String(equipmentAvailability.equipo.estado || '').toLowerCase() !== 'disponible'
+            ) {
+              return res.status(409).json({
+                success: false,
+                message: `El equipo ${equipment.nombre || ''} ya no está disponible.`,
+              });
+            }
+            const equipmentUalId = Number(equipmentAvailability.equipo.ual_id);
+            if (groupedUalId !== null && groupedUalId !== equipmentUalId) {
+              return res.status(409).json({
+                success: false,
+                message: 'Los equipos ya no pertenecen al mismo laboratorio.',
+              });
+            }
+            groupedUalId = equipmentUalId;
+            if (await equipoBloqueadoPorMantenimiento(pool, equipment.id)) {
+              return res.status(409).json({
+                success: false,
+                message: MENSAJE_EQUIPO_EN_MANTENIMIENTO,
+              });
+            }
+            const selectedEquipmentSlot = findEquipmentSlotCoveringWindow(
+              equipmentAvailability,
+              fechaInicioInput.slice(0, 10),
+              fechaInicioInput.slice(11, 16),
+              fechaFinInput.slice(11, 16)
+            );
+            if (!selectedEquipmentSlot) {
+              return res.status(409).json({
+                success: false,
+                message: `El horario elegido no está disponible para ${equipment.nombre || 'uno de los equipos'}.`,
+              });
+            }
+            if (!selectedEquipmentSlot.permiteSolicitudLibre) {
+              return res.status(409).json({
+                success: false,
+                message: 'El horario debe empezar antes del inicio de la franja configurada.',
+              });
+            }
+            const modeError = evaluateLoanModeConstraints({
+              payload: {
+                tipo_prestamo: 'libre',
+                ambito_prestamo: approvalAmbito,
+              },
+              selectedSlot: selectedEquipmentSlot,
+              reglasPrestamo: equipmentAvailability.reglasPrestamo,
+            });
+            if (modeError) {
+              return res.status(400).json({ success: false, message: modeError });
+            }
+            const locationError = evaluateLoanLocationConstraints({
+              payload: {
+                tipo_prestamo: 'libre',
+                ambito_prestamo: approvalAmbito,
+              },
+              equipo: equipmentAvailability.equipo,
+              reglasPrestamo: equipmentAvailability.reglasPrestamo,
+            });
+            if (locationError) {
+              return res.status(400).json({ success: false, message: locationError });
+            }
+          }
+
+          approvalFechaInicio = parseBogotaDateTime(fechaInicioInput);
+          approvalFechaFin = parseBogotaDateTime(fechaFinInput);
+          const requestedHours =
+            (approvalFechaFin.getTime() - approvalFechaInicio.getTime()) / (1000 * 60 * 60);
+          const globalParameters = await fetchGlobalLoanPracticeParameters();
+          const monthlyLoanLimit = Number(globalParameters.max_horas_mes_prestamos || 0);
+          if (Number.isFinite(monthlyLoanLimit) && monthlyLoanLimit > 0) {
+            const usedHoursThisMonth = await calculateMonthlyLoanHours(solicitud.usuario_id);
+            if (usedHoursThisMonth + requestedHours > monthlyLoanLimit) {
+              return res.status(400).json({
+                success: false,
+                message: `El horario asignado supera el límite mensual de ${monthlyLoanLimit} hora(s) para préstamos.`,
+              });
+            }
+          }
+          approvedHorario = {
+            fecha: fechaInicioInput.slice(0, 10),
+            horaInicio: fechaInicioInput.slice(11, 16),
+            horaFin: fechaFinInput.slice(11, 16),
+          };
+        }
+        let groupedRequests = [];
+        let requestIds = [];
+        try {
+          await client.query('BEGIN');
+          groupedRequests = await fetchManagedGroupedLoanRequests(
+            solicitud.solicitud_grupo,
+            solicitud,
+            scope,
+            client
+          );
+          if (
+            groupedRequests.length !==
+              Math.max((solicitud.solicitud_grupo.equipos || []).length, 1) ||
+            groupedRequests.some((item) => !['pendiente', 'en_cola'].includes(item.estado))
+          ) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({
+              success: false,
+              message: 'La solicitud agrupada ya fue procesada o no está completa.',
+            });
+          }
+
+          const equipmentIds = groupedRequests.map((item) => item.equipo_id);
+          requestIds = groupedRequests.map((item) => item.id);
+          const complementaryIds = (solicitud.solicitud_grupo.complementarios || [])
+            .map((item) => Number(item.id))
+            .filter(Number.isInteger);
+          if (complementaryIds.length) {
+            const complementaryAvailability = await client.query(
+              `
+                SELECT
+                  i.id,
+                  i.modo_control,
+                  COALESCE((
+                    SELECT SUM(ie.cantidad)
+                    FROM inventario_existencia ie
+                    WHERE ie.inventario_id = i.id
+                      AND ie.ubicacion = 'EXISTENCIA'
+                  ), 0) AS cantidad_disponible,
+                  (
+                    SELECT COUNT(DISTINCT reservada.formato_payload->'solicitudGrupo'->>'id')
+                    FROM solicitud_prestamo reservada
+                    WHERE reservada.id <> ALL($2::int[])
+                      AND reservada.estado IN ('aprobado', 'activo')
+                      AND reservada.fecha_inicio < $4
+                      AND reservada.fecha_fin > $3
+                      AND reservada.formato_payload->'solicitudGrupo'->'complementarios'
+                        @> jsonb_build_array(jsonb_build_object('id', i.id))
+                  ) AS unidades_reservadas
+                FROM inventario i
+                WHERE i.id = ANY($1::int[])
+                  AND i.laboratorio_ual_id = $5
+                  AND i.tipo_inventario = 'complementario'
+                  AND i.estado_aprobacion = 'aprobado'
+                  AND i.disponible_prestamo = TRUE
+                  AND i.activo = TRUE
+              `,
+              [
+                complementaryIds,
+                requestIds,
+                approvalFechaInicio || solicitud.fecha_inicio,
+                approvalFechaFin || solicitud.fecha_fin,
+                groupedUalId,
+              ]
+            );
+            const hasUnavailableComplementary =
+              complementaryAvailability.rows.length !== complementaryIds.length ||
+              complementaryAvailability.rows.some((item) => {
+                const reserved = Number(item.unidades_reservadas || 0);
+                return item.modo_control === 'individual'
+                  ? reserved > 0
+                  : Number(item.cantidad_disponible || 0) - reserved < 1;
+              });
+            if (hasUnavailableComplementary) {
+              await client.query('ROLLBACK');
+              return res.status(409).json({
+                success: false,
+                message:
+                  'Uno o más elementos complementarios ya no están disponibles en ese horario.',
+              });
+            }
+          }
+          const overlapResult = await client.query(
+            `
+              SELECT 1
+              FROM solicitud_prestamo
+              WHERE equipo_id = ANY($1::int[])
+                AND id <> ALL($2::int[])
+                AND estado IN ('aprobado', 'activo')
+                AND fecha_inicio < $4
+                AND fecha_fin > $3
+              LIMIT 1
+            `,
+            [
+              equipmentIds,
+              requestIds,
+              approvalFechaInicio || solicitud.fecha_inicio,
+              approvalFechaFin || solicitud.fecha_fin,
+            ]
+          );
+          if (overlapResult.rows.length) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({
+              success: false,
+              message:
+                'Uno de los equipos ya tiene otra solicitud aprobada o activa en ese horario.',
+            });
+          }
+
+          const result = await client.query(
+            `
+              UPDATE solicitud_prestamo
+              SET estado = 'aprobado',
+                  tipo_aprobacion = 'manual',
+                  motivo_rechazo = NULL,
+                  fecha_inicio = COALESCE($3, fecha_inicio),
+                  fecha_fin = COALESCE($4, fecha_fin),
+                  formato_payload = CASE
+                    WHEN $5::jsonb IS NULL THEN formato_payload
+                    ELSE jsonb_set(
+                      COALESCE(formato_payload, '{}'::jsonb),
+                      '{solicitudGrupo,horario}',
+                      $5::jsonb,
+                      TRUE
+                    )
+                  END,
+                  fecha_modificacion = CURRENT_TIMESTAMP
+              WHERE usuario_id = $2
+                AND formato_payload->'solicitudGrupo'->>'id' = $1
+                AND estado IN ('pendiente', 'en_cola')
+              RETURNING id
+            `,
+            [
+              solicitud.solicitud_grupo.id,
+              solicitud.usuario_id,
+              approvalFechaInicio,
+              approvalFechaFin,
+              approvedHorario ? JSON.stringify(approvedHorario) : null,
+            ]
+          );
+          if (result.rows.length !== groupedRequests.length) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({
+              success: false,
+              message: 'La solicitud agrupada fue modificada por otro usuario.',
+            });
+          }
+          await client.query('COMMIT');
+        } catch (error) {
+          await client.query('ROLLBACK');
+          throw error;
+        }
+        await registerPrestamosAuditEntry({
+          req,
+          accion: 'Aprobar Solicitud Agrupada Prestamo',
+          persona: `Codigo: ${solicitud.solicitud_grupo.codigo} | Solicitudes: ${requestIds.join(',')}`,
+        });
+        const recipientProfile = await fetchUserNotificationProfile(solicitud.usuario_id);
+        sendPrestamosNotification({
+          sourceSystem: 'prestamos',
+          templateName: 'prestamos/reserva_aprobada',
+          recipient: recipientProfile?.correo,
+          subject: 'Solicitud de prestamo aprobada',
+          variables: {
+            usuarioNombre: recipientProfile?.nombre || 'Usuario',
+            solicitudId: requestIds[0],
+            codigoReserva: solicitud.solicitud_grupo.codigo,
+            equipoNombre: [
+              ...(solicitud.solicitud_grupo.equipos || []),
+              ...(solicitud.solicitud_grupo.complementarios || []),
+            ]
+              .map((item) => item.nombre)
+              .join(', '),
+            fechaInicio: formatPdfDateTime(approvalFechaInicio || solicitud.fecha_inicio),
+            fechaFin: formatPdfDateTime(approvalFechaFin || solicitud.fecha_fin),
+            appUrl: getMilabAppUrl(),
+          },
+          correlationId: `prestamo-aprobado-${solicitud.solicitud_grupo.id}`,
+        });
+        return res.json({
+          success: true,
+          message: isPendingDeferredSchedule
+            ? `Solicitud ${approvalAmbito === 'externo' ? 'externa' : 'interna'} aprobada con horario asignado. Código de reserva: ${solicitud.solicitud_grupo.codigo}`
+            : `Solicitud agrupada aprobada. Código de reserva: ${solicitud.solicitud_grupo.codigo}`,
+          codigo_reserva: solicitud.solicitud_grupo.codigo,
         });
       }
 
@@ -10872,6 +15382,107 @@ router.post(
 
       const rejectionReason = sanitizeText(req.body.motivo_rechazo || req.body.motivoRechazo);
 
+      if (solicitud.solicitud_grupo?.id) {
+        let groupedRequests = [];
+        let sessionUsuario = null;
+        try {
+          await client.query('BEGIN');
+          groupedRequests = await fetchManagedGroupedLoanRequests(
+            solicitud.solicitud_grupo,
+            solicitud,
+            scope,
+            client
+          );
+          if (
+            groupedRequests.length !== (solicitud.solicitud_grupo.equipos || []).length ||
+            groupedRequests.some((item) => !['pendiente', 'en_cola'].includes(item.estado))
+          ) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({
+              success: false,
+              message: 'La solicitud agrupada ya fue procesada o no está completa.',
+            });
+          }
+
+          const result = await client.query(
+            `
+              UPDATE solicitud_prestamo
+              SET estado = 'rechazado',
+                  motivo_rechazo = $3,
+                  fecha_modificacion = CURRENT_TIMESTAMP
+              WHERE usuario_id = $2
+                AND formato_payload->'solicitudGrupo'->>'id' = $1
+                AND estado IN ('pendiente', 'en_cola')
+              RETURNING id
+            `,
+            [
+              solicitud.solicitud_grupo.id,
+              solicitud.usuario_id,
+              rejectionReason || 'Sin motivo especificado',
+            ]
+          );
+          if (result.rows.length !== groupedRequests.length) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({
+              success: false,
+              message: 'La solicitud agrupada fue modificada por otro usuario.',
+            });
+          }
+          sessionUsuario = await fetchSessionUsuario(req);
+          for (const groupedRequest of groupedRequests) {
+            if (groupedRequest.estado === 'en_cola') {
+              await updateLoanQueueEntryStatus(
+                client,
+                groupedRequest.id,
+                'cancelada',
+                sessionUsuario?.id
+              );
+            }
+          }
+          await client.query('COMMIT');
+        } catch (error) {
+          await client.query('ROLLBACK');
+          throw error;
+        }
+        await registerPrestamosAuditEntry({
+          req,
+          accion: 'Rechazar Solicitud Agrupada Prestamo',
+          persona: `Codigo: ${solicitud.solicitud_grupo.codigo} | Motivo: ${rejectionReason || 'Sin motivo especificado'}`,
+        });
+        const recipientProfile = await fetchUserNotificationProfile(solicitud.usuario_id);
+        sendPrestamosNotification({
+          sourceSystem: 'prestamos',
+          templateName: 'prestamos/reserva_rechazada',
+          recipient: recipientProfile?.correo,
+          subject: 'Solicitud de prestamo rechazada',
+          variables: {
+            usuarioNombre: recipientProfile?.nombre || 'Usuario',
+            solicitudId: groupedRequests[0]?.id || solicitud.id,
+            codigoReserva: solicitud.solicitud_grupo.codigo,
+            equipoNombre: [
+              ...(solicitud.solicitud_grupo.equipos || []),
+              ...(solicitud.solicitud_grupo.complementarios || []),
+            ]
+              .map((item) => item.nombre)
+              .join(', '),
+            fechaInicio: solicitud.solicitud_grupo.horario?.pendienteAsignacion
+              ? 'Horario pendiente de asignación'
+              : formatPdfDateTime(solicitud.fecha_inicio),
+            fechaFin: solicitud.solicitud_grupo.horario?.pendienteAsignacion
+              ? 'Horario pendiente de asignación'
+              : formatPdfDateTime(solicitud.fecha_fin),
+            motivoRechazo: rejectionReason || 'Sin motivo especificado',
+            appUrl: getMilabAppUrl(),
+          },
+          correlationId: `prestamo-rechazado-${solicitud.solicitud_grupo.id}`,
+        });
+        return res.json({
+          success: true,
+          message: `Solicitud agrupada rechazada. Código de reserva: ${solicitud.solicitud_grupo.codigo}`,
+          codigo_reserva: solicitud.solicitud_grupo.codigo,
+        });
+      }
+
       try {
         await client.query('BEGIN');
         const sessionUsuario = await fetchSessionUsuario(req);
@@ -10962,7 +15573,11 @@ router.get('/entrega-equipos', requireEntregaEquiposAuthorized, async function (
         whereParts.push(`f.dependencia_facultad_id = ANY($${params.length}::int[])`);
       }
 
-      const laboratoryClause = buildLaboratoryNameScopeClause('e.laboratorio', scope, params);
+      const laboratoryClause = buildLaboratoryNameScopeClause(
+        "COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio')",
+        scope,
+        params
+      );
       if (laboratoryClause) {
         whereParts.push(laboratoryClause.replace(/^\s*AND\s+/i, ''));
       }
@@ -10971,18 +15586,24 @@ router.get('/entrega-equipos', requireEntregaEquiposAuthorized, async function (
         `
           SELECT
             sp.id,
+            sp.formato_payload,
             sp.fecha_inicio,
             sp.fecha_fin,
             sp.justificacion_academica,
+            sp.ambito_prestamo,
             sp.categoria_practica,
             sp.estado,
             sp.fecha_creacion,
+            sp.firma_digital,
+            sp.fecha_firma,
             e.id AS equipo_id,
             e.codigo AS equipo_codigo,
             e.nombre AS equipo_nombre,
             e.descripcion AS equipo_descripcion,
-            e.laboratorio,
+            COALESCE(e.laboratorio, sp.formato_payload->'solicitudGrupo'->>'laboratorio') AS laboratorio,
             e.estado AS equipo_estado,
+            e.inventario_id,
+            inv.tipo_inventario,
             EXISTS (
               SELECT 1
               FROM incidencia i
@@ -11000,6 +15621,7 @@ router.get('/entrega-equipos', requireEntregaEquiposAuthorized, async function (
             COALESCE(e.facultad, f.nombre) AS facultad,
             u.nombre AS usuario_nombre,
             u.documento AS usuario_documento,
+            u.codigo AS usuario_codigo,
             u.correo AS usuario_correo,
             ee.id AS entrega_id,
             ee.fecha_entrega,
@@ -11009,14 +15631,17 @@ router.get('/entrega-equipos', requireEntregaEquiposAuthorized, async function (
             ee.condicion_devolucion,
             ee.lista_componentes
           FROM solicitud_prestamo sp
-          JOIN equipo_catalogo e
+          LEFT JOIN equipo_catalogo e
             ON e.id = sp.equipo_id
+          LEFT JOIN inventario inv
+            ON inv.id = e.inventario_id
           JOIN usuario u
             ON u.id = sp.usuario_id
           LEFT JOIN entrega_equipo ee
             ON ee.solicitud_prestamo_id = sp.id
           LEFT JOIN ual ul
-            ON UPPER(ul.nombre) = UPPER(e.laboratorio)
+            ON ul.ual_id = NULLIF(sp.formato_payload->'solicitudGrupo'->>'ualId', '')::int
+            OR UPPER(ul.nombre) = UPPER(e.laboratorio)
           LEFT JOIN dependencia_facultad f
             ON f.dependencia_facultad_id = ul.facultad_id
           WHERE ${whereParts.join(' AND ')}
@@ -11030,6 +15655,7 @@ router.get('/entrega-equipos', requireEntregaEquiposAuthorized, async function (
         const eligibility = buildLastMinuteEligibilityResult(item.fecha_inicio, item.fecha_fin);
         return {
           ...item,
+          formato_payload: sanitizeJsonObject(row.formato_payload) || {},
           habilitarUltimaHora: String(item.estado || '') === 'aprobado' && eligibility.allowed,
         };
       });
@@ -11107,6 +15733,124 @@ router.get('/entrega-equipos', requireEntregaEquiposAuthorized, async function (
   }
 });
 
+router.get(
+  '/entrega-equipos/:id/inventario-disponible',
+  requireEntregaEquiposAuthorized,
+  requirePermissions(APP_PERMISSIONS.PRESTAMOS_DELIVER, {
+    message: 'Acceso denegado',
+    message2: 'No tienes permisos para consultar inventario de entrega.',
+    limit: 'loginOnly',
+  }),
+  async function (req, res) {
+    if (!isValidLoanRequestId(req.params.id)) {
+      return res.status(400).json({ success: false, message: 'La solicitud no es valida.' });
+    }
+
+    const query = sanitizeText(req.query.q) || '';
+    if (query.length < 3) {
+      return res.json({ success: true, equipos: [] });
+    }
+
+    try {
+      const scope = await resolveLoanManagementScope(req);
+      const solicitud = await fetchManagedDeliveryLoanRequest(req.params.id, scope);
+      if (!solicitud) {
+        return res.status(404).json({
+          success: false,
+          message: 'La solicitud no existe o no pertenece a tu alcance de gestion.',
+        });
+      }
+      if (solicitud.estado !== 'aprobado') {
+        return res.status(409).json({
+          success: false,
+          message:
+            'Solo puedes agregar equipos a una solicitud aprobada que aun no se ha entregado.',
+        });
+      }
+      if (!solicitud.laboratorio_ual_id) {
+        return res.status(409).json({
+          success: false,
+          message: 'No se pudo determinar el laboratorio de la solicitud.',
+        });
+      }
+
+      const formatPayload = sanitizeJsonObject(solicitud.formato_payload) || {};
+      const existingInventoryIds = [
+        Number(solicitud.inventario_id),
+        ...(Array.isArray(formatPayload.solicitudGrupo?.complementarios)
+          ? formatPayload.solicitudGrupo.complementarios.map((item) => Number(item.id))
+          : []),
+        ...(Array.isArray(formatPayload.entrega_equipos_adicionales)
+          ? formatPayload.entrega_equipos_adicionales.map((item) => Number(item.inventario_id))
+          : []),
+      ].filter(Number.isInteger);
+      const result = await pool.query(
+        `
+          SELECT
+            i.id AS inventario_id,
+            i.nombre_bien AS nombre,
+            i.tipo_inventario,
+            e.id AS equipo_id,
+            COALESCE(
+              NULLIF(i.placa, ''),
+              NULLIF(i.atributos->>'codigoEquipo', ''),
+              NULLIF(i.atributos->>'codigoInterno', '')
+            ) AS codigo
+          FROM inventario i
+          LEFT JOIN equipo e
+            ON e.inventario_id = i.id
+          WHERE i.laboratorio_ual_id = $1
+            AND i.tipo_inventario IN ('equipo_arka', 'complementario')
+            AND i.estado_aprobacion = 'aprobado'
+            AND i.disponible_prestamo = TRUE
+            AND i.activo = TRUE
+            AND NOT (i.id = ANY($2::int[]))
+            AND (
+              i.nombre_bien ILIKE $3
+              OR COALESCE(i.placa, '') ILIKE $3
+              OR COALESCE(i.atributos->>'codigoEquipo', '') ILIKE $3
+              OR COALESCE(i.atributos->>'codigoInterno', '') ILIKE $3
+            )
+            AND (
+              i.tipo_inventario = 'complementario'
+              OR (
+                e.id IS NOT NULL
+                AND e.estado = 'disponible'
+                AND NOT EXISTS (
+                  SELECT 1
+                  FROM solicitud_prestamo reservada
+                  WHERE reservada.equipo_id = e.id
+                    AND reservada.id <> $4
+                    AND reservada.estado IN ('pendiente', 'en_cola', 'aprobado', 'activo')
+                    AND reservada.fecha_inicio < $6
+                    AND reservada.fecha_fin > $5
+                )
+              )
+            )
+          ORDER BY i.nombre_bien ASC, i.id ASC
+          LIMIT 20
+        `,
+        [
+          solicitud.laboratorio_ual_id,
+          existingInventoryIds,
+          `%${query}%`,
+          solicitud.id,
+          solicitud.fecha_inicio,
+          solicitud.fecha_fin,
+        ]
+      );
+
+      return res.json({ success: true, equipos: result.rows || [] });
+    } catch (error) {
+      console.error('Error buscando equipos adicionales para entrega MiLab:', error);
+      return res.status(500).json({
+        success: false,
+        message: resolveLoanDbErrorMessage(error, 'No fue posible buscar equipos disponibles.'),
+      });
+    }
+  }
+);
+
 router.post(
   '/entrega-equipos/:id/marcar-prestado',
   requireEntregaEquiposAuthorized,
@@ -11128,6 +15872,22 @@ router.post(
       return res.status(400).json({
         success: false,
         message: 'La condicion de la entrega es obligatoria.',
+      });
+    }
+    if (payload.identificador_inventario.length > 255) {
+      return res.status(400).json({
+        success: false,
+        message: 'El identificador del inventario no puede superar 255 caracteres.',
+      });
+    }
+    if (
+      payload.equipos_adicionales.some((item) => !isValidLoanRequestId(item?.inventario_id)) ||
+      new Set(payload.equipos_adicionales.map((item) => String(item.inventario_id))).size !==
+        payload.equipos_adicionales.length
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'La lista de equipos adicionales no es valida.',
       });
     }
 
@@ -11156,9 +15916,271 @@ router.post(
           message: 'Solo las solicitudes aprobadas pueden marcarse como prestadas.',
         });
       }
+      if (
+        solicitud.equipo_id &&
+        String(solicitud.equipo_estado || '').toLowerCase() !== 'disponible'
+      ) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message: 'El equipo principal ya no está disponible para esta entrega.',
+        });
+      }
+
+      const requestFormat = sanitizeJsonObject(solicitud.formato_payload) || {};
+      const requestedComplementaries = requestFormat.solicitudGrupo?.complementarios || [];
+      const selectedAdditionalIds = new Set(
+        payload.equipos_adicionales.map((item) => String(item.inventario_id))
+      );
+      requestedComplementaries.forEach((item) => {
+        const id = String(item.id || '');
+        if (id && !selectedAdditionalIds.has(id)) {
+          payload.equipos_adicionales.push({ inventario_id: id });
+          selectedAdditionalIds.add(id);
+        }
+      });
+
+      const inventoryType = String(solicitud.tipo_inventario || '').toLowerCase();
+      const identifierIsRequired =
+        Boolean(solicitud.equipo_id) && !['complementario', 'reactivo'].includes(inventoryType);
+      if (identifierIsRequired && !payload.identificador_inventario) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          success: false,
+          message:
+            'El ID o codigo de barras del inventario oficial es obligatorio para registrar la entrega.',
+        });
+      }
+
+      let deliveryInventoryIdentifier = null;
+      if (payload.identificador_inventario) {
+        const normalizedIdentifier = normalizeIdentifier(payload.identificador_inventario);
+        const identifierResult = await client.query(
+          `
+            SELECT inv.id
+            FROM inventario inv
+            WHERE inv.id = $1
+              AND inv.estado_aprobacion <> 'rechazado'
+              AND (
+                inv.id::text = $2
+                OR UPPER(REGEXP_REPLACE(COALESCE(inv.placa, ''), '\\s', '', 'g')) = $3
+                OR UPPER(REGEXP_REPLACE(COALESCE(inv.serie, ''), '\\s', '', 'g')) = $3
+                OR UPPER(REGEXP_REPLACE(COALESCE(inv.atributos->>'codigoInterno', ''), '\\s', '', 'g')) = $3
+                OR UPPER(REGEXP_REPLACE(COALESCE(inv.atributos->>'codigoEquipo', ''), '\\s', '', 'g')) = $3
+                OR EXISTS (
+                  SELECT 1
+                  FROM inventario_identificador ii
+                  WHERE ii.inventario_id = inv.id
+                    AND ii.activo = TRUE
+                    AND ii.valor_normalizado = $3
+                )
+              )
+            LIMIT 1
+          `,
+          [solicitud.inventario_id, payload.identificador_inventario, normalizedIdentifier]
+        );
+
+        if (!identifierResult.rows.length) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({
+            success: false,
+            message: 'El ID o codigo de barras no corresponde al equipo solicitado.',
+          });
+        }
+
+        deliveryInventoryIdentifier = {
+          inventario_id: Number(solicitud.inventario_id),
+          valor: payload.identificador_inventario,
+          valor_normalizado: normalizedIdentifier,
+        };
+      }
+
+      const additionalEquipment = [];
+      if (payload.equipos_adicionales.length) {
+        const additionalIds = payload.equipos_adicionales.map((item) => Number(item.inventario_id));
+        if (additionalIds.includes(Number(solicitud.inventario_id))) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({
+            success: false,
+            message: 'El equipo principal no puede agregarse nuevamente como equipo adicional.',
+          });
+        }
+
+        const additionalResult = await client.query(
+          `
+            SELECT
+              i.id AS inventario_id,
+              i.nombre_bien AS nombre,
+              i.tipo_inventario,
+              i.modo_control,
+              e.id AS equipo_id,
+              e.estado AS equipo_estado
+            FROM inventario i
+            LEFT JOIN equipo e
+              ON e.inventario_id = i.id
+            WHERE i.id = ANY($1::int[])
+              AND i.laboratorio_ual_id = $2
+              AND i.tipo_inventario IN ('equipo_arka', 'complementario')
+              AND i.estado_aprobacion = 'aprobado'
+              AND i.disponible_prestamo = TRUE
+              AND i.activo = TRUE
+            FOR UPDATE OF i
+          `,
+          [additionalIds, solicitud.laboratorio_ual_id]
+        );
+        if (additionalResult.rows.length !== additionalIds.length) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({
+            success: false,
+            message:
+              'Uno o más equipos adicionales ya no pertenecen al inventario aprobado de este laboratorio.',
+          });
+        }
+
+        const selectedById = new Map(
+          payload.equipos_adicionales.map((item) => [Number(item.inventario_id), item])
+        );
+        for (const inventoryItem of additionalResult.rows) {
+          const selection = selectedById.get(Number(inventoryItem.inventario_id));
+          const official = inventoryItem.tipo_inventario === 'equipo_arka';
+          if (
+            official &&
+            (!inventoryItem.equipo_id || inventoryItem.equipo_estado !== 'disponible')
+          ) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({
+              success: false,
+              message: `El equipo adicional ${inventoryItem.nombre} ya no está disponible.`,
+            });
+          }
+
+          let identifier = null;
+          let existenceMovement = null;
+          if (official) {
+            const rawIdentifier =
+              sanitizeText(selection.identificador_inventario || selection.identificador) || '';
+            if (!rawIdentifier) {
+              await client.query('ROLLBACK');
+              return res.status(400).json({
+                success: false,
+                message: `El ID o código de barras de ${inventoryItem.nombre} es obligatorio.`,
+              });
+            }
+            if (rawIdentifier.length > 255) {
+              await client.query('ROLLBACK');
+              return res.status(400).json({
+                success: false,
+                message: `El identificador de ${inventoryItem.nombre} supera 255 caracteres.`,
+              });
+            }
+
+            const normalizedIdentifier = normalizeIdentifier(rawIdentifier);
+            const identifierResult = await client.query(
+              `
+                SELECT inv.id
+                FROM inventario inv
+                WHERE inv.id = $1
+                  AND inv.estado_aprobacion <> 'rechazado'
+                  AND (
+                    inv.id::text = $2
+                    OR UPPER(REGEXP_REPLACE(COALESCE(inv.placa, ''), '\\s', '', 'g')) = $3
+                    OR UPPER(REGEXP_REPLACE(COALESCE(inv.serie, ''), '\\s', '', 'g')) = $3
+                    OR UPPER(REGEXP_REPLACE(COALESCE(inv.atributos->>'codigoInterno', ''), '\\s', '', 'g')) = $3
+                    OR UPPER(REGEXP_REPLACE(COALESCE(inv.atributos->>'codigoEquipo', ''), '\\s', '', 'g')) = $3
+                    OR EXISTS (
+                      SELECT 1
+                      FROM inventario_identificador ii
+                      WHERE ii.inventario_id = inv.id
+                        AND ii.activo = TRUE
+                        AND ii.valor_normalizado = $3
+                    )
+                  )
+                LIMIT 1
+              `,
+              [inventoryItem.inventario_id, rawIdentifier, normalizedIdentifier]
+            );
+            if (!identifierResult.rows.length) {
+              await client.query('ROLLBACK');
+              return res.status(400).json({
+                success: false,
+                message: `El identificador no corresponde a ${inventoryItem.nombre}.`,
+              });
+            }
+
+            const overlappingLoan = await client.query(
+              `
+                SELECT 1
+                FROM solicitud_prestamo reservada
+                WHERE reservada.equipo_id = $1
+                  AND reservada.id <> $2
+                  AND reservada.estado IN ('pendiente', 'en_cola', 'aprobado', 'activo')
+                  AND reservada.fecha_inicio < $4
+                  AND reservada.fecha_fin > $3
+                LIMIT 1
+              `,
+              [inventoryItem.equipo_id, solicitud.id, solicitud.fecha_inicio, solicitud.fecha_fin]
+            );
+            if (overlappingLoan.rows.length) {
+              await client.query('ROLLBACK');
+              return res.status(409).json({
+                success: false,
+                message: `El equipo adicional ${inventoryItem.nombre} tiene otra solicitud en ese horario.`,
+              });
+            }
+
+            const updateExtraEquipment = await client.query(
+              `
+                UPDATE equipo
+                SET estado = 'prestado',
+                    fecha_modificacion = CURRENT_TIMESTAMP
+                WHERE id = $1
+                  AND estado = 'disponible'
+                RETURNING id
+              `,
+              [inventoryItem.equipo_id]
+            );
+            if (!updateExtraEquipment.rows.length) {
+              await client.query('ROLLBACK');
+              return res.status(409).json({
+                success: false,
+                message: `El equipo adicional ${inventoryItem.nombre} ya no está disponible.`,
+              });
+            }
+            identifier = {
+              valor: rawIdentifier,
+              valor_normalizado: normalizedIdentifier,
+            };
+          } else if (inventoryItem.modo_control === 'cantidad') {
+            existenceMovement = await transferComplementaryInventoryUnit(
+              client,
+              Number(inventoryItem.inventario_id),
+              'EXISTENCIA',
+              'CIRCULACION'
+            );
+            if (!existenceMovement) {
+              await client.query('ROLLBACK');
+              return res.status(409).json({
+                success: false,
+                message: `El elemento complementario ${inventoryItem.nombre} ya no tiene unidades disponibles.`,
+              });
+            }
+          }
+
+          additionalEquipment.push({
+            inventario_id: Number(inventoryItem.inventario_id),
+            equipo_id: inventoryItem.equipo_id ? Number(inventoryItem.equipo_id) : null,
+            nombre: inventoryItem.nombre,
+            tipo_inventario: inventoryItem.tipo_inventario,
+            identificador: identifier,
+            existencia_movimiento: existenceMovement,
+          });
+        }
+      }
 
       const sessionUsuario = await fetchSessionUsuario(req);
-      const cursosEquipo = await getCursosActivosDeEquipo(client, solicitud.equipo_id);
+      const cursosEquipo = solicitud.equipo_id
+        ? await getCursosActivosDeEquipo(client, solicitud.equipo_id)
+        : [];
       let entregaEntregaParsed = null;
       try {
         entregaEntregaParsed = parseCapacitacionEntregaPayload(
@@ -11182,12 +16204,30 @@ router.post(
         `
           UPDATE solicitud_prestamo
           SET estado = 'activo',
+              formato_payload = jsonb_set(
+                CASE
+                  WHEN $2::jsonb IS NULL THEN COALESCE(formato_payload, '{}'::jsonb)
+                  ELSE jsonb_set(
+                    COALESCE(formato_payload, '{}'::jsonb),
+                    '{entrega_identificador}',
+                    $2::jsonb,
+                    TRUE
+                  )
+                END,
+                '{entrega_equipos_adicionales}',
+                $3::jsonb,
+                TRUE
+              ),
               fecha_modificacion = CURRENT_TIMESTAMP
           WHERE id = $1
             AND estado = 'aprobado'
           RETURNING id
         `,
-        [solicitud.id]
+        [
+          solicitud.id,
+          deliveryInventoryIdentifier ? JSON.stringify(deliveryInventoryIdentifier) : null,
+          JSON.stringify(additionalEquipment),
+        ]
       );
 
       if (!updateRequest.rows.length) {
@@ -11243,15 +16283,62 @@ router.post(
         entregaEquipoInsertedId = Number(entregaInsert.rows[0].id) || null;
       }
 
-      await client.query(
-        `
-          UPDATE equipo
-          SET estado = 'prestado',
-              fecha_modificacion = CURRENT_TIMESTAMP
-          WHERE id = $1
-        `,
-        [solicitud.equipo_id]
-      );
+      if (solicitud.equipo_id) {
+        const updatePrimaryEquipment = await client.query(
+          `
+            UPDATE equipo
+            SET estado = 'prestado',
+                fecha_modificacion = CURRENT_TIMESTAMP
+            WHERE id = $1
+              AND estado = 'disponible'
+            RETURNING id
+          `,
+          [solicitud.equipo_id]
+        );
+        if (!updatePrimaryEquipment.rows.length) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({
+            success: false,
+            message: 'El equipo principal ya no está disponible para esta entrega.',
+          });
+        }
+      }
+
+      const officialEquipmentForHistory = [
+        ...(inventoryType === 'equipo_arka'
+          ? [
+              {
+                equipo_id: solicitud.equipo_id,
+                nombre: solicitud.equipo_nombre,
+                identificador: deliveryInventoryIdentifier?.valor,
+              },
+            ]
+          : []),
+        ...additionalEquipment
+          .filter((item) => item.tipo_inventario === 'equipo_arka')
+          .map((item) => ({
+            equipo_id: item.equipo_id,
+            nombre: item.nombre,
+            identificador: item.identificador?.valor,
+          })),
+      ];
+      const equiposSinHojaVida = [];
+      for (const item of officialEquipmentForHistory) {
+        const recorded = await insertLoanLifecycleHistoryEvent(
+          client,
+          item.equipo_id,
+          solicitud.id,
+          {
+            estado_anterior: 'Disponible',
+            estado_nuevo: 'Prestado',
+            descripcion:
+              `Entrega del equipo ${item.nombre || ''} al usuario ${solicitud.usuario_id} ` +
+              `en la solicitud de préstamo ${solicitud.id}. Identificador: ${item.identificador || 'No registrado'}.`,
+            usuario: sessionUsuario?.documento || sessionUsuario?.nombre,
+          }
+        );
+        if (!recorded) equiposSinHojaVida.push(item.nombre || String(item.equipo_id));
+      }
 
       if (entregaEntregaParsed) {
         const usuarioPrestamista = await client.query(
@@ -11296,8 +16383,12 @@ router.post(
 
       const responsePayload = {
         success: true,
+        history_warning: equiposSinHojaVida.length > 0,
         message:
           'Equipo entregado y solicitud marcada como activa.' +
+          (equiposSinHojaVida.length
+            ? ` No se pudo registrar el evento de uso en la hoja de vida de: ${equiposSinHojaVida.join(', ')}.`
+            : '') +
           (entregaEntregaParsed
             ? certificacionesEntrega.count > 0
               ? ' ' +
@@ -11622,7 +16713,7 @@ router.post(
 
         const sourceResult = await client.query(
           `
-            SELECT id, categoria_practica
+            SELECT id, categoria_practica, ambito_prestamo
             FROM solicitud_prestamo
             WHERE id = $1
             LIMIT 1
@@ -11665,13 +16756,14 @@ router.post(
               fecha_inicio,
               fecha_fin,
               justificacion_academica,
+              ambito_prestamo,
               categoria_practica,
               estado,
               tipo_aprobacion,
               firma_digital,
               fecha_firma
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             RETURNING id, fecha_inicio, fecha_fin
           `,
           [
@@ -11680,6 +16772,7 @@ router.post(
             fechaInicio,
             fechaFin,
             'Prestamo de ultima hora',
+            sourceSolicitud.ambito_prestamo || 'interno',
             categoria,
             'aprobado',
             'manual',
@@ -12016,6 +17109,73 @@ router.post(
         });
       }
 
+      const signature = sanitizeText(solicitud.firma_digital);
+      if (!signature) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message:
+            'La solicitud no tiene una firma digital registrada; no es posible completar la devolución.',
+        });
+      }
+
+      const deliveryFormat = sanitizeJsonObject(solicitud.formato_payload) || {};
+      const complementaryItemsInCirculation = Array.isArray(
+        deliveryFormat.entrega_equipos_adicionales
+      )
+        ? deliveryFormat.entrega_equipos_adicionales.filter(
+            (item) =>
+              item?.tipo_inventario === 'complementario' &&
+              item.existencia_movimiento &&
+              isValidLoanRequestId(item.inventario_id)
+          )
+        : [];
+      for (const item of complementaryItemsInCirculation) {
+        const restored = await transferComplementaryInventoryUnit(
+          client,
+          Number(item.inventario_id),
+          'CIRCULACION',
+          'EXISTENCIA',
+          item.existencia_movimiento
+        );
+        if (!restored) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({
+            success: false,
+            message: `No fue posible devolver la unidad de ${item.nombre || 'inventario complementario'} al stock.`,
+          });
+        }
+      }
+
+      const additionalEquipmentIds = Array.isArray(deliveryFormat.entrega_equipos_adicionales)
+        ? deliveryFormat.entrega_equipos_adicionales
+            .filter(
+              (item) =>
+                item?.tipo_inventario === 'equipo_arka' && isValidLoanRequestId(item.equipo_id)
+            )
+            .map((item) => Number(item.equipo_id))
+        : [];
+      if (additionalEquipmentIds.length) {
+        const additionalIncidents = await client.query(
+          `
+            SELECT equipo_id
+            FROM incidencia
+            WHERE equipo_id = ANY($1::int[])
+              AND estado <> 'cerrada'
+            LIMIT 1
+          `,
+          [additionalEquipmentIds]
+        );
+        if (additionalIncidents.rows.length) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({
+            success: false,
+            message:
+              'Uno de los equipos oficiales adicionales tiene una incidencia activa y no puede recibirse hasta resolverla.',
+          });
+        }
+      }
+
       const updateRequest = await client.query(
         `
           UPDATE solicitud_prestamo
@@ -12038,6 +17198,7 @@ router.post(
             fecha_devolucion_real,
             condicion_devolucion,
             lista_componentes,
+            firma_digital,
             fecha_modificacion
           )
           VALUES (
@@ -12048,6 +17209,7 @@ router.post(
             CURRENT_TIMESTAMP,
             $5,
             $6,
+            $7,
             CURRENT_TIMESTAMP
           )
           ON CONFLICT (solicitud_prestamo_id) DO UPDATE
@@ -12066,6 +17228,7 @@ router.post(
           solicitud.condicion_entrega || 'Sin registro previo de entrega',
           payload.condicion_devolucion,
           JSON.stringify(payload.lista_componentes),
+          signature,
         ]
       );
 
@@ -12087,6 +17250,69 @@ router.post(
         [solicitud.equipo_id]
       );
 
+      if (additionalEquipmentIds.length) {
+        const returnedAdditionalEquipment = await client.query(
+          `
+            UPDATE equipo
+            SET estado = 'disponible',
+                fecha_modificacion = CURRENT_TIMESTAMP
+            WHERE id = ANY($1::int[])
+              AND estado = 'prestado'
+            RETURNING id
+          `,
+          [additionalEquipmentIds]
+        );
+        if (returnedAdditionalEquipment.rows.length !== additionalEquipmentIds.length) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({
+            success: false,
+            message:
+              'No se pudo liberar uno o más equipos oficiales adicionales; verifica su estado antes de recibir la solicitud.',
+          });
+        }
+      }
+
+      const officialEquipmentForHistory = [
+        ...(String(solicitud.tipo_inventario || '').toLowerCase() === 'equipo_arka'
+          ? [
+              {
+                equipo_id: solicitud.equipo_id,
+                nombre: solicitud.equipo_nombre,
+                identificador: deliveryFormat.entrega_identificador?.valor,
+              },
+            ]
+          : []),
+        ...(Array.isArray(deliveryFormat.entrega_equipos_adicionales)
+          ? deliveryFormat.entrega_equipos_adicionales
+              .filter(
+                (item) =>
+                  item?.tipo_inventario === 'equipo_arka' && isValidLoanRequestId(item.equipo_id)
+              )
+              .map((item) => ({
+                equipo_id: Number(item.equipo_id),
+                nombre: item.nombre,
+                identificador: item.identificador?.valor,
+              }))
+          : []),
+      ];
+      const equiposSinHojaVida = [];
+      for (const item of officialEquipmentForHistory) {
+        const recorded = await insertLoanLifecycleHistoryEvent(
+          client,
+          item.equipo_id,
+          solicitud.id,
+          {
+            estado_anterior: 'Prestado',
+            estado_nuevo: 'Disponible',
+            descripcion:
+              `Devolución recibida del equipo ${item.nombre || ''} para la solicitud de préstamo ${solicitud.id}. ` +
+              `Identificador: ${item.identificador || 'No registrado'}. Condición: ${payload.condicion_devolucion}.`,
+            usuario: req.session?.user?.documento || req.session?.user?.nombre,
+          }
+        );
+        if (!recorded) equiposSinHojaVida.push(item.nombre || String(item.equipo_id));
+      }
+
       await client.query('COMMIT');
 
       await registerPrestamosAuditEntry({
@@ -12097,7 +17323,12 @@ router.post(
 
       return res.json({
         success: true,
-        message: 'Equipo recibido y devolucion registrada',
+        history_warning: equiposSinHojaVida.length > 0,
+        message:
+          'Equipo recibido y devolucion registrada' +
+          (equiposSinHojaVida.length
+            ? ` No se pudo registrar el evento de devolución en la hoja de vida de: ${equiposSinHojaVida.join(', ')}.`
+            : ''),
       });
     } catch (error) {
       await client.query('ROLLBACK');
@@ -13252,6 +18483,8 @@ router.get('/practicas/solicitar', requirePracticasAuthorized, async function (r
       errorMessage: sanitizeText(req.query.error),
       isDocente,
       initialReservation,
+      selectedFacultad: initialReservation ? '' : sanitizeText(req.query.facultad),
+      selectedLaboratorio: initialReservation ? '' : sanitizeText(req.query.laboratorio),
     });
   } catch (error) {
     console.error('Error cargando formulario de practicas MiLab:', error);
@@ -13262,6 +18495,8 @@ router.get('/practicas/solicitar', requirePracticasAuthorized, async function (r
       errorMessage: 'No fue posible cargar el formulario de practicas.',
       isDocente,
       initialReservation: null,
+      selectedFacultad: sanitizeText(req.query.facultad),
+      selectedLaboratorio: sanitizeText(req.query.laboratorio),
     });
   }
 });
@@ -13337,6 +18572,27 @@ router.get(
           });
         }
 
+        if (payloadByDate.tipo_practica === 'libre') {
+          const dateRange = getFreePracticeDateRange();
+          if (payloadByDate.fecha < dateRange.start || payloadByDate.fecha > dateRange.end) {
+            return res.status(400).json({
+              success: false,
+              salas: [],
+              message:
+                'Las practicas libres se consultan desde hoy hasta el final de la proxima semana.',
+            });
+          }
+        }
+
+        const holiday = await findColombianHoliday(payloadByDate.fecha);
+        if (holiday) {
+          return res.json({
+            success: true,
+            salas: [],
+            message: `No hay disponibilidad en el festivo nacional ${holiday.nombre}.`,
+          });
+        }
+
         if (payloadByDate.tipo_practica === 'docente' && !isDocente) {
           return res.status(403).json({
             success: false,
@@ -13380,6 +18636,15 @@ router.get(
         });
       }
 
+      const holiday = await findColombianHoliday(payload.fecha_inicio.slice(0, 10));
+      if (holiday) {
+        return res.json({
+          success: true,
+          salas: [],
+          message: `No hay disponibilidad en el festivo nacional ${holiday.nombre}.`,
+        });
+      }
+
       const salas = await fetchPracticeRoomAvailability(payload, {
         unrestricted: true,
         facultyIds: [],
@@ -13403,6 +18668,137 @@ router.get(
   }
 );
 
+router.get(
+  '/practicas/api/estudiantes/:codigo',
+  requirePracticasAuthorized,
+  async function (req, res) {
+    const codigo = sanitizeText(req.params.codigo);
+    if (!/^\d+$/.test(codigo)) {
+      return res.status(400).json({
+        success: false,
+        message: 'El codigo estudiantil debe ser numerico.',
+      });
+    }
+
+    try {
+      const estudiante = await fetchOatiPracticeStudent(codigo);
+      if (!estudiante) {
+        return res.status(404).json({
+          success: false,
+          message: 'No se encontro un estudiante activo con ese codigo en OATI.',
+        });
+      }
+
+      return res.json({
+        success: true,
+        estudiante,
+      });
+    } catch (error) {
+      if (error?.code === 'OATI_UNAVAILABLE') {
+        return res.status(503).json({
+          success: false,
+          message: 'OATI no esta disponible para consultar el estudiante. Intentalo de nuevo.',
+        });
+      }
+      console.error('Error consultando estudiante OATI para practica libre:', error);
+      return res.status(500).json({
+        success: false,
+        message: 'No fue posible consultar el codigo estudiantil.',
+      });
+    }
+  }
+);
+
+router.get('/practicas/api/recursos', requirePracticasAuthorized, async function (req, res) {
+  try {
+    const facultad = sanitizeText(req.query.facultad);
+    const laboratorio = sanitizeText(req.query.laboratorio);
+    if (!facultad || !laboratorio) {
+      return res.status(400).json({
+        success: false,
+        message: 'La facultad y el laboratorio son obligatorios.',
+      });
+    }
+
+    const managedUal = await resolveManagedUal(
+      { facultad, laboratorio },
+      { unrestricted: true, facultyIds: [] }
+    );
+    if (!managedUal?.ual_id) {
+      return res.status(404).json({
+        success: false,
+        message: 'No se encontro el laboratorio seleccionado.',
+      });
+    }
+
+    const [officialResult, complementary, bankResult] = await Promise.all([
+      pool.query(
+        `
+          SELECT e.id, e.codigo, e.nombre, 'oficial'::text AS tipo
+          FROM equipo e
+          WHERE e.activo = TRUE
+            AND LOWER(COALESCE(e.estado, '')) = 'disponible'
+            AND TRANSLATE(UPPER(BTRIM(COALESCE(e.laboratorio, ''))), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+                TRANSLATE(UPPER(BTRIM($1)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+            AND (
+              e.facultad IS NULL
+              OR TRANSLATE(UPPER(BTRIM(e.facultad)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
+                 TRANSLATE(UPPER(BTRIM($2)), 'ÁÉÍÓÚÜÑ', 'AEIOUUN')
+            )
+          ORDER BY e.nombre ASC, e.id ASC
+        `,
+        [laboratorio, facultad]
+      ),
+      fetchComplementaryLoanReferences(managedUal.ual_id, []),
+      pool.query(
+        `
+          SELECT tiene_bancos, cantidad_bancos, capacidad_por_banco
+          FROM prestamo_ual_configuracion
+          WHERE ual_id = $1
+          LIMIT 1
+        `,
+        [managedUal.ual_id]
+      ),
+    ]);
+
+    const equipos = [
+      ...(officialResult.rows || []),
+      ...(complementary || [])
+        .filter(
+          (item) =>
+            item.activo !== false &&
+            (String(item.modo_control || '').toLowerCase() !== 'cantidad' ||
+              Number(item.cantidad_disponible || 0) > 0)
+        )
+        .map((item) => ({
+          id: item.id,
+          codigo: item.codigo,
+          nombre: item.nombre,
+          tipo: 'complementario',
+        })),
+    ];
+
+    return res.json({
+      success: true,
+      equipos,
+      bancos: bankResult.rows[0] || {
+        tiene_bancos: false,
+        cantidad_bancos: 0,
+        capacidad_por_banco: 0,
+      },
+    });
+  } catch (error) {
+    console.error('Error consultando equipos para practica libre MiLab:', error);
+    return res.status(500).json({
+      success: false,
+      message: resolveLoanDbErrorMessage(
+        error,
+        'No fue posible consultar los equipos del laboratorio.'
+      ),
+    });
+  }
+});
+
 router.post('/practicas/reservar', requirePracticasAuthorized, async function (req, res) {
   const payload = buildPracticeReservationPayload(req.body);
   const validationError = validatePracticeReservationPayload(payload);
@@ -13414,7 +18810,27 @@ router.post('/practicas/reservar', requirePracticasAuthorized, async function (r
     });
   }
 
+  if (payload.tipo_practica === 'libre') {
+    const dateRange = getFreePracticeDateRange();
+    const requestedDate = payload.fecha_inicio.slice(0, 10);
+    if (requestedDate < dateRange.start || requestedDate > dateRange.end) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'Las practicas libres se pueden solicitar desde hoy hasta el final de la proxima semana.',
+      });
+    }
+  }
+
   try {
+    const holiday = await findColombianHoliday(payload.fecha_inicio.slice(0, 10));
+    if (holiday) {
+      return res.status(400).json({
+        success: false,
+        message: `No se admiten solicitudes en el festivo nacional ${holiday.nombre}.`,
+      });
+    }
+
     await ensurePracticeReservationAcademicFields();
     const usuario = await fetchSessionUsuario(req);
 
@@ -13433,6 +18849,70 @@ router.post('/practicas/reservar', requirePracticasAuthorized, async function (r
         success: false,
         message: 'Solo los docentes pueden solicitar practicas docentes.',
       });
+    }
+
+    let estudiantesPractica = [
+      {
+        codigo: sanitizeText(usuario.codigo),
+        nombre: sanitizeText(usuario.nombre) || 'Solicitante',
+        solicitante: true,
+      },
+    ];
+    let equiposSolicitados = [];
+    if (payload.tipo_practica === 'libre') {
+      const solicitanteCodigo = sanitizeText(usuario.codigo);
+      if (solicitanteCodigo && payload.codigos_companeros.includes(solicitanteCodigo)) {
+        return res.status(400).json({
+          success: false,
+          message: 'No agregues tu propio codigo como companero.',
+        });
+      }
+
+      try {
+        const companions = await Promise.all(
+          payload.codigos_companeros.map((codigo) => fetchOatiPracticeStudent(codigo))
+        );
+        if (companions.some((student) => !student)) {
+          return res.status(400).json({
+            success: false,
+            message: 'Uno o mas codigos no corresponden a estudiantes activos en OATI.',
+          });
+        }
+        estudiantesPractica = [
+          ...estudiantesPractica,
+          ...companions.map((student) => ({ ...student, solicitante: false })),
+        ];
+      } catch (error) {
+        if (error?.code === 'OATI_UNAVAILABLE') {
+          return res.status(503).json({
+            success: false,
+            message: 'OATI no esta disponible para validar a tus companeros. Intentalo de nuevo.',
+          });
+        }
+        throw error;
+      }
+
+      equiposSolicitados = await fetchRequestedPracticeEquipment(
+        payload.facultad,
+        payload.laboratorio,
+        payload.equipos_solicitados
+      );
+      const requestedEquipmentKeys = new Set(
+        payload.equipos_solicitados.map((item) => `${item.tipo}:${item.id}`)
+      );
+      const validatedEquipmentKeys = new Set(
+        equiposSolicitados.map((item) => `${item.tipo}:${item.id}`)
+      );
+      if (
+        requestedEquipmentKeys.size !== payload.equipos_solicitados.length ||
+        validatedEquipmentKeys.size !== requestedEquipmentKeys.size ||
+        [...requestedEquipmentKeys].some((key) => !validatedEquipmentKeys.has(key))
+      ) {
+        return res.status(409).json({
+          success: false,
+          message: 'Uno o mas equipos ya no estan disponibles en el laboratorio seleccionado.',
+        });
+      }
     }
 
     const fechaInicio = parseBogotaDateTime(payload.fecha_inicio);
@@ -13510,14 +18990,32 @@ router.post('/practicas/reservar', requirePracticasAuthorized, async function (r
     const overlapOwnResult = await pool.query(
       `
         SELECT 1
-        FROM reserva_practica
-        WHERE usuario_id = $1
-          AND estado IN ('pendiente', 'por_aprobacion', 'con_comentarios', 'en_cola', 'aprobada', 'activa', 'iniciada')
-          AND fecha_inicio < $3
-          AND fecha_fin > $2
+        FROM reserva_practica rp
+        WHERE (
+            rp.usuario_id = $1
+            OR EXISTS (
+              SELECT 1
+              FROM jsonb_array_elements(
+                CASE
+                  WHEN jsonb_typeof(rp.detalle_practica_json->'solicitud_libre'->'estudiantes') = 'array'
+                    THEN rp.detalle_practica_json->'solicitud_libre'->'estudiantes'
+                  ELSE '[]'::jsonb
+                END
+              ) AS participante
+              WHERE participante->>'codigo' = ANY($4::text[])
+            )
+          )
+          AND rp.estado IN ('pendiente', 'por_aprobacion', 'con_comentarios', 'en_cola', 'aprobada', 'activa', 'iniciada')
+          AND rp.fecha_inicio < $3
+          AND rp.fecha_fin > $2
         LIMIT 1
       `,
-      [usuario.id, fechaInicio, fechaFin]
+      [
+        usuario.id,
+        fechaInicio,
+        fechaFin,
+        estudiantesPractica.map((student) => student.codigo).filter(Boolean),
+      ]
     );
 
     if (overlapOwnResult.rows.length) {
@@ -13527,25 +19025,58 @@ router.post('/practicas/reservar', requirePracticasAuthorized, async function (r
       });
     }
 
-    const salasDisponibles = await fetchPracticeRoomAvailability(payload, {
-      unrestricted: true,
-      facultyIds: [],
-    });
+    const salasDisponibles =
+      payload.tipo_practica === 'libre'
+        ? await fetchPracticeRoomAvailabilityByDate(
+            {
+              facultad: payload.facultad,
+              laboratorio: payload.laboratorio,
+              fecha: payload.fecha_inicio.slice(0, 10),
+              tipo_practica: payload.tipo_practica,
+            },
+            { unrestricted: true, facultyIds: [] }
+          )
+        : await fetchPracticeRoomAvailability(payload, {
+            unrestricted: true,
+            facultyIds: [],
+          });
     const salaSeleccionada = salasDisponibles.find(
       (item) => Number(item.id) === Number(payload.sala_id)
     );
+    const horarioSeleccionado = salaSeleccionada?.horarios?.find(
+      (item) =>
+        String(item.hora_inicio || '').slice(0, 5) === payload.fecha_inicio.slice(11, 16) &&
+        String(item.hora_fin || '').slice(0, 5) === payload.fecha_fin.slice(11, 16)
+    );
 
-    if (payload.tipo_practica === 'docente' && !salaSeleccionada) {
+    if (!salaSeleccionada || (payload.tipo_practica === 'libre' && !horarioSeleccionado)) {
       return res.status(409).json({
         success: false,
-        message: 'La sala ya no tiene disponibilidad para la practica docente seleccionada.',
+        message: 'La sala o el horario ya no estan disponibles para la practica seleccionada.',
       });
     }
 
-    const shouldQueueReservation = payload.tipo_practica === 'libre' && !salaSeleccionada;
+    if (estudiantesPractica.length > Number(salaSeleccionada.capacidad || 0)) {
+      return res.status(400).json({
+        success: false,
+        message: `La sala solo admite ${Number(salaSeleccionada.capacidad || 0)} estudiante(s).`,
+      });
+    }
+
+    const shouldQueueReservation =
+      payload.tipo_practica === 'libre' &&
+      Number(horarioSeleccionado?.cupos_disponibles || 0) < estudiantesPractica.length;
+    if (payload.modalidad_solicitud === 'varios_a_varios' && shouldQueueReservation) {
+      return res.status(409).json({
+        success: false,
+        message:
+          'No hay cupos suficientes para todo el grupo en ese horario. Selecciona otro horario.',
+      });
+    }
     let selectedAcademicPractice = null;
     let selectedAcademicSubject = null;
     let academicPracticeSnapshot = {};
+    let bancosConfigurados = null;
 
     if (payload.practica_id) {
       const academicPractices = await fetchAcademicPracticesForReservation(
@@ -13584,10 +19115,45 @@ router.post('/practicas/reservar', requirePracticasAuthorized, async function (r
       );
     }
 
+    if (payload.tipo_practica === 'libre' && payload.modalidad_solicitud === 'varios_a_varios') {
+      const bankResult = await pool.query(
+        `
+          SELECT tiene_bancos, cantidad_bancos, capacidad_por_banco
+          FROM prestamo_ual_configuracion
+          WHERE ual_id = $1
+          LIMIT 1
+        `,
+        [salaSeleccionada.ual_id]
+      );
+      bancosConfigurados = bankResult.rows[0] || null;
+      if (
+        bancosConfigurados?.tiene_bancos &&
+        estudiantesPractica.length > Number(bancosConfigurados.capacidad_por_banco || 0)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: `Cada banco admite hasta ${Number(bancosConfigurados.capacidad_por_banco || 0)} estudiante(s). Reduce el grupo o elige otro laboratorio.`,
+        });
+      }
+    }
+
     const client = await pool.connect();
 
     try {
       await client.query('BEGIN');
+
+      const practiceDetailsSnapshot =
+        payload.tipo_practica === 'libre'
+          ? {
+              ...academicPracticeSnapshot,
+              solicitud_libre: {
+                modalidad: payload.modalidad_solicitud,
+                estudiantes: estudiantesPractica,
+                equipos: equiposSolicitados,
+                banco: null,
+              },
+            }
+          : academicPracticeSnapshot;
 
       let reservationStatus = 'pendiente';
 
@@ -13627,7 +19193,9 @@ router.post('/practicas/reservar', requirePracticasAuthorized, async function (r
         payload.facultad,
         payload.tipo_practica,
         payload.categoria_practica,
-        payload.tipo_practica === 'libre' ? salaSeleccionada?.modalidad_libre || 'uno_a_uno' : null,
+        payload.tipo_practica === 'libre' && payload.modalidad_solicitud !== 'varios_a_varios'
+          ? payload.modalidad_solicitud
+          : null,
         reservationStatus,
         payload.justificacion,
         payload.formato_archivo,
@@ -13637,7 +19205,7 @@ router.post('/practicas/reservar', requirePracticasAuthorized, async function (r
         selectedAcademicPractice?.id || null,
         selectedAcademicSubject?.codigo || payload.asignatura_codigo || null,
         selectedAcademicSubject?.nombre || payload.asignatura_nombre || null,
-        academicPracticeSnapshot,
+        practiceDetailsSnapshot,
       ];
 
       const insertPlaceholders = insertValues.map(function (_, index) {
@@ -13682,6 +19250,19 @@ router.post('/practicas/reservar', requirePracticasAuthorized, async function (r
 
       await client.query('COMMIT');
 
+      publishIncomingRequest({
+        ualId: salaSeleccionada?.ual_id,
+        type: 'practica',
+        requestId: result.rows[0]?.id,
+      });
+
+      const bankMessage =
+        payload.modalidad_solicitud === 'varios_a_varios'
+          ? bancosConfigurados?.tiene_bancos
+            ? ' El laboratorista asignara el banco de trabajo al aprobar la practica.'
+            : ' Este laboratorio no tiene bancos configurados; la solicitud no requiere asignacion de banco.'
+          : '';
+
       sendPrestamosNotification({
         sourceSystem: 'prestamos',
         templateName: shouldQueueReservation
@@ -13712,7 +19293,7 @@ router.post('/practicas/reservar', requirePracticasAuthorized, async function (r
         en_cola: shouldQueueReservation,
         message: shouldQueueReservation
           ? 'Horario sin cupo disponible. Tu solicitud quedo en cola de espera.'
-          : 'Reserva de practica registrada correctamente.',
+          : `Reserva de practica registrada correctamente.${bankMessage}`,
         reservationId: result.rows[0]?.id || null,
       });
     } catch (error) {
@@ -13857,6 +19438,14 @@ router.post('/practicas/:id/reenviar', requirePracticasAuthorized, async functio
       });
     }
 
+    const holiday = await findColombianHoliday(merged.fecha_inicio.slice(0, 10));
+    if (holiday) {
+      return res.status(400).json({
+        success: false,
+        message: `No se admiten solicitudes en el festivo nacional ${holiday.nombre}.`,
+      });
+    }
+
     const practiceConfig = await fetchPracticeConfigurationByFacultyName(reserva.facultad);
     if (practiceConfig.min_docente_reserva_days > 0) {
       const fechaInicio = parseBogotaDateTime(merged.fecha_inicio);
@@ -13968,6 +19557,7 @@ router.get('/practicas/mis-reservas', requireMisPracticasAuthorized, async funct
           rp.tipo_practica,
           rp.categoria_practica,
           rp.modalidad_libre,
+          rp.detalle_practica_json,
           rp.estado,
           rp.justificacion,
           rp.motivo_rechazo,
@@ -14208,6 +19798,11 @@ router.post('/practicas/:id/cancelar', requireMisPracticasAuthorized, async func
 
 router.get('/practicas/gestion', requireGestionPracticasAuthorized, async function (req, res) {
   try {
+    const liveRequestKeys = await safeFetch(
+      async () => fetchIncomingRequestKeysForManagement(req),
+      [],
+      'fetchIncomingRequestKeysForManagement'
+    );
     await ensurePracticeReservationAcademicFields();
     const scope = await resolveLoanManagementScope(req);
     const requestedDate = sanitizeText(req.query.fecha);
@@ -14254,6 +19849,7 @@ router.get('/practicas/gestion', requireGestionPracticasAuthorized, async functi
             rp.tipo_practica,
             rp.categoria_practica,
             rp.modalidad_libre,
+            rp.detalle_practica_json,
             rp.estado,
             rp.justificacion,
             rp.practica_id,
@@ -14278,10 +19874,13 @@ router.get('/practicas/gestion', requireGestionPracticasAuthorized, async functi
                 AND i.estado <> 'cerrada'
               ORDER BY i.fecha_creacion DESC, i.id DESC
               LIMIT 1
-            ) AS incidencia_descripcion
+            ) AS incidencia_descripcion,
+            COALESCE(puc.tiene_bancos, false) AS ual_tiene_bancos,
+            COALESCE(puc.cantidad_bancos, 0) AS ual_cantidad_bancos
           FROM reserva_practica rp
           JOIN usuario u ON u.id = rp.usuario_id
           LEFT JOIN sala s ON s.id = rp.sala_id
+          LEFT JOIN prestamo_ual_configuracion puc ON puc.ual_id = s.ual_id
           LEFT JOIN practica p ON p.id = rp.practica_id
           LEFT JOIN dependencia_facultad f ON UPPER(f.nombre) = UPPER(rp.facultad)
           WHERE ${dayWhereParts.join(' AND ')}
@@ -14294,6 +19893,7 @@ router.get('/practicas/gestion', requireGestionPracticasAuthorized, async functi
         const eligibility = buildLastMinuteEligibilityResult(item.fecha_inicio, item.fecha_fin);
         return {
           ...item,
+          attendanceEquipments: getPracticeAttendanceEquipmentItems(item),
           habilitarUltimaHora:
             ['aprobada', 'activa', 'iniciada'].includes(String(item.estado || '')) &&
             eligibility.allowed,
@@ -14337,6 +19937,7 @@ router.get('/practicas/gestion', requireGestionPracticasAuthorized, async functi
             rp.tipo_practica,
             rp.categoria_practica,
             rp.modalidad_libre,
+            rp.detalle_practica_json,
             rp.estado,
             rp.justificacion,
             rp.practica_id,
@@ -14361,10 +19962,13 @@ router.get('/practicas/gestion', requireGestionPracticasAuthorized, async functi
                 AND i.estado <> 'cerrada'
               ORDER BY i.fecha_creacion DESC, i.id DESC
               LIMIT 1
-            ) AS incidencia_descripcion
+            ) AS incidencia_descripcion,
+            COALESCE(puc.tiene_bancos, false) AS ual_tiene_bancos,
+            COALESCE(puc.cantidad_bancos, 0) AS ual_cantidad_bancos
           FROM reserva_practica rp
           JOIN usuario u ON u.id = rp.usuario_id
           LEFT JOIN sala s ON s.id = rp.sala_id
+          LEFT JOIN prestamo_ual_configuracion puc ON puc.ual_id = s.ual_id
           LEFT JOIN practica p ON p.id = rp.practica_id
           LEFT JOIN dependencia_facultad f ON UPPER(f.nombre) = UPPER(rp.facultad)
           WHERE ${activeWhereParts.join(' AND ')}
@@ -14377,6 +19981,7 @@ router.get('/practicas/gestion', requireGestionPracticasAuthorized, async functi
         const eligibility = buildLastMinuteEligibilityResult(item.fecha_inicio, item.fecha_fin);
         return {
           ...item,
+          attendanceEquipments: getPracticeAttendanceEquipmentItems(item),
           habilitarUltimaHora:
             ['aprobada', 'activa', 'iniciada'].includes(String(item.estado || '')) &&
             eligibility.allowed,
@@ -14484,6 +20089,7 @@ router.get('/practicas/gestion', requireGestionPracticasAuthorized, async functi
       practicasActivas,
       cancelacionesDia,
       colasPractica,
+      liveRequestKeys,
       successMessage: sanitizeText(req.query.success),
       errorMessage: sanitizeText(req.query.error),
     });
@@ -14497,6 +20103,7 @@ router.get('/practicas/gestion', requireGestionPracticasAuthorized, async functi
       practicasActivas: [],
       cancelacionesDia: [],
       colasPractica: [],
+      liveRequestKeys: [],
       successMessage: '',
       errorMessage: resolveLoanDbErrorMessage(
         error,
@@ -14539,6 +20146,46 @@ router.post('/practicas/:id/aprobar', requireGestionPracticasAuthorized, async f
       });
     }
 
+    const bankConfigResult = await pool.query(
+      `
+        SELECT tiene_bancos, cantidad_bancos, capacidad_por_banco
+        FROM prestamo_ual_configuracion
+        WHERE ual_id = $1
+        LIMIT 1
+      `,
+      [reserva.ual_id]
+    );
+    const bankConfig = bankConfigResult.rows[0] || null;
+    const hasConfiguredBanks = bankConfig?.tiene_bancos === true;
+    const rawBankNumber = String(req.body?.banco_numero || '').trim();
+    const selectedBankNumber = /^\d+$/.test(rawBankNumber) ? Number(rawBankNumber) : null;
+
+    if (hasConfiguredBanks) {
+      if (!selectedBankNumber || selectedBankNumber > Number(bankConfig.cantidad_bancos || 0)) {
+        return res.status(400).json({
+          success: false,
+          message: `Selecciona un banco entre 1 y ${Number(bankConfig.cantidad_bancos || 0)} para aprobar la practica.`,
+        });
+      }
+
+      const details = sanitizeJsonObject(reserva.detalle_practica_json) || {};
+      const participants = details.solicitud_libre?.estudiantes;
+      if (
+        Array.isArray(participants) &&
+        participants.length > Number(bankConfig.capacidad_por_banco || 0)
+      ) {
+        return res.status(409).json({
+          success: false,
+          message: `El grupo supera la capacidad actual de ${Number(bankConfig.capacidad_por_banco || 0)} personas por banco.`,
+        });
+      }
+    } else if (rawBankNumber) {
+      return res.status(400).json({
+        success: false,
+        message: 'Este laboratorio no tiene bancos configurados.',
+      });
+    }
+
     const overlapSalaResult = await pool.query(
       `
         SELECT COUNT(*)::int AS total
@@ -14564,17 +20211,57 @@ router.post('/practicas/:id/aprobar', requireGestionPracticasAuthorized, async f
     try {
       await client.query('BEGIN');
 
+      if (hasConfiguredBanks) {
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+          `practice-bank:${reserva.ual_id}`,
+        ]);
+        const bankReservations = await client.query(
+          `
+            SELECT COALESCE(
+              detalle_practica_json->'gestion_practica'->'banco'->>'numero',
+              detalle_practica_json->'solicitud_libre'->'banco'->>'numero'
+            ) AS banco_numero
+            FROM reserva_practica rp
+            JOIN sala s ON s.id = rp.sala_id
+            WHERE s.ual_id = $1
+              AND rp.id <> $2
+              AND rp.estado IN ('pendiente', 'por_aprobacion', 'con_comentarios', 'aprobada', 'activa', 'iniciada')
+              AND rp.fecha_inicio < $4
+              AND rp.fecha_fin > $3
+          `,
+          [reserva.ual_id, reserva.id, reserva.fecha_inicio, reserva.fecha_fin]
+        );
+        const bankAlreadyAssigned = (bankReservations.rows || []).some(
+          (item) => Number(item.banco_numero) === selectedBankNumber
+        );
+        if (bankAlreadyAssigned) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({
+            success: false,
+            message: `El banco ${selectedBankNumber} ya esta asignado a otra practica en ese horario.`,
+          });
+        }
+      }
+
+      const practiceDetails = sanitizeJsonObject(reserva.detalle_practica_json) || {};
+      const managementDetails = sanitizeJsonObject(practiceDetails.gestion_practica) || {};
+      practiceDetails.gestion_practica = {
+        ...managementDetails,
+        banco: hasConfiguredBanks ? { numero: selectedBankNumber } : null,
+      };
+
       const result = await client.query(
         `
           UPDATE reserva_practica
           SET estado = 'aprobada',
+              detalle_practica_json = $2::jsonb,
               motivo_rechazo = NULL,
               fecha_modificacion = CURRENT_TIMESTAMP
           WHERE id = $1
             AND estado IN ('pendiente', 'en_cola', 'por_aprobacion')
           RETURNING id
         `,
-        [reserva.id]
+        [reserva.id, JSON.stringify(practiceDetails)]
       );
 
       if (!result.rows.length) {
@@ -14616,7 +20303,9 @@ router.post('/practicas/:id/aprobar', requireGestionPracticasAuthorized, async f
 
       return res.json({
         success: true,
-        message: 'Reserva aprobada correctamente.',
+        message: hasConfiguredBanks
+          ? `Reserva aprobada correctamente. Banco ${selectedBankNumber} asignado.`
+          : 'Reserva aprobada correctamente.',
       });
     } catch (error) {
       await client.query('ROLLBACK');
@@ -14883,7 +20572,42 @@ router.post('/practicas/:id/iniciar', requireGestionPracticasAuthorized, async f
       });
     }
 
+    if (req.body?.equipos_entregados !== undefined && !Array.isArray(req.body.equipos_entregados)) {
+      return res.status(400).json({
+        success: false,
+        message: 'La lista de equipos entregados no es valida.',
+      });
+    }
+
+    const equipmentItems = getPracticeAttendanceEquipmentItems(reserva);
+    const requestedEquipmentKeys = Array.isArray(req.body?.equipos_entregados)
+      ? req.body.equipos_entregados.map((key) => String(key).trim())
+      : [];
+    if (
+      new Set(requestedEquipmentKeys).size !== requestedEquipmentKeys.length ||
+      requestedEquipmentKeys.some(
+        (key) => !equipmentItems.some((equipment) => equipment.key === key)
+      )
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Selecciona solo equipos incluidos en la solicitud.',
+      });
+    }
+
+    const equipmentDelivered = equipmentItems.filter((equipment) =>
+      requestedEquipmentKeys.includes(equipment.key)
+    );
     const nextState = reserva.tipo_practica === 'docente' ? 'iniciada' : 'activa';
+    const sessionUsuario = await fetchSessionUsuario(req);
+    const practiceDetails = sanitizeJsonObject(reserva.detalle_practica_json) || {};
+    const managementDetails = sanitizeJsonObject(practiceDetails.gestion_practica) || {};
+    managementDetails.asistencia = {
+      fecha: new Date().toISOString(),
+      registrado_por: sessionUsuario?.id || null,
+      equipos_entregados: equipmentDelivered,
+    };
+    practiceDetails.gestion_practica = managementDetails;
     const client = await pool.connect();
 
     try {
@@ -14893,12 +20617,13 @@ router.post('/practicas/:id/iniciar', requireGestionPracticasAuthorized, async f
         `
           UPDATE reserva_practica
           SET estado = $2,
+              detalle_practica_json = $3::jsonb,
               fecha_modificacion = CURRENT_TIMESTAMP
           WHERE id = $1
             AND estado = 'aprobada'
           RETURNING id
         `,
-        [reserva.id, nextState]
+        [reserva.id, nextState, JSON.stringify(practiceDetails)]
       );
 
       if (!result.rows.length) {
@@ -14913,7 +20638,7 @@ router.post('/practicas/:id/iniciar', requireGestionPracticasAuthorized, async f
 
       await registerPrestamosAuditEntry({
         req,
-        accion: 'Iniciar Practica',
+        accion: 'Registrar Asistencia y Entrega de Equipos',
         persona: `Reserva: ${reserva.id}`,
       });
 
@@ -14937,7 +20662,7 @@ router.post('/practicas/:id/iniciar', requireGestionPracticasAuthorized, async f
 
       return res.json({
         success: true,
-        message: 'Practica iniciada correctamente.',
+        message: `Asistencia registrada. Se entregaron ${equipmentDelivered.length} equipo(s); la practica fue iniciada.`,
       });
     } catch (error) {
       await client.query('ROLLBACK');
@@ -16079,60 +21804,27 @@ router.get(
       const facultades = canEditReservationRules
         ? await fetchScopedPracticeConfigurationFaculties(req)
         : [];
-      let selectedId = Number(req.query?.facultad_id || facultades[0]?.facultad_id || 0);
-      if (selectedId && !facultades.some((f) => Number(f.dependencia_facultad_id) === selectedId)) {
+      const requestedUalId = Number(req.query?.laboratorio || req.query?.ual_id || 0);
+      let laboratorios = [];
+      if (canEditSchemaAndCatalog) {
+        laboratorios = await fetchScopedPracticeConfigurationLaboratories(req, null);
+      }
+
+      const requestedLaboratory = laboratorios.find(
+        (item) => Number(item.ual_id) === requestedUalId
+      );
+      let selectedId = Number(
+        req.query?.facultad_id ||
+          requestedLaboratory?.facultad_id ||
+          facultades[0]?.facultad_id ||
+          0
+      );
+      if (selectedId && !facultades.some((f) => Number(f.facultad_id) === selectedId)) {
         selectedId = Number(facultades[0]?.facultad_id || 0);
       }
       const selectedFaculty = facultades.find((item) => Number(item.facultad_id) === selectedId);
-
-      let laboratorios = [];
-      if (canEditSchemaAndCatalog) {
-        if (selectedFaculty) {
-          laboratorios = await fetchScopedPracticeConfigurationLaboratories(
-            req,
-            selectedFaculty.facultad_id
-          );
-        }
-        if (!laboratorios.length) {
-          const scope = await resolveLoanManagementScope(req);
-          if (
-            scope.unrestricted ||
-            Array.isArray(scope.laboratoryNames) ||
-            scope.facultyIds.length
-          ) {
-            const unrestrictedLabs = scope.unrestricted
-              ? null
-              : {
-                  facultyIds: scope.facultyIds,
-                  laboratoryNames: scope.laboratoryNames,
-                };
-            const params = [];
-            const whereParts = ['u.activo = TRUE'];
-            if (unrestrictedLabs?.facultyIds?.length) {
-              params.push(unrestrictedLabs.facultyIds);
-              whereParts.push(`u.facultad_id = ANY($${params.length}::int[])`);
-            }
-            if (unrestrictedLabs?.laboratoryNames?.length) {
-              params.push(unrestrictedLabs.laboratoryNames);
-              whereParts.push(`UPPER(u.nombre) = ANY($${params.length}::text[])`);
-            }
-            const labsQ = await pool.query(
-              `
-                SELECT u.ual_id, u.nombre, f.nombre AS facultad, f.dependencia_facultad_id AS facultad_id
-                FROM ual u
-                JOIN dependencia_facultad f ON f.dependencia_facultad_id = u.facultad_id
-                WHERE ${whereParts.join(' AND ') || 'TRUE'}
-                ORDER BY f.nombre ASC, u.nombre ASC
-              `,
-              params
-            );
-            laboratorios = labsQ.rows || [];
-          }
-        }
-      }
-
-      const selectedUalId = Number(req.query?.ual_id || laboratorios[0]?.ual_id || 0);
-      const selectedLaboratory = laboratorios.find((item) => Number(item.ual_id) === selectedUalId);
+      const selectedLaboratory = requestedLaboratory || laboratorios[0];
+      const selectedUalId = selectedLaboratory?.ual_id || null;
 
       const dynamicPracticeSchema = selectedLaboratory
         ? await fetchDynamicPracticeSchemaByUalId(selectedLaboratory.ual_id)
@@ -16149,7 +21841,7 @@ router.get(
         selectedFacultyId: selectedFaculty?.facultad_id || null,
         selectedFacultyName: selectedFaculty?.nombre || '',
         laboratorios,
-        selectedUalId: selectedLaboratory?.ual_id || null,
+        selectedUalId,
         selectedLaboratoryName: selectedLaboratory?.nombre || '',
         config:
           canEditReservationRules && selectedFaculty
@@ -16547,14 +22239,28 @@ router.get('/salas', requireSalasAuthorized, async function (req, res) {
   try {
     const scope = await resolveLoanManagementScope(req);
     const formOptions = await fetchEquipmentFormOptions(req);
-    const facultad = sanitizeText(req.query.facultad);
-    const laboratorio = sanitizeText(req.query.laboratorio);
+    const ualInfoMode = sanitizeText(req.query.mode) === 'ual_info';
+    const requestedUalId = Number(req.query.ual_id);
+    const requestedManagedUal =
+      ualInfoMode && Number.isInteger(requestedUalId) && requestedUalId > 0
+        ? await fetchManagedUalById(requestedUalId, scope)
+        : null;
+    const facultad = requestedManagedUal?.facultad || sanitizeText(req.query.facultad);
+    const laboratorio = requestedManagedUal?.laboratorio || sanitizeText(req.query.laboratorio);
+    const rawReturnTo = sanitizeText(req.query.returnTo);
+    const returnTo =
+      rawReturnTo && rawReturnTo.startsWith('/milab/')
+        ? rawReturnTo
+        : '/milab/prestamos/activacion/laboratorios';
     const params = [];
     const whereParts = ['1 = 1'];
     const salasColumns = await fetchTableColumns('sala');
     const equiposSelect = salasColumns.has('equipos_nombres') ? 's.equipos_nombres' : 'NULL::text';
 
-    if (!scope.unrestricted) {
+    if (requestedManagedUal) {
+      params.push(requestedManagedUal.ual_id);
+      whereParts.push(`u.ual_id = $${params.length}`);
+    } else if (!scope.unrestricted) {
       params.push(scope.facultyIds);
       whereParts.push(`f.dependencia_facultad_id = ANY($${params.length}::int[])`);
     }
@@ -16599,12 +22305,46 @@ router.get('/salas', requireSalasAuthorized, async function (req, res) {
       params
     );
 
+    const salas = result.rows || [];
+    let selectedSalaInfo = ualInfoMode && facultad && laboratorio ? salas[0] || null : null;
+    let selectedUalConfig = null;
+    let selectedUalId = requestedManagedUal?.ual_id ? Number(requestedManagedUal.ual_id) : null;
+
+    if (ualInfoMode && facultad && laboratorio) {
+      const managedUal =
+        requestedManagedUal ||
+        (req.query.ual_id ? null : await resolveManagedUal({ facultad, laboratorio }, scope));
+      if (managedUal?.ual_id) {
+        selectedUalId = Number(managedUal.ual_id);
+        selectedUalConfig = await fetchUalLoanConfiguration(managedUal.ual_id);
+      }
+      if (!selectedSalaInfo && managedUal?.ual_id) {
+        selectedSalaInfo = {
+          facultad: managedUal.facultad,
+          laboratorio: managedUal.laboratorio,
+          nombre: managedUal.laboratorio,
+          tipo_espacio: 'Sala',
+          capacidad: 1,
+          descripcion: '',
+          equipos_nombres: '',
+          permite_practica_libre: true,
+          permite_practica_docente: true,
+          activo: true,
+        };
+      }
+    }
+
     return res.render('home/prestamos/salas/index', {
-      salas: result.rows || [],
+      salas,
       selectedFacultad: facultad || '',
       selectedLaboratorio: laboratorio || '',
       availableFacultades: formOptions.facultades || [],
       availableLaboratoriosByFaculty: formOptions.laboratoriosByFaculty || {},
+      ualInfoMode,
+      selectedSalaInfo,
+      selectedUalId,
+      selectedUalConfig,
+      returnTo,
       successMessage: sanitizeText(req.query.success),
       errorMessage: sanitizeText(req.query.error),
     });
@@ -16616,14 +22356,25 @@ router.get('/salas', requireSalasAuthorized, async function (req, res) {
       selectedLaboratorio: '',
       availableFacultades: [],
       availableLaboratoriosByFaculty: {},
+      ualInfoMode: false,
+      selectedSalaInfo: null,
+      selectedUalConfig: null,
+      returnTo: '/milab/prestamos/activacion/laboratorios',
       successMessage: '',
       errorMessage: resolveLoanDbErrorMessage(error, 'No fue posible cargar las salas.'),
     });
   }
 });
 
-router.post('/salas', requireSalasAuthorized, async function (req, res) {
-  const payload = buildSalaPayload(req.body);
+router.post('/salas', requireSalasAuthorized, parseUalRegulationUpload, async function (req, res) {
+  const payload = buildSalaPayloadFromRequest(req);
+  if (req.file && !payload.modo_ual_info) {
+    return res.status(400).json({
+      success: false,
+      message: 'El reglamento PDF solo se puede cargar desde la información de la UAL.',
+    });
+  }
+  if (req.file) payload.reglamento_pdf = req.file.buffer;
   const validationError = validateSalaPayload(payload);
 
   if (validationError) {
@@ -16635,7 +22386,10 @@ router.post('/salas', requireSalasAuthorized, async function (req, res) {
 
   try {
     const scope = await resolveLoanManagementScope(req);
-    const managedUal = await resolveManagedUal(payload, scope);
+    const managedUal =
+      payload.modo_ual_info && payload.ual_id
+        ? await fetchManagedUalById(payload.ual_id, scope)
+        : await resolveManagedUal(payload, scope);
 
     if (!managedUal?.ual_id) {
       return res.status(403).json({
@@ -16691,6 +22445,10 @@ router.post('/salas', requireSalasAuthorized, async function (req, res) {
       insertValues
     );
 
+    if (payload.modo_ual_info || req.query?.mode === 'ual_info') {
+      await upsertUalLoanConfiguration(pool, managedUal.ual_id, payload);
+    }
+
     return res.json({
       success: true,
       message: 'Sala creada correctamente.',
@@ -16705,99 +22463,117 @@ router.post('/salas', requireSalasAuthorized, async function (req, res) {
   }
 });
 
-router.post('/salas/:id', requireSalasAuthorized, async function (req, res) {
-  if (!isValidSalaId(req.params.id)) {
-    return res.status(400).json({
-      success: false,
-      message: 'La sala seleccionada no es valida.',
-    });
-  }
-
-  const payload = buildSalaPayload(req.body);
-  const validationError = validateSalaPayload(payload);
-
-  if (validationError) {
-    return res.status(400).json({
-      success: false,
-      message: validationError,
-    });
-  }
-
-  try {
-    const scope = await resolveLoanManagementScope(req);
-    const managedUal = await resolveManagedUal(payload, scope);
-    const sala = await fetchManagedSala(req.params.id, scope);
-
-    if (!managedUal?.ual_id || !sala) {
-      return res.status(404).json({
+router.post(
+  '/salas/:id',
+  requireSalasAuthorized,
+  parseUalRegulationUpload,
+  async function (req, res) {
+    if (!isValidSalaId(req.params.id)) {
+      return res.status(400).json({
         success: false,
-        message: 'La sala no existe o no pertenece a tu alcance de gestion.',
+        message: 'La sala seleccionada no es valida.',
       });
     }
 
-    const salasColumns = await fetchTableColumns('sala');
-    const updateParts = [];
-    const updateValues = [sala.id];
-    let updateIndex = 1;
+    const payload = buildSalaPayloadFromRequest(req);
+    if (req.file && !payload.modo_ual_info) {
+      return res.status(400).json({
+        success: false,
+        message: 'El reglamento PDF solo se puede cargar desde la información de la UAL.',
+      });
+    }
+    if (req.file) payload.reglamento_pdf = req.file.buffer;
+    const validationError = validateSalaPayload(payload);
 
-    function pushSalaUpdate(column, value) {
-      updateIndex += 1;
-      updateParts.push(`${column} = $${updateIndex}`);
-      updateValues.push(value);
+    if (validationError) {
+      return res.status(400).json({
+        success: false,
+        message: validationError,
+      });
     }
 
-    pushSalaUpdate('ual_id', managedUal.ual_id);
-    pushSalaUpdate('nombre', payload.nombre);
-    pushSalaUpdate('tipo_espacio', payload.tipo_espacio || 'Sala');
-    pushSalaUpdate('permite_practica_libre', payload.permite_practica_libre);
-    pushSalaUpdate('permite_practica_docente', payload.permite_practica_docente);
-    pushSalaUpdate(
-      'formato_practica_libre',
-      payload.formato_practica_libre || 'PL_REGLAMENTO_GENERAL'
-    );
-    pushSalaUpdate(
-      'formato_practica_docente',
-      payload.formato_practica_docente || 'DOC_PRACTICA_DOCENTE_SOLICITUD'
-    );
-    pushSalaUpdate('capacidad', Number(payload.capacidad));
-    pushSalaUpdate('descripcion', payload.descripcion);
-    pushSalaUpdate('activo', payload.activo);
+    try {
+      const scope = await resolveLoanManagementScope(req);
+      const sala = await fetchManagedSala(req.params.id, scope);
+      const managedUal = payload.modo_ual_info
+        ? await fetchManagedUalById(payload.ual_id || sala?.ual_id, scope)
+        : await resolveManagedUal(payload, scope);
 
-    if (salasColumns.has('equipos_nombres')) {
-      pushSalaUpdate('equipos_nombres', payload.equipos_nombres);
-    }
+      if (!managedUal?.ual_id || !sala) {
+        return res.status(404).json({
+          success: false,
+          message: 'La sala no existe o no pertenece a tu alcance de gestion.',
+        });
+      }
 
-    updateParts.push('fecha_modificacion = CURRENT_TIMESTAMP');
+      const salasColumns = await fetchTableColumns('sala');
+      const updateParts = [];
+      const updateValues = [sala.id];
+      let updateIndex = 1;
 
-    const result = await pool.query(
-      `
+      function pushSalaUpdate(column, value) {
+        updateIndex += 1;
+        updateParts.push(`${column} = $${updateIndex}`);
+        updateValues.push(value);
+      }
+
+      pushSalaUpdate('ual_id', managedUal.ual_id);
+      pushSalaUpdate('nombre', payload.nombre);
+      pushSalaUpdate('tipo_espacio', payload.tipo_espacio || 'Sala');
+      pushSalaUpdate('permite_practica_libre', payload.permite_practica_libre);
+      pushSalaUpdate('permite_practica_docente', payload.permite_practica_docente);
+      pushSalaUpdate(
+        'formato_practica_libre',
+        payload.formato_practica_libre || 'PL_REGLAMENTO_GENERAL'
+      );
+      pushSalaUpdate(
+        'formato_practica_docente',
+        payload.formato_practica_docente || 'DOC_PRACTICA_DOCENTE_SOLICITUD'
+      );
+      pushSalaUpdate('capacidad', Number(payload.capacidad));
+      pushSalaUpdate('descripcion', payload.descripcion);
+      pushSalaUpdate('activo', payload.activo);
+
+      if (salasColumns.has('equipos_nombres')) {
+        pushSalaUpdate('equipos_nombres', payload.equipos_nombres);
+      }
+
+      updateParts.push('fecha_modificacion = CURRENT_TIMESTAMP');
+
+      const result = await pool.query(
+        `
         UPDATE sala
         SET ${updateParts.join(', ')}
         WHERE id = $1
         RETURNING id
       `,
-      updateValues
-    );
+        updateValues
+      );
 
-    if (!result.rows.length) {
-      return res.status(404).json({
+      if (!result.rows.length) {
+        return res.status(404).json({
+          success: false,
+          message: 'La sala no existe.',
+        });
+      }
+
+      if (payload.modo_ual_info || req.query?.mode === 'ual_info') {
+        await upsertUalLoanConfiguration(pool, managedUal.ual_id, payload);
+      }
+
+      return res.json({
+        success: true,
+        message: 'Sala actualizada correctamente.',
+      });
+    } catch (error) {
+      console.error('Error actualizando sala MiLab:', error);
+      return res.status(500).json({
         success: false,
-        message: 'La sala no existe.',
+        message: resolveLoanDbErrorMessage(error, 'No fue posible actualizar la sala.'),
       });
     }
-
-    return res.json({
-      success: true,
-      message: 'Sala actualizada correctamente.',
-    });
-  } catch (error) {
-    console.error('Error actualizando sala MiLab:', error);
-    return res.status(500).json({
-      success: false,
-      message: resolveLoanDbErrorMessage(error, 'No fue posible actualizar la sala.'),
-    });
   }
-});
+);
 
 router.post('/salas/:id/eliminar', requireSalasAuthorized, async function (req, res) {
   if (!isValidSalaId(req.params.id)) {
@@ -16848,6 +22624,9 @@ router.get('/salas/:id/horarios', requireSalasAuthorized, async function (req, r
       );
     }
 
+    const detailSelect = (await hasSalaScheduleDetailColumns())
+      ? 'asignatura, docente'
+      : 'NULL::text AS asignatura, NULL::text AS docente';
     const result = await pool.query(
       `
         SELECT
@@ -16858,17 +22637,26 @@ router.get('/salas/:id/horarios', requireSalasAuthorized, async function (req, r
           fecha,
           activo,
           tipo_practica,
-          modalidad_libre
+          modalidad_libre,
+          ${detailSelect}
         FROM horario_sala
         WHERE sala_id = $1
         ORDER BY fecha ASC NULLS LAST, dia_semana ASC NULLS LAST, hora_inicio ASC
       `,
       [sala.id]
     );
+    const festivos = await fetchColombianHolidays();
+    const rawReturnTo = sanitizeText(req.query.returnTo);
+    const returnTo =
+      rawReturnTo && rawReturnTo.startsWith('/milab/') ? rawReturnTo : '/milab/prestamos/salas';
+    const showCalendar = String(req.query.dashboard || '') === '1';
 
     return res.render('home/prestamos/salas/horarios', {
       sala,
       horarios: result.rows || [],
+      festivos,
+      returnTo,
+      showCalendar,
       successMessage: sanitizeText(req.query.success),
       errorMessage: sanitizeText(req.query.error),
     });
@@ -16882,6 +22670,31 @@ router.get('/salas/:id/horarios', requireSalasAuthorized, async function (req, r
   }
 });
 
+function buildSalaScheduleTemplateBuffer(
+  templatePath = path.resolve(__dirname, '../../../tests/prestamos/carga_salas.xlsx')
+) {
+  if (fs.existsSync(templatePath)) {
+    return fs.readFileSync(templatePath);
+  }
+
+  const worksheet = XLSX.utils.aoa_to_sheet([
+    ['Periodo', 'Día', 'Hora', 'Asignatura', 'Grupo', 'Proyecto', 'Inscritos', 'Docente'],
+    [
+      'PERIODO DE EJEMPLO',
+      'LUNES',
+      '8AM-9AM',
+      '00000 - ASIGNATURA DE EJEMPLO',
+      '000-000',
+      '000 - PROGRAMA ACADEMICO DE EJEMPLO',
+      10,
+      'DOCENTE DE EJEMPLO',
+    ],
+  ]);
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'Carga_Salas');
+  return XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' });
+}
+
 router.get('/salas/:id/horarios/plantilla', requireSalasAuthorized, async function (req, res) {
   if (!isValidSalaId(req.params.id)) {
     return res.status(400).send('La sala seleccionada no es valida.');
@@ -16894,9 +22707,8 @@ router.get('/salas/:id/horarios/plantilla', requireSalasAuthorized, async functi
       return res.status(404).send('La sala no existe o no pertenece a tu alcance de gestion.');
     }
 
-    const templatePath = path.resolve(__dirname, '../../../docs/ejemplo_horarios.xlsx');
-    const buffer = fs.readFileSync(templatePath);
-    const safeName = 'ejemplo_horarios.xlsx';
+    const buffer = buildSalaScheduleTemplateBuffer();
+    const safeName = 'carga_salas.xlsx';
     res.setHeader(
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -16910,6 +22722,92 @@ router.get('/salas/:id/horarios/plantilla', requireSalasAuthorized, async functi
       .send('No fue posible generar la plantilla de carga de horarios para la sala.');
   }
 });
+
+router.post(
+  '/salas/:id/horarios/previsualizar',
+  requireSalasAuthorized,
+  parseScheduleSpreadsheetUpload,
+  async function (req, res) {
+    if (!isValidSalaId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'La sala seleccionada no es valida.',
+      });
+    }
+
+    try {
+      const scope = await resolveLoanManagementScope(req);
+      const sala = await fetchManagedSala(req.params.id, scope);
+      if (!sala) {
+        return res.status(404).json({
+          success: false,
+          message: 'La sala no existe o no pertenece a tu alcance de gestion.',
+        });
+      }
+
+      const scheduleRange = resolveSalaScheduleDateRange(req.body || {});
+      const rangeValidation = validateSalaScheduleDateRange(scheduleRange);
+      if (!rangeValidation.valid) {
+        return res.status(400).json({
+          success: false,
+          message: rangeValidation.message,
+        });
+      }
+
+      const parsed = parseSalaScheduleSpreadsheet(req.file.buffer, {
+        expectedSalaName: sala.nombre,
+      });
+
+      if (parsed.errors.length) {
+        return res.status(400).json({
+          success: false,
+          message: parsed.errors[0],
+          errors: parsed.errors,
+        });
+      }
+
+      const expandedRows = expandSalaScheduleRowsByRange(parsed.rows, rangeValidation);
+      const holidayRows = await fetchColombianHolidaysBetween(
+        formatDateOnlyUtc(rangeValidation.start),
+        formatDateOnlyUtc(rangeValidation.end)
+      );
+      const filteredRows = filterColombianHolidaySchedules(expandedRows, holidayRows);
+      if (!filteredRows.length) {
+        return res.status(400).json({
+          success: false,
+          message: holidayRows.length
+            ? 'Las fechas del archivo corresponden a festivos configurados.'
+            : 'El archivo no generó horarios dentro del rango seleccionado.',
+        });
+      }
+
+      const preview = buildSalaSchedulePreviewCalendar(filteredRows, rangeValidation);
+      return res.json({
+        success: true,
+        message: holidayRows.length
+          ? 'Previsualización generada. Se excluyeron los festivos configurados.'
+          : 'Previsualización generada.',
+        preview,
+        meta: {
+          fecha_inicio: scheduleRange.fecha_inicio,
+          fecha_fin: scheduleRange.fecha_fin,
+          filas_base: parsed.rows.length,
+          filas_expandidas: filteredRows.length,
+          festivos_omitidos: holidayRows,
+        },
+      });
+    } catch (error) {
+      console.error('Error previsualizando horarios de sala MiLab:', error);
+      return res.status(500).json({
+        success: false,
+        message: resolveLoanDbErrorMessage(
+          error,
+          'No fue posible generar la previsualización del horario.'
+        ),
+      });
+    }
+  }
+);
 
 router.post('/salas/:id/horarios', requireSalasAuthorized, async function (req, res) {
   if (!isValidSalaId(req.params.id)) {
@@ -16940,6 +22838,16 @@ router.post('/salas/:id/horarios', requireSalasAuthorized, async function (req, 
       });
     }
 
+    if (payload.fecha) {
+      const holiday = await findColombianHoliday(payload.fecha);
+      if (holiday) {
+        return res.status(400).json({
+          success: false,
+          message: `No se pueden programar horarios en el festivo nacional ${holiday.nombre}.`,
+        });
+      }
+    }
+
     const overlapResult = await pool.query(
       `
         SELECT 1
@@ -16965,7 +22873,7 @@ router.post('/salas/:id/horarios', requireSalasAuthorized, async function (req, 
     if (overlapResult.rows.length) {
       return res.status(409).json({
         success: false,
-        message: 'El horario se solapa con otro ya registrado.',
+        message: 'El horario se solapa o ya existe en la sala.',
       });
     }
 
@@ -17001,6 +22909,7 @@ router.post(
       });
     }
 
+    let importStage = 'validar alcance de la sala';
     try {
       const scope = await resolveLoanManagementScope(req);
       const sala = await fetchManagedSala(req.params.id, scope);
@@ -17012,6 +22921,16 @@ router.post(
         });
       }
 
+      const scheduleRange = resolveSalaScheduleDateRange(req.body || {});
+      const rangeValidation = validateSalaScheduleDateRange(scheduleRange);
+      if (!rangeValidation.valid) {
+        return res.status(400).json({
+          success: false,
+          message: rangeValidation.message,
+        });
+      }
+
+      importStage = 'leer archivo Excel';
       const parsed = parseSalaScheduleSpreadsheet(req.file.buffer, {
         expectedSalaName: sala.nombre,
       });
@@ -17030,6 +22949,41 @@ router.post(
         });
       }
 
+      let selectedFreeSlots = [];
+      if (req.body?.slots_libres_json) {
+        try {
+          const parsedSlots = JSON.parse(String(req.body.slots_libres_json || '[]'));
+          selectedFreeSlots = Array.isArray(parsedSlots) ? parsedSlots : [];
+        } catch {
+          selectedFreeSlots = [];
+        }
+      }
+
+      const expandedRows = expandSalaScheduleRowsByRange(parsed.rows, rangeValidation);
+      const holidayRows = await fetchColombianHolidaysBetween(
+        formatDateOnlyUtc(rangeValidation.start),
+        formatDateOnlyUtc(rangeValidation.end)
+      );
+      const nonHolidayRows = filterColombianHolidaySchedules(expandedRows, holidayRows);
+      if (!nonHolidayRows.length) {
+        return res.status(400).json({
+          success: false,
+          message: holidayRows.length
+            ? 'Las fechas del archivo corresponden a festivos configurados.'
+            : 'El archivo no generó horarios dentro del rango seleccionado.',
+        });
+      }
+      const freePracticeRows = buildFreePracticeRowsFromSlotSelection(
+        selectedFreeSlots,
+        rangeValidation
+      );
+      const nonHolidayFreePracticeRows = filterColombianHolidaySchedules(
+        freePracticeRows,
+        holidayRows
+      );
+      const rowsToInsert = nonHolidayRows.concat(nonHolidayFreePracticeRows);
+
+      importStage = 'consultar horarios existentes';
       const existingResult = await pool.query(
         `
           SELECT dia_semana, fecha, hora_inicio, hora_fin
@@ -17048,7 +23002,17 @@ router.post(
         hora_fin: String(item.hora_fin || '').slice(0, 5),
       }));
 
-      for (const row of parsed.rows) {
+      for (const row of rowsToInsert) {
+        const duplicated = scheduleBuffer.find((existing) =>
+          isExactSalaScheduleMatch(existing, row)
+        );
+        if (duplicated) {
+          return res.status(409).json({
+            success: false,
+            message: `Fila ${row.lineNumber || 'N/A'}: el horario repetido ya existe (${duplicated.hora_inicio}-${duplicated.hora_fin}).`,
+          });
+        }
+
         const colliding = scheduleBuffer.find((existing) => hasSalaScheduleOverlap(existing, row));
         if (colliding) {
           return res.status(409).json({
@@ -17062,8 +23026,9 @@ router.post(
       const sessionUser = req.session?.user || null;
       const client = await pool.connect();
       try {
+        importStage = 'guardar horarios en la base de datos';
         await client.query('BEGIN');
-        for (const row of parsed.rows) {
+        for (const row of rowsToInsert) {
           await insertSalaSchedule(client, sala.id, row, {
             source: 'excel',
             actorId: sessionUser?.id || null,
@@ -17072,34 +23037,328 @@ router.post(
         }
         await client.query('COMMIT');
       } catch (error) {
-        await client.query('ROLLBACK');
+        try {
+          await client.query('ROLLBACK');
+        } catch (rollbackError) {
+          console.error('Error revirtiendo la carga de horarios MiLab:', rollbackError);
+        }
         throw error;
       } finally {
         client.release();
       }
 
+      importStage = 'registrar auditoria';
       await registerPrestamosAuditEntry({
         req,
         accion: 'Carga horario sala Excel',
-        persona: `Sala ${sala.id} - ${parsed.rows.length} horario(s) importado(s)`,
+        persona: `Sala ${sala.id} - ${rowsToInsert.length} horario(s) importado(s)`,
       });
 
       return res.json({
         success: true,
-        message: `Se importaron ${parsed.rows.length} horario(s) en la sala ${sala.nombre}.`,
+        message: `Se importaron ${rowsToInsert.length} horario(s) en la sala ${sala.nombre}.`,
       });
     } catch (error) {
-      console.error('Error importando horarios de sala MiLab:', error);
+      console.error(`Error importando horarios de sala MiLab (etapa: ${importStage}):`, error);
       return res.status(500).json({
         success: false,
         message: resolveLoanDbErrorMessage(
           error,
-          'No fue posible importar los horarios de la sala.'
+          `No fue posible importar los horarios de la sala durante la etapa: ${importStage}.`
         ),
+        stage: importStage,
       });
     }
   }
 );
+
+router.post('/salas/:id/horarios/libres', requireSalasAuthorized, async function (req, res) {
+  if (!isValidSalaId(req.params.id)) {
+    return res.status(400).json({
+      success: false,
+      message: 'La sala seleccionada no es valida.',
+    });
+  }
+
+  const rawSlots = Array.isArray(req.body?.slots) ? req.body.slots : [];
+  const slots = [];
+  const seen = new Set();
+  for (const rawSlot of rawSlots) {
+    const match = String(rawSlot || '').match(
+      /^(\d{4}-\d{2}-\d{2})\|(\d{2}:\d{2})\|(\d{2}:\d{2})$/
+    );
+    if (!match || !parseDateOnlyUtc(match[1]) || seen.has(rawSlot)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Uno de los espacios seleccionados no tiene un formato valido.',
+      });
+    }
+
+    const payload = buildSalaSchedulePayload({
+      fecha: match[1],
+      hora_inicio: match[2],
+      hora_fin: match[3],
+      tipo_practica: 'libre',
+      modalidad_libre: '',
+      activo: true,
+    });
+    const validationError = validateSalaSchedulePayload(payload);
+    if (validationError) {
+      return res.status(400).json({ success: false, message: validationError });
+    }
+    seen.add(rawSlot);
+    slots.push(payload);
+  }
+
+  if (!slots.length) {
+    return res.status(400).json({
+      success: false,
+      message: 'Selecciona al menos un espacio vacío para práctica libre.',
+    });
+  }
+
+  const client = await pool.connect();
+  try {
+    const scope = await resolveLoanManagementScope(req);
+    const sala = await fetchManagedSala(req.params.id, scope);
+    if (!sala) {
+      return res.status(404).json({
+        success: false,
+        message: 'La sala no existe o no pertenece a tu alcance de gestion.',
+      });
+    }
+
+    const firstSlotDate = slots.map((slot) => slot.fecha).sort()[0];
+    const lastSlotDate = slots
+      .map((slot) => slot.fecha)
+      .sort()
+      .at(-1);
+    const holidayRows = await fetchColombianHolidaysBetween(firstSlotDate, lastSlotDate, client);
+    const selectedHolidays = holidayRows.filter((holiday) =>
+      slots.some((slot) => slot.fecha === holiday.fecha)
+    );
+    if (selectedHolidays.length) {
+      return res.status(400).json({
+        success: false,
+        message: `No se pueden programar horarios en festivos: ${selectedHolidays.map((holiday) => `${holiday.fecha} (${holiday.nombre})`).join(', ')}.`,
+      });
+    }
+
+    await client.query('BEGIN');
+    await client.query('SELECT id FROM sala WHERE id = $1 FOR UPDATE', [sala.id]);
+    const existingResult = await client.query(
+      `
+        SELECT fecha, dia_semana, hora_inicio, hora_fin
+        FROM horario_sala
+        WHERE sala_id = $1
+          AND activo = TRUE
+        FOR UPDATE
+      `,
+      [sala.id]
+    );
+    const existingSchedules = (existingResult.rows || []).map((item) => ({
+      dia_semana: item.fecha ? null : item.dia_semana,
+      fecha:
+        typeof item.fecha === 'string'
+          ? item.fecha
+          : item.fecha?.toISOString?.().slice(0, 10) || '',
+      hora_inicio: String(item.hora_inicio || '').slice(0, 5),
+      hora_fin: String(item.hora_fin || '').slice(0, 5),
+    }));
+
+    for (const slot of slots) {
+      const collision = existingSchedules.find((existing) =>
+        hasSalaScheduleOverlap(existing, slot)
+      );
+      if (collision) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          message: `El espacio ${slot.fecha} ${slot.hora_inicio}-${slot.hora_fin} ya está ocupado.`,
+        });
+      }
+
+      const sessionUser = req.session?.user || null;
+      await insertSalaSchedule(client, sala.id, slot, {
+        source: 'manual',
+        actorId: sessionUser?.id || null,
+        actorDocument: sessionUser?.documento || null,
+      });
+      existingSchedules.push(slot);
+    }
+    await client.query('COMMIT');
+
+    return res.json({
+      success: true,
+      message: `Se guardaron ${slots.length} espacio(s) de práctica libre.`,
+    });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error('Error guardando espacios de practica libre MiLab:', error);
+    return res.status(500).json({
+      success: false,
+      message: resolveLoanDbErrorMessage(
+        error,
+        'No fue posible guardar los espacios seleccionados.'
+      ),
+    });
+  } finally {
+    client.release();
+  }
+});
+
+router.put('/salas/:id/horarios/:horarioId', requireSalasAuthorized, async function (req, res) {
+  if (!isValidSalaId(req.params.id) || !isValidSalaId(req.params.horarioId)) {
+    return res.status(400).json({
+      success: false,
+      message: 'La sala o el horario seleccionado no es valido.',
+    });
+  }
+
+  const body = req.body || {};
+  const payload = buildSalaSchedulePayload({
+    ...body,
+    modalidad_libre: '',
+  });
+  const validationError = validateSalaSchedulePayload(payload);
+  if (validationError) {
+    return res.status(400).json({ success: false, message: validationError });
+  }
+
+  if (payload.fecha) {
+    const scheduleDate = parseDateOnlyUtc(payload.fecha);
+    if (!scheduleDate) {
+      return res.status(400).json({
+        success: false,
+        message: 'La fecha del horario no tiene un formato valido.',
+      });
+    }
+    const today = parseDateOnlyUtc(formatInstitutionalDate(new Date()));
+    if (today && scheduleDate < today) {
+      return res.status(400).json({
+        success: false,
+        message: 'La fecha del horario no puede ser anterior a la fecha actual.',
+      });
+    }
+  }
+
+  try {
+    const scope = await resolveLoanManagementScope(req);
+    const sala = await fetchManagedSala(req.params.id, scope);
+    if (!sala) {
+      return res.status(404).json({
+        success: false,
+        message: 'La sala no existe o no pertenece a tu alcance de gestion.',
+      });
+    }
+
+    if (payload.fecha) {
+      const holiday = await findColombianHoliday(payload.fecha);
+      if (holiday) {
+        return res.status(400).json({
+          success: false,
+          message: `No se pueden programar horarios en el festivo nacional ${holiday.nombre}.`,
+        });
+      }
+    }
+
+    const affected = await fetchAffectedPracticeReservationsBySchedule(req.params.horarioId, scope);
+    const horario = affected.horario;
+    if (!horario || Number(horario.sala_id) !== Number(sala.id)) {
+      return res.status(404).json({
+        success: false,
+        message: 'El horario no existe o no pertenece a la sala seleccionada.',
+      });
+    }
+    if (affected.reservas.length) {
+      return res.status(409).json({
+        success: false,
+        message:
+          'No se puede editar este horario mientras tenga practicas asociadas. Gestiona primero las reservas.',
+      });
+    }
+
+    const overlapResult = await pool.query(
+      `
+          SELECT 1
+          FROM horario_sala
+          WHERE sala_id = $1
+            AND id <> $2
+            AND (
+              (fecha = $3 AND $3 IS NOT NULL) OR
+              (fecha IS NULL AND dia_semana = $4 AND $3 IS NULL)
+            )
+            AND hora_inicio < $6
+            AND hora_fin > $5
+          LIMIT 1
+        `,
+      [
+        sala.id,
+        horario.id,
+        payload.fecha || null,
+        payload.fecha ? null : Number(payload.dia_semana),
+        payload.hora_inicio,
+        payload.hora_fin,
+      ]
+    );
+    if (overlapResult.rows.length) {
+      return res.status(409).json({
+        success: false,
+        message: 'El horario se solapa con otro horario registrado.',
+      });
+    }
+
+    const updatedResult = await pool.query(
+      `
+          UPDATE horario_sala
+          SET dia_semana = $3,
+              hora_inicio = $4,
+              hora_fin = $5,
+              fecha = $6,
+              activo = $7,
+              tipo_practica = $8,
+              modalidad_libre = $9,
+              fecha_modificacion = CURRENT_TIMESTAMP
+          WHERE id = $1 AND sala_id = $2
+          RETURNING id
+        `,
+      [
+        horario.id,
+        sala.id,
+        payload.fecha ? null : Number(payload.dia_semana),
+        payload.hora_inicio,
+        payload.hora_fin,
+        payload.fecha || null,
+        payload.activo,
+        payload.tipo_practica || 'libre',
+        null,
+      ]
+    );
+    if (!updatedResult.rows.length) {
+      return res.status(404).json({
+        success: false,
+        message: 'El horario ya no se encuentra disponible para editar.',
+      });
+    }
+
+    await registerPrestamosAuditEntry({
+      req,
+      accion: 'Edición horario sala',
+      persona: `Sala ${sala.id} - horario ${horario.id}`,
+    });
+
+    return res.json({
+      success: true,
+      message: 'Horario actualizado correctamente.',
+    });
+  } catch (error) {
+    console.error('Error editando horario de sala MiLab:', error);
+    return res.status(500).json({
+      success: false,
+      message: resolveLoanDbErrorMessage(error, 'No fue posible actualizar el horario.'),
+    });
+  }
+});
 
 router.post('/salas/horarios/:id/eliminar', requireSalasAuthorized, async function (req, res) {
   if (!isValidSalaId(req.params.id)) {
@@ -17572,13 +23831,197 @@ router.post('/coordinador/firma', requireCoordinatorSignatureAuthorized, async f
   }
 });
 
+function buildReportPagePermissions(req) {
+  const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+  return {
+    canDownloadStaffReport:
+      roles.includes('admin') || roles.includes('coordinador') || roles.includes('laboratorista'),
+    canSelectStaffActor: roles.includes('admin') || roles.includes('coordinador'),
+    canViewLaboratoryStatus: roles.includes('admin') || roles.includes('coordinador'),
+  };
+}
+
+async function fetchReportPageOptions(req, scope) {
+  const permissions = buildReportPagePermissions(req);
+  const authDocument = sanitizeText(
+    req.session?.user?.documento_real || req.session?.user?.documento
+  );
+  const [reportActors, reportLaboratories] = await Promise.all([
+    permissions.canDownloadStaffReport
+      ? fetchReportableLabActors({
+          roles: req.session?.user?.roles || req.session?.user?.tipo,
+          authDocument,
+          scope,
+        })
+      : [],
+    permissions.canViewLaboratoryStatus ? fetchReportableLaboratories(scope) : [],
+  ]);
+  const activityRange = resolveStaffActivityReportRange(req.query);
+
+  return {
+    ...permissions,
+    reportActors,
+    reportLaboratories,
+    activityFilters: {
+      fecha_inicio: activityRange.fechaInicio || activityRange.defaultFechaInicio,
+      fecha_fin: activityRange.fechaFin || activityRange.defaultFechaFin,
+    },
+  };
+}
+
+router.get('/reportes/laboratorista.pdf', requireReportesAuthorized, async function (req, res) {
+  try {
+    const scope = await resolveLoanManagementScope(req);
+    const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+    const range = resolveStaffActivityReportRange(req.query);
+    if (!range.isValid) {
+      return res.status(400).send('El rango de fechas del reporte no es válido.');
+    }
+
+    const actor = await fetchReportActor({
+      roles,
+      authDocument: sanitizeText(req.session?.user?.documento_real || req.session?.user?.documento),
+      requestedDocument: sanitizeText(req.query.laboratorista_documento),
+      scope,
+    });
+    if (!actor) {
+      return res.status(403).send('No tienes acceso al reporte de este laboratorista.');
+    }
+
+    const activities = await fetchStaffActivity(
+      actor,
+      range,
+      scope,
+      roles.includes('coordinador') && !roles.includes('admin'),
+      PRESTAMOS_AUDIT_ACTIONS
+    );
+    const pdf = await renderStaffActivityPdf({
+      actorName: actor.nombre,
+      actorDocument: actor.documento,
+      rangeLabel: range.label,
+      activities,
+    });
+    const filenameRange = range.todoHistorico
+      ? 'historico'
+      : `${range.fechaInicio}_${range.fechaFin}`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="reporte-gestion-laboratorista-${filenameRange}.pdf"`
+    );
+    return res.send(pdf);
+  } catch (error) {
+    console.error('Error generando reporte de gestión del laboratorista MiLab:', error);
+    return res
+      .status(500)
+      .send(
+        resolveLoanDbErrorMessage(error, 'No fue posible generar el reporte del laboratorista.')
+      );
+  }
+});
+
+router.get('/reportes/laboratorio.pdf', requireReportesAuthorized, async function (req, res) {
+  try {
+    const scope = await resolveLoanManagementScope(req);
+    const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+    if (!roles.includes('admin') && !roles.includes('coordinador')) {
+      return res.status(403).send('No tienes acceso al reporte de estado del laboratorio.');
+    }
+
+    const ualId = Number(req.query.ual_id);
+    if (!Number.isInteger(ualId) || ualId <= 0) {
+      return res.status(400).send('Selecciona un laboratorio válido.');
+    }
+    const report = await fetchLaboratoryStatus(ualId, scope);
+    if (!report) {
+      return res.status(404).send('El laboratorio no existe o está fuera de tu alcance.');
+    }
+
+    const quantityColumns = [
+      { label: 'Estado', width: 1.8 },
+      { label: 'Cantidad', width: 0.7 },
+    ];
+    const countRows = (rows) => rows.map((row) => [row.estado, String(row.cantidad)]);
+    const pdf = await renderLaboratoryStatusPdf({
+      laboratory: report.laboratory,
+      generatedAt: new Date().toLocaleString('es-CO', { timeZone: 'America/Bogota' }),
+      sections: [
+        {
+          title: 'Aprobación del inventario',
+          columns: [
+            { label: 'Tipo de inventario', width: 1.5 },
+            { label: 'Estado', width: 1.2 },
+            { label: 'Declaración sin inventario', width: 1.3 },
+          ],
+          rows: report.inventoryStatus.map((row) => [
+            row.tipo_inventario,
+            row.estado,
+            row.sin_inventario ? 'Sí' : 'No',
+          ]),
+        },
+        {
+          title: 'Elementos de inventario',
+          columns: [
+            { label: 'Tipo', width: 1.5 },
+            { label: 'Estado de aprobación', width: 1.2 },
+            { label: 'Cantidad', width: 0.7 },
+          ],
+          rows: report.inventoryItems.map((row) => [
+            row.tipo_inventario,
+            row.estado_aprobacion,
+            String(row.cantidad),
+          ]),
+        },
+        {
+          title: 'Estado de los equipos',
+          columns: quantityColumns,
+          rows: countRows(report.equipmentStatus),
+        },
+        {
+          title: 'Solicitudes y préstamos',
+          columns: quantityColumns,
+          rows: countRows(report.loanStatus),
+        },
+        {
+          title: 'Mantenimientos',
+          columns: quantityColumns,
+          rows: countRows(report.maintenanceStatus),
+        },
+        {
+          title: 'Paz y salvos / sanciones',
+          columns: quantityColumns,
+          rows: countRows(report.pazYSalvoStatus),
+        },
+        {
+          title: 'Cargas de inventario',
+          columns: quantityColumns,
+          rows: countRows(report.inventoryLoads),
+        },
+      ],
+    });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="reporte-estado-laboratorio-${ualId}.pdf"`
+    );
+    return res.send(pdf);
+  } catch (error) {
+    console.error('Error generando reporte de estado del laboratorio MiLab:', error);
+    return res
+      .status(500)
+      .send(resolveLoanDbErrorMessage(error, 'No fue posible generar el reporte del laboratorio.'));
+  }
+});
+
 router.get('/reportes', requireReportesAuthorized, async function (req, res) {
   try {
     const scope = await resolveLoanManagementScope(req);
     const range = resolveReportDateRange(req.query);
+    const reportOptions = await fetchReportPageOptions(req, scope);
 
     if (!range.isValid) {
       return res.render('home/prestamos/reportes/index', {
+        ...reportOptions,
         filters: {
           fecha_inicio: range.defaultFechaInicio,
           fecha_fin: range.defaultFechaFin,
@@ -17609,12 +24052,20 @@ router.get('/reportes', requireReportesAuthorized, async function (req, res) {
 
     return res.render('home/prestamos/reportes/index', {
       ...reportData,
+      ...reportOptions,
       successMessage: sanitizeText(req.query.success),
       errorMessage: sanitizeText(req.query.error),
     });
   } catch (error) {
     console.error('Error cargando reportes de prestamos MiLab:', error);
     return res.render('home/prestamos/reportes/index', {
+      ...buildReportPagePermissions(req),
+      reportActors: [],
+      reportLaboratories: [],
+      activityFilters: {
+        fecha_inicio: `${getCurrentDateKey().slice(0, 7)}-01`,
+        fecha_fin: getCurrentDateKey(),
+      },
       filters: {
         fecha_inicio: getShiftedDateKey(-5),
         fecha_fin: getCurrentDateKey(),
@@ -17683,10 +24134,20 @@ router.__private = {
   resolveInventoryActivationStatus,
   buildLaboratoryActivationModel,
   buildLoanActivationChecklist,
+  fetchTableColumns,
+  sendByRequestPosterPdf,
   summarizeMissingActivationChecks,
+  recordLaboratoryConfigurationMedal,
+  getUalPracticeLoanWindows,
+  upsertUalLoanConfiguration,
+  fetchUalRegulationPdf,
+  resolveManagedUal,
+  fetchManagedUalById,
+  resolveLoanManagementScope,
   buildActivationWizardSteps,
   subtractMinutesFromTimeKey,
   evaluateLoanModeConstraints,
+  evaluateLoanLocationConstraints,
   buildLoanRequestPayload,
   validateLoanRequestPayload,
   buildLoanJustificationWithMode,
@@ -17698,6 +24159,23 @@ router.__private = {
   normalizeScheduleTimeValue,
   parseSalaScheduleSpreadsheet,
   hasSalaScheduleOverlap,
+  validateSalaScheduleDateRange,
+  expandSalaScheduleRowsByRange,
+  buildFreePracticeRowsFromSlotSelection,
+  buildSalaSchedulePreviewCalendar,
+  buildSalaScheduleTemplateBuffer,
+  buildLaboratoryManagementModules,
+  buildLaboratoryCarouselHref,
+  fetchPrestamosAllowedMenuRoutes,
+  buildByRequestLoanPath,
+  encodePublicUalCode,
+  decodePublicUalCode,
+  buildSalaPayload,
+  buildSalaPayloadFromRequest,
+  validateSalaPayload,
+  fetchDashboardStatsForLaboratory,
+  insertSalaSchedule,
+  resolveStaffActivityReportRange,
 };
 
 module.exports = router;

@@ -681,12 +681,32 @@ async function construirResumenEquipos(cliente, equipoIds, diasAlerta) {
 
   const prestamosResult = await cliente.query(
     `
-      SELECT equipo_id, COUNT(*)::int AS total
-      FROM solicitud_prestamo
-      WHERE equipo_id = ANY($1::int[])
-        AND activo = TRUE
-        AND estado = ANY($2::text[])
-      GROUP BY equipo_id
+      WITH prestamos_por_equipo AS (
+        SELECT sp.id, sp.equipo_id
+        FROM solicitud_prestamo sp
+        WHERE sp.equipo_id = ANY($1::int[])
+
+        UNION
+
+        SELECT sp.id, (adicional->>'equipo_id')::int AS equipo_id
+        FROM solicitud_prestamo sp
+        CROSS JOIN LATERAL jsonb_array_elements(
+          CASE
+            WHEN jsonb_typeof(sp.formato_payload->'entrega_equipos_adicionales') = 'array'
+              THEN sp.formato_payload->'entrega_equipos_adicionales'
+            ELSE '[]'::jsonb
+          END
+        ) adicional
+        WHERE adicional->>'tipo_inventario' = 'equipo_arka'
+          AND adicional->>'equipo_id' ~ '^[0-9]+$'
+          AND (adicional->>'equipo_id')::int = ANY($1::int[])
+      )
+      SELECT ppe.equipo_id, COUNT(*)::int AS total
+      FROM prestamos_por_equipo ppe
+      JOIN solicitud_prestamo sp ON sp.id = ppe.id
+      WHERE sp.activo = TRUE
+        AND sp.estado = ANY($2::text[])
+      GROUP BY ppe.equipo_id
     `,
     [equipoIds, ESTADOS_PRESTAMO_COMPUTABLES]
   );
@@ -1154,7 +1174,21 @@ router.get('/reportes/utilizacion', async function reporteUtilizacionHV(req, res
         FROM equipo_catalogo ec
         LEFT JOIN inventario inv ON inv.id = ec.inventario_id AND inv.activo = TRUE
         LEFT JOIN solicitud_prestamo sp
-          ON sp.equipo_id = ec.id
+          ON (
+            sp.equipo_id = ec.id
+            OR EXISTS (
+              SELECT 1
+              FROM jsonb_array_elements(
+                CASE
+                  WHEN jsonb_typeof(sp.formato_payload->'entrega_equipos_adicionales') = 'array'
+                    THEN sp.formato_payload->'entrega_equipos_adicionales'
+                  ELSE '[]'::jsonb
+                END
+              ) adicional
+              WHERE adicional->>'tipo_inventario' = 'equipo_arka'
+                AND adicional->>'equipo_id' = ec.id::text
+            )
+          )
          AND sp.activo = TRUE
          AND sp.estado = ANY($${idxEstados}::text[])
          AND ($${idxDesde}::date IS NULL OR sp.fecha_inicio::date >= $${idxDesde}::date)
@@ -2157,12 +2191,26 @@ router.get('/:equipoId/resumen', async function resumenEquipoHV(req, res) {
     const prestamosResult = await pool.query(
       `
         SELECT COUNT(*)::int AS total
-        FROM solicitud_prestamo
-        WHERE equipo_id = $1
-          AND activo = TRUE
-          AND estado = ANY($2::text[])
-          AND ($3::date IS NULL OR fecha_inicio::date >= $3::date)
-          AND ($4::date IS NULL OR fecha_inicio::date <= $4::date)
+        FROM solicitud_prestamo sp
+        WHERE sp.activo = TRUE
+          AND sp.estado = ANY($2::text[])
+          AND ($3::date IS NULL OR sp.fecha_inicio::date >= $3::date)
+          AND ($4::date IS NULL OR sp.fecha_inicio::date <= $4::date)
+          AND (
+            sp.equipo_id = $1
+            OR EXISTS (
+              SELECT 1
+              FROM jsonb_array_elements(
+                CASE
+                  WHEN jsonb_typeof(sp.formato_payload->'entrega_equipos_adicionales') = 'array'
+                    THEN sp.formato_payload->'entrega_equipos_adicionales'
+                  ELSE '[]'::jsonb
+                END
+              ) adicional
+              WHERE adicional->>'tipo_inventario' = 'equipo_arka'
+                AND adicional->>'equipo_id' = $1::text
+            )
+          )
       `,
       [equipoId, ESTADOS_PRESTAMO_COMPUTABLES, fechaDesde, fechaHasta]
     );

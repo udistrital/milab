@@ -3,7 +3,7 @@
 <main class="container app-page-shell">
   <section class="app-page-header">
     <h1 class="app-page-title">Mis solicitudes</h1>
-    <p class="app-page-subtitle">Consulta el estado de tus solicitudes de prestamo de equipos.</p>
+    <p class="app-page-subtitle">Consulta el estado de tus solicitudes de préstamo de equipos.</p>
   </section>
 
   <% const weeklyUsage = locals.weeklyUsage || null; %>
@@ -53,7 +53,7 @@
     <div class="alert alert-danger" role="alert"><%= errorMessage %></div>
   <% } %>
 
-  <section class="card app-table-panel text-light">
+  <section class="card app-table-panel">
     <div class="card-header d-flex justify-content-between align-items-center gap-3 flex-wrap">
       <h5 class="mb-0">Solicitudes registradas</h5>
       <a class="btn btn-perso btn-sm" href="/milab/prestamos/solicitar">Nueva solicitud</a>
@@ -63,7 +63,7 @@
       <% if (ultimaHoraSolicitudes.length > 0) { %>
         <div class="alert alert-warning">
           <i class="bi bi-clock-history"></i>
-          Tienes <strong><%= ultimaHoraSolicitudes.length %></strong> prestamo(s) de ultima hora pendiente(s) de firma.
+          Tienes <strong><%= ultimaHoraSolicitudes.length %></strong> préstamo(s) de última hora pendiente(s) de firma.
         </div>
         <div class="row g-3 mb-3">
           <% ultimaHoraSolicitudes.forEach(function(item) { %>
@@ -75,7 +75,7 @@
                       <h5 class="mb-1"><%= item.equipo_nombre || 'Equipo' %></h5>
                       <div class="small text-light-emphasis"><%= item.equipo_codigo || '-' %></div>
                     </div>
-                    <span class="badge bg-warning text-dark">Ultima hora - firma</span>
+                    <span class="badge bg-warning text-dark">Última hora - firma</span>
                   </div>
 
                   <div class="small text-light-emphasis mb-1">Facultad</div>
@@ -98,6 +98,8 @@
                       data-cola-id="<%= item.cola_id %>"
                       data-equipo-nombre="<%= item.equipo_nombre || 'Equipo' %>"
                       data-equipo-codigo="<%= item.equipo_codigo || '' %>"
+                      data-facultad="<%= item.facultad || '' %>"
+                      data-laboratorio="<%= item.laboratorio || '' %>"
                       data-fecha-inicio="<%= item.fecha_inicio ? new Date(item.fecha_inicio).toISOString() : '' %>"
                       data-fecha-fin="<%= item.fecha_fin ? new Date(item.fecha_fin).toISOString() : '' %>"
                     >
@@ -112,131 +114,197 @@
         </div>
       <% } %>
 
-      <% if (solicitudes && solicitudes.length > 0) { %>
-        <div class="row g-3">
-          <% solicitudes.forEach(function(item) { %>
-            <div class="col-lg-6">
-              <article class="card h-100 bg-transparent border-light-subtle">
-                <% const vencido = item.fecha_fin ? new Date(item.fecha_fin) <= new Date() : false; %>
+      <form id="misSolicitudesFiltros" class="row g-3 align-items-end mb-4">
+        <div class="col-md-5">
+          <label for="filtroEstadoSolicitud" class="form-label">Estado de solicitud</label>
+          <select class="form-select" id="filtroEstadoSolicitud">
+            <option value="">Todos los estados</option>
+            <option value="pendiente">Pendiente</option>
+            <option value="en_cola">En cola</option>
+            <option value="aprobado">Aprobado</option>
+            <option value="activo">Activo</option>
+            <option value="completado">Completado</option>
+            <option value="rechazado">Rechazado</option>
+            <option value="cancelado">Cancelado</option>
+          </select>
+        </div>
+        <div class="col-md-3">
+          <button type="button" class="btn btn-outline-secondary w-100" id="limpiarFiltroEstadoSolicitud">Limpiar</button>
+        </div>
+        <div class="col-md-4 text-md-end text-body-secondary small">
+          <span id="misSolicitudesVisibleCount"><%= Array.isArray(solicitudes) ? solicitudes.length : 0 %></span>
+          de <%= Array.isArray(solicitudes) ? solicitudes.length : 0 %> solicitudes
+        </div>
+      </form>
+
+      <div class="table-responsive">
+        <table class="table table-hover table-striped align-middle mb-0">
+          <thead>
+            <tr>
+              <th scope="col">Fecha de solicitud</th>
+              <th scope="col">Equipo / solicitud</th>
+              <th scope="col">Horario</th>
+              <th scope="col">Modalidad</th>
+              <th scope="col">Estado</th>
+              <th scope="col">Acción</th>
+            </tr>
+          </thead>
+          <tbody id="misSolicitudesTableBody">
+            <% if (solicitudes && solicitudes.length > 0) { %>
+              <% solicitudes.forEach(function(item) { %>
                 <% const estadoNormalizado = item.estado === 'finalizado' ? 'completado' : item.estado; %>
-                <div class="card-body">
-                  <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
-                    <div>
-                      <h5 class="mb-1"><%= item.equipo_nombre || 'Equipo' %></h5>
-                      <div class="small text-light-emphasis"><%= item.equipo_codigo || '-' %></div>
-                    </div>
-                    <span class="badge <%= estadoNormalizado === 'en_cola' ? 'bg-warning text-dark' : estadoNormalizado === 'pendiente' ? 'bg-warning' : estadoNormalizado === 'aprobado' ? 'bg-success' : estadoNormalizado === 'activo' ? (vencido ? 'bg-warning text-dark' : 'bg-info text-dark') : estadoNormalizado === 'completado' ? 'bg-primary' : estadoNormalizado === 'rechazado' ? 'bg-danger' : 'bg-secondary' %>">
-                      <%= estadoNormalizado === 'en_cola' ? 'En cola' : (estadoNormalizado ? estadoNormalizado.charAt(0).toUpperCase() + estadoNormalizado.slice(1) : 'Sin estado') %>
-                    </span>
-                  </div>
-
-                  <div class="small text-light-emphasis mb-1">Facultad</div>
-                  <div class="mb-3"><%= item.facultad || '-' %></div>
-
-                  <div class="small text-light-emphasis mb-1">Laboratorio</div>
-                  <div class="mb-3"><%= item.laboratorio || '-' %></div>
-
-                  <div class="small text-light-emphasis mb-1">Horario solicitado</div>
-                  <div class="mb-3">
-                    <%= item.fecha_inicio ? new Date(item.fecha_inicio).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %>
-                    <br>
-                    <%= item.fecha_fin ? new Date(item.fecha_fin).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %>
-                  </div>
-
-                  <div class="small text-light-emphasis mb-1">Categoria</div>
-                  <div class="mb-3 text-capitalize"><%= item.categoria_practica || '-' %></div>
-
-                  <div class="small text-light-emphasis mb-1">Modalidad</div>
-                  <div class="mb-3"><%= item.tipo_prestamo_label || 'Practica libre' %></div>
-
-                  <div class="small text-light-emphasis mb-1">Justificacion</div>
-                  <div class="mb-3"><%= item.justificacion_academica || '-' %></div>
-
-                  <% if (estadoNormalizado === 'aprobado') { %>
-                    <div class="alert alert-success mb-3 py-2">
-                      <i class="bi bi-check-circle-fill"></i>
-                      <strong>¡Acérquese al laboratorio por el equipo!</strong>
-                      <br><small>Su solicitud ha sido aprobada</small>
-                    </div>
-                    <div class="d-flex flex-wrap gap-2 mb-3">
-                      <a
-                        class="btn btn-outline-info btn-sm"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        href="/milab/prestamos/solicitudes/<%= item.id %>/comprobante-pdf"
-                      >
-                        <i class="bi bi-file-earmark-pdf"></i> Descargar Comprobante
-                      </a>
-                    </div>
-                  <% } else if (estadoNormalizado === 'activo') { %>
-                    <% if (vencido) { %>
-                      <div class="alert alert-warning mb-3 py-2">
-                        <i class="bi bi-exclamation-triangle"></i>
-                        <strong>Plazo de devolucion cumplido</strong>
-                        <br><small>Esta fuera de la fecha acordada de devolucion. Podria ser sancionado si no regresa el equipo lo mas pronto posible.</small>
-                        <br><small>Fin: <%= new Date(item.fecha_fin).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) %></small>
-                      </div>
-                    <% } else { %>
-                      <div class="alert alert-info mb-3 py-2">
-                        <i class="bi bi-laptop"></i>
-                        <strong>Usted posee el equipo en prestamo</strong>
-                        <br><small>Por favor devolver a la hora indicada: <%= new Date(item.fecha_fin).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) %></small>
-                      </div>
+                <% const estadoEtiqueta = estadoNormalizado === 'en_cola' ? 'En cola' : estadoNormalizado === 'completado' ? 'Completado' : estadoNormalizado ? estadoNormalizado.charAt(0).toUpperCase() + estadoNormalizado.slice(1) : 'Sin estado'; %>
+                <% const estadoClase = estadoNormalizado === 'en_cola' || estadoNormalizado === 'pendiente' ? 'bg-warning text-dark' : estadoNormalizado === 'aprobado' ? 'bg-success' : estadoNormalizado === 'activo' ? 'bg-info text-dark' : estadoNormalizado === 'completado' ? 'bg-primary' : estadoNormalizado === 'rechazado' ? 'bg-danger' : 'bg-secondary'; %>
+                <tr id="solicitud-<%= item.id %>" data-request-status="<%= estadoNormalizado || '' %>">
+                  <td class="text-nowrap">
+                    <div><%= item.fecha_creacion ? new Date(item.fecha_creacion).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></div>
+                    <div class="small text-body-secondary">Solicitud #<%= item.id %></div>
+                  </td>
+                  <td>
+                    <div class="fw-semibold"><%= item.equipo_nombre || 'Equipo' %></div>
+                    <div class="small text-body-secondary"><%= item.equipo_codigo || '-' %> · <%= item.laboratorio || '-' %></div>
+                    <% if (item.solicitud_grupo?.codigo) { %>
+                      <div class="small">Reserva: <%= item.solicitud_grupo.codigo %></div>
                     <% } %>
-                    <div class="d-flex flex-wrap gap-2 mb-3">
-                      <a
-                        class="btn btn-outline-info btn-sm"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        href="/milab/prestamos/solicitudes/<%= item.id %>/comprobante-pdf"
-                      >
-                        <i class="bi bi-file-earmark-pdf"></i> Descargar Comprobante
-                      </a>
-                    </div>
-                  <% } else if (estadoNormalizado === 'en_cola') { %>
-                    <div class="alert alert-warning mb-3 py-2">
-                      <i class="bi bi-clock-history"></i>
-                      <strong>En cola de espera</strong>
-                      <br><small>Si se libera un cupo, el laboratorista podra reasignarlo.</small>
-                    </div>
-                  <% } else if (estadoNormalizado === 'pendiente') { %>
-                    <div class="alert alert-warning mb-3 py-2">
-                      <i class="bi bi-clock"></i>
-                      <strong>Solicitud en revision</strong>
-                      <br><small>Espere la aprobacion del laboratorista</small>
-                    </div>
-                  <% } else if (estadoNormalizado === 'completado') { %>
-                    <div class="alert alert-primary mb-3 py-2">
-                      <i class="bi bi-check-all"></i>
-                      <strong>Prestamo completado</strong>
-                      <br><small>Equipo devuelto exitosamente</small>
-                    </div>
-                  <% } %>
-
-                  <% if (item.motivo_rechazo) { %>
-                    <div class="alert alert-danger mb-0">
-                      <strong>Motivo de rechazo:</strong> <%= item.motivo_rechazo %>
-                    </div>
-                  <% } %>
-                </div>
-              </article>
-            </div>
-          <% }) %>
-        </div>
-      <% } else { %>
-        <div class="alert alert-info mb-0">
-          Aun no has registrado solicitudes de prestamo.
-        </div>
-      <% } %>
+                  </td>
+                  <td class="text-nowrap">
+                    <% if (item.solicitud_grupo?.horario?.pendienteAsignacion) { %>
+                      <div>Horario por definir al aprobar</div>
+                    <% } else { %>
+                      <div><strong>Inicio:</strong> <%= item.fecha_inicio ? new Date(item.fecha_inicio).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></div>
+                      <div><strong>Fin:</strong> <%= item.fecha_fin ? new Date(item.fecha_fin).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></div>
+                    <% } %>
+                  </td>
+                  <td><%= item.tipo_prestamo_label || 'Préstamo regular' %></td>
+                  <td><span class="badge <%= estadoClase %>"><%= estadoEtiqueta %></span></td>
+                  <td>
+                    <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#detalleMiSolicitud-<%= item.id %>">
+                      <i class="bi bi-eye"></i> Ver detalle
+                    </button>
+                  </td>
+                </tr>
+              <% }) %>
+              <tr id="misSolicitudesSinResultados" hidden>
+                <td colspan="6" class="text-center py-4">No tienes solicitudes con ese estado.</td>
+              </tr>
+            <% } else { %>
+              <tr id="misSolicitudesSinResultados">
+                <td colspan="6" class="text-center py-4">Aún no has registrado solicitudes de préstamo.</td>
+              </tr>
+            <% } %>
+          </tbody>
+        </table>
+      </div>
     </div>
   </section>
+
+  <% if (solicitudes && solicitudes.length > 0) { %>
+    <% solicitudes.forEach(function(item) { %>
+      <% const estadoNormalizado = item.estado === 'finalizado' ? 'completado' : item.estado; %>
+      <% const vencido = item.fecha_fin ? new Date(item.fecha_fin) <= new Date() : false; %>
+      <div class="modal fade" id="detalleMiSolicitud-<%= item.id %>" tabindex="-1" aria-labelledby="detalleMiSolicitudLabel-<%= item.id %>" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+          <div class="modal-content">
+            <div class="modal-header">
+              <div>
+                <h5 class="modal-title" id="detalleMiSolicitudLabel-<%= item.id %>">Detalle de solicitud #<%= item.id %></h5>
+                <span class="badge <%= estadoNormalizado === 'en_cola' || estadoNormalizado === 'pendiente' ? 'bg-warning text-dark' : estadoNormalizado === 'aprobado' ? 'bg-success' : estadoNormalizado === 'activo' ? 'bg-info text-dark' : estadoNormalizado === 'completado' ? 'bg-primary' : estadoNormalizado === 'rechazado' ? 'bg-danger' : 'bg-secondary' %>"><%= estadoNormalizado === 'en_cola' ? 'En cola' : estadoNormalizado === 'completado' ? 'Completado' : estadoNormalizado ? estadoNormalizado.charAt(0).toUpperCase() + estadoNormalizado.slice(1) : 'Sin estado' %></span>
+              </div>
+              <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+              <h6>Equipo y ubicación</h6>
+              <dl class="row">
+                <dt class="col-sm-4">Equipo</dt><dd class="col-sm-8"><%= item.equipo_nombre || 'Equipo' %></dd>
+                <dt class="col-sm-4">Código</dt><dd class="col-sm-8"><%= item.equipo_codigo || '-' %></dd>
+                <dt class="col-sm-4">Descripción</dt><dd class="col-sm-8"><%= item.equipo_descripcion || '-' %></dd>
+                <dt class="col-sm-4">Facultad</dt><dd class="col-sm-8"><%= item.facultad || '-' %></dd>
+                <dt class="col-sm-4">Laboratorio</dt><dd class="col-sm-8"><%= item.laboratorio || '-' %></dd>
+              </dl>
+              <% if (item.solicitud_grupo) { %>
+                <h6><%= item.solicitud_grupo.tipo === 'interno' ? 'Reserva interna agrupada' : item.solicitud_grupo.tipo === 'externo' ? 'Reserva externa agrupada' : 'Reserva agrupada para clase' %></h6>
+                <dl class="row">
+                  <dt class="col-sm-4">Código de reserva</dt><dd class="col-sm-8"><%= item.solicitud_grupo.codigo || '-' %></dd>
+                  <% if (item.solicitud_grupo.tipo === 'interno' || item.solicitud_grupo.tipo === 'externo') { %>
+                    <% if (item.solicitud_grupo.horario?.pendienteAsignacion) { %>
+                      <dt class="col-sm-4">Horario</dt><dd class="col-sm-8">Por definir al aprobar</dd>
+                    <% } else { %>
+                      <dt class="col-sm-4">Fecha de uso</dt><dd class="col-sm-8"><%= item.solicitud_grupo.horario?.fecha || '-' %></dd>
+                      <dt class="col-sm-4">Horario</dt><dd class="col-sm-8"><%= item.solicitud_grupo.horario?.horaInicio || '-' %> – <%= item.solicitud_grupo.horario?.horaFin || '-' %></dd>
+                    <% } %>
+                  <% } else { %>
+                    <dt class="col-sm-4">Asignatura</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.asignatura || 'Clase programada' %></dd>
+                    <dt class="col-sm-4">Docente</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.docente || '-' %></dd>
+                    <dt class="col-sm-4">Sala / fecha</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.sala || '-' %> · <%= item.solicitud_grupo.clase?.fecha || '-' %></dd>
+                    <dt class="col-sm-4">Horario de clase</dt><dd class="col-sm-8"><%= item.solicitud_grupo.clase?.horaInicio || '-' %> – <%= item.solicitud_grupo.clase?.horaFin || '-' %></dd>
+                  <% } %>
+                  <dt class="col-sm-4">Equipos</dt><dd class="col-sm-8"><%= (item.solicitud_grupo.equipos || []).map(function(equipo) { return equipo.nombre + (equipo.codigo ? ' · ' + equipo.codigo : ''); }).join(', ') || '-' %></dd>
+                  <dt class="col-sm-4">Complementarios</dt><dd class="col-sm-8"><%= (item.solicitud_grupo.complementarios || []).map(function(elemento) { return elemento.nombre + (elemento.codigo ? ' · ' + elemento.codigo : ''); }).join(', ') || '-' %></dd>
+                  <% if (item.solicitud_grupo.tipo === 'externo') { %>
+                    <dt class="col-sm-4">Correo personal</dt><dd class="col-sm-8"><%= item.solicitud_grupo.contactoExterno?.correoPersonal || '-' %></dd>
+                    <dt class="col-sm-4">Dirección</dt><dd class="col-sm-8"><%= item.solicitud_grupo.contactoExterno?.direccion || '-' %></dd>
+                    <dt class="col-sm-4">Barrio</dt><dd class="col-sm-8"><%= item.solicitud_grupo.contactoExterno?.barrio || '-' %></dd>
+                    <dt class="col-sm-4">Celular</dt><dd class="col-sm-8"><%= item.solicitud_grupo.contactoExterno?.celular || '-' %></dd>
+                  <% } %>
+                </dl>
+              <% } %>
+              <h6>Datos de la solicitud</h6>
+              <dl class="row">
+                <dt class="col-sm-4">Fecha de solicitud</dt><dd class="col-sm-8"><%= item.fecha_creacion ? new Date(item.fecha_creacion).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
+                <% if (item.solicitud_grupo?.horario?.pendienteAsignacion) { %>
+                  <dt class="col-sm-4">Horario</dt><dd class="col-sm-8">Por definir al aprobar</dd>
+                <% } else { %>
+                  <dt class="col-sm-4">Inicio</dt><dd class="col-sm-8"><%= item.fecha_inicio ? new Date(item.fecha_inicio).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
+                  <dt class="col-sm-4">Fin</dt><dd class="col-sm-8"><%= item.fecha_fin ? new Date(item.fecha_fin).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></dd>
+                <% } %>
+                <dt class="col-sm-4">Categoría</dt><dd class="col-sm-8"><%= item.categoria_practica || '-' %></dd>
+                <dt class="col-sm-4">Modalidad</dt><dd class="col-sm-8"><%= item.tipo_prestamo_label || 'Préstamo regular' %></dd>
+                <dt class="col-sm-4">Lugar de uso</dt><dd class="col-sm-8"><%= item.ambito_prestamo === 'externo' ? 'Fuera de la universidad' : 'Dentro de la universidad' %></dd>
+                <dt class="col-sm-4">Justificación</dt><dd class="col-sm-8 text-break"><%= item.justificacion_academica || '-' %></dd>
+                <% if (item.motivo_rechazo) { %>
+                  <dt class="col-sm-4">Motivo de rechazo</dt><dd class="col-sm-8 text-break"><%= item.motivo_rechazo %></dd>
+                <% } %>
+              </dl>
+              <% if (estadoNormalizado === 'aprobado') { %>
+                <div class="alert alert-success mb-0"><strong>Solicitud aprobada.</strong> Acércate al laboratorio por el equipo.</div>
+              <% } else if (estadoNormalizado === 'activo') { %>
+                <div class="alert <%= vencido ? 'alert-warning' : 'alert-info' %> mb-0">
+                  <strong><%= vencido ? 'Plazo de devolución cumplido' : 'Tienes el equipo en préstamo' %></strong>
+                  <br><small>Fecha prevista de devolución: <%= item.fecha_fin ? new Date(item.fecha_fin).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %></small>
+                </div>
+              <% } else if (estadoNormalizado === 'en_cola') { %>
+                <div class="alert alert-warning mb-0"><strong>En cola de espera.</strong> Si se libera un cupo, el laboratorista podrá reasignarla.</div>
+              <% } else if (estadoNormalizado === 'pendiente') { %>
+                <div class="alert alert-warning mb-0"><strong>Solicitud en revisión.</strong> Espera la aprobación del laboratorista.</div>
+              <% } else if (estadoNormalizado === 'completado') { %>
+                <div class="alert alert-primary mb-0"><strong>Préstamo completado.</strong> El equipo fue devuelto.</div>
+              <% } %>
+            </div>
+            <div class="modal-footer">
+              <% if (item.solicitud_grupo) { %>
+                <a class="btn btn-outline-info" target="_blank" rel="noopener noreferrer" href="/milab/prestamos/solicitudes/<%= item.id %>/formato-pdf">
+                  <i class="bi bi-file-earmark-pdf"></i> Formato SIGUD
+                </a>
+              <% } %>
+              <% if (['aprobado', 'activo', 'completado'].includes(estadoNormalizado)) { %>
+                <a class="btn btn-info" target="_blank" rel="noopener noreferrer" href="/milab/prestamos/solicitudes/<%= item.id %>/comprobante-pdf">
+                  <i class="bi bi-file-earmark-pdf"></i> Comprobante
+                </a>
+              <% } %>
+              <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    <% }) %>
+  <% } %>
 </main>
 
 <div class="modal fade" id="ultimaHoraFirmaModal" tabindex="-1" aria-labelledby="ultimaHoraFirmaModalLabel" aria-hidden="true">
   <div class="modal-dialog modal-lg">
     <div class="modal-content">
       <div class="modal-header">
-        <h5 class="modal-title" id="ultimaHoraFirmaModalLabel">Firma - Prestamo de ultima hora</h5>
+        <h5 class="modal-title" id="ultimaHoraFirmaModalLabel">Firma - Préstamo de última hora</h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
       </div>
       <div class="modal-body">
@@ -253,9 +321,10 @@
           <div class="d-flex align-items-center mb-2">
             <i class="bi bi-file-earmark-pdf text-danger fs-4 me-2"></i>
             <div>
-              <h6 class="mb-0">Reglamento de Prestamos</h6>
+              <h6 class="mb-0">Reglamento de préstamos</h6>
               <a
                 href="/milab/prestamos/api/reglamento/descargar"
+                id="ultimaHoraReglamentoLink"
                 target="_blank"
                 rel="noopener noreferrer"
                 class="text-decoration-none small"
@@ -267,7 +336,7 @@
           <div class="form-check mt-2">
             <input class="form-check-input" type="checkbox" id="ultimaHoraAceptarReglamento" required>
             <label class="form-check-label small" for="ultimaHoraAceptarReglamento">
-              He leido y acepto los terminos y condiciones del reglamento de prestamos de laboratorio.
+              He leído y acepto los términos y condiciones del reglamento de préstamos de laboratorio.
             </label>
           </div>
         </div>
@@ -278,7 +347,7 @@
             <canvas id="ultimaHoraFirmaCanvas" style="width: 100%; height: 100%;"></canvas>
           </div>
           <div class="d-flex justify-content-between mt-2">
-            <small class="text-muted">Firma con el cursor, lapiz o dedo.</small>
+            <small class="text-muted">Firma con el cursor, lápiz o dedo.</small>
             <button type="button" class="btn btn-sm btn-outline-secondary" id="btnLimpiarFirmaUltimaHora">Limpiar</button>
           </div>
           <div class="invalid-feedback d-block" id="ultimaHoraFirmaError" style="display: none;">
@@ -297,12 +366,48 @@
 <script src="https://cdn.jsdelivr.net/npm/signature_pad@4.0.0/dist/signature_pad.umd.min.js"></script>
 <script nonce="<%= cspNonce %>">
   (function() {
+    var filtersForm = document.getElementById('misSolicitudesFiltros');
+    var statusFilter = document.getElementById('filtroEstadoSolicitud');
+    var clearFiltersButton = document.getElementById('limpiarFiltroEstadoSolicitud');
+    var requestRows = Array.from(
+      document.querySelectorAll('#misSolicitudesTableBody tr[data-request-status]')
+    );
+    var visibleCount = document.getElementById('misSolicitudesVisibleCount');
+    var noResultsRow = document.getElementById('misSolicitudesSinResultados');
+
+    function applyStatusFilter(event) {
+      if (event) event.preventDefault();
+      var selectedStatus = statusFilter ? statusFilter.value : '';
+      var matchingCount = 0;
+
+      requestRows.forEach(function(row) {
+        var matches = !selectedStatus || row.dataset.requestStatus === selectedStatus;
+        row.hidden = !matches;
+        if (matches) matchingCount += 1;
+      });
+
+      if (visibleCount) visibleCount.textContent = String(matchingCount);
+      if (noResultsRow && requestRows.length > 0) noResultsRow.hidden = matchingCount > 0;
+    }
+
+    if (filtersForm && statusFilter) {
+      filtersForm.addEventListener('submit', applyStatusFilter);
+      statusFilter.addEventListener('change', applyStatusFilter);
+    }
+    if (clearFiltersButton && filtersForm) {
+      clearFiltersButton.addEventListener('click', function() {
+        filtersForm.reset();
+        applyStatusFilter();
+      });
+    }
+
     var modalElement = document.getElementById('ultimaHoraFirmaModal');
     var statusElement = document.getElementById('ultimaHoraFirmaStatus');
     var equipoInfoElement = document.getElementById('ultimaHoraFirmaEquipoInfo');
     var colaIdInput = document.getElementById('ultimaHoraFirmaColaId');
     var aceptarReglamentoInput = document.getElementById('ultimaHoraAceptarReglamento');
     var submitButton = document.getElementById('ultimaHoraFirmaSubmitBtn');
+    var regulationLink = document.getElementById('ultimaHoraReglamentoLink');
     var canvas = document.getElementById('ultimaHoraFirmaCanvas');
     var clearButton = document.getElementById('btnLimpiarFirmaUltimaHora');
     var firmaError = document.getElementById('ultimaHoraFirmaError');
@@ -364,6 +469,14 @@
         var equipoNombre = button.getAttribute('data-equipo-nombre') || 'Equipo';
         var equipoCodigo = button.getAttribute('data-equipo-codigo') || '';
         equipoInfoElement.textContent = equipoNombre + (equipoCodigo ? ' (' + equipoCodigo + ')' : '');
+        if (regulationLink) {
+          var regulationParams = new URLSearchParams({
+            facultad: button.getAttribute('data-facultad') || '',
+            laboratorio: button.getAttribute('data-laboratorio') || '',
+          });
+          regulationLink.href =
+            '/milab/prestamos/api/reglamento/descargar?' + regulationParams.toString();
+        }
         statusElement.className = 'alert alert-info';
         statusElement.textContent = 'Firma el reglamento para enviar la solicitud.';
         if (aceptarReglamentoInput) aceptarReglamentoInput.checked = false;
@@ -403,7 +516,7 @@
       hideSignatureError();
 
       try {
-        window.MiLabSubmitLock.lock(submitButton, 'Enviando solicitud de ultima hora...');
+        window.MiLabSubmitLock.lock(submitButton, 'Enviando solicitud de última hora...');
         var response = await fetch(
           '/milab/prestamos/mis-solicitudes/ultima-hora/' + encodeURIComponent(colaId) + '/aceptar',
           {

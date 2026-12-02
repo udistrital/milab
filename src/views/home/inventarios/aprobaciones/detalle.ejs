@@ -33,6 +33,17 @@
               <% if (entry.detalle && entry.detalle.comentario) { %>
                 <div class="small">Comentario: <%= entry.detalle.comentario %></div>
               <% } %>
+              <% if (entry.accion === 'carga_aprobada' && entry.detalle && entry.detalle.firmaDigital) { %>
+                <div class="mt-2">
+                  Firma de <%= entry.detalle.firmanteDocumento || entry.actor_documento || 'coordinador' %>:
+                  <img
+                    src="<%= entry.detalle.firmaDigital %>"
+                    alt="Firma registrada al aprobar el inventario"
+                    class="d-block mt-1 bg-white rounded p-1"
+                    style="max-width: 240px; max-height: 100px;"
+                  >
+                </div>
+              <% } %>
             </li>
           <% }) %>
         </ol>
@@ -134,6 +145,28 @@
         <h2 class="h5">Decisión del coordinador</h2>
         <p>Al aprobar, los equipos ARKA se vincularán al catálogo técnico usado por los demás módulos.</p>
         <p>La primera aprobación registra al coordinador responsable de esta carga como encargado del laboratorio. Las siguientes cargas se dirigirán únicamente a ese encargado.</p>
+        <% if (batch.tipo_inventario === 'equipo_arka') { %>
+          <div class="border rounded p-3 mb-3">
+            <h3 class="h6">Firma para aprobar el inventario oficial</h3>
+            <% if (firmaCoordinador) { %>
+              <p class="mb-2">Se usará la firma que tienes configurada en tu perfil del coordinador.</p>
+              <img
+                src="<%= firmaCoordinador %>"
+                alt="Firma digital configurada en el perfil del coordinador"
+                class="bg-white rounded p-2"
+                style="max-width: 280px; max-height: 120px;"
+              >
+              <div class="mt-2">
+                <a href="/milab/prestamos/coordinador/firma">Actualizar firma del perfil</a>
+              </div>
+            <% } else { %>
+              <div class="alert alert-warning mb-0">
+                Para aprobar, primero configura tu firma digital.
+                <a href="/milab/prestamos/coordinador/firma" class="alert-link">Configurar firma del coordinador</a>
+              </div>
+            <% } %>
+          </div>
+        <% } %>
         <form
           action="/milab/inventarios/aprobaciones/<%= batch.id %>/resolver"
           method="post"
@@ -174,11 +207,17 @@
               name="decision"
               value="aprobar"
               data-submit-lock="true"
+              <% if (batch.tipo_inventario === 'equipo_arka' && !firmaCoordinador) { %>disabled aria-describedby="signatureRequiredNotice"<% } %>
             >
               Aprobar carga
             </button>
           </div>
         </form>
+        <% if (batch.tipo_inventario === 'equipo_arka' && !firmaCoordinador) { %>
+          <p id="signatureRequiredNotice" class="small text-warning text-end mt-2 mb-0">
+            La aprobación se habilitará al guardar tu firma en el perfil.
+          </p>
+        <% } %>
       </div>
     </section>
   <% } %>

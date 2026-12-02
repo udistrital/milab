@@ -18,21 +18,23 @@
         <p class="app-tour-intro-eyebrow">Recorrido interactivo · MiLab</p>
         <h2 class="modal-title" id="milabTourIntroTitle">Descubre lo que puedes hacer en MiLab</h2>
         <p class="app-tour-intro-description" id="milabTourIntroDescription">
-          Tu espacio para gestionar laboratorios, equipos y experiencias académicas. Te mostramos
-          qué resuelve cada área y dónde encontrarla; solo verás las opciones habilitadas para tu
-          perfil.
+          Usa este recorrido para ubicar cada área, entender para qué sirve y reconocer el siguiente
+          paso de tus gestiones. Solo verás opciones habilitadas para tu perfil; el tour no ejecuta
+          trámites ni modifica información.
         </p>
         <div class="app-tour-intro-points" aria-label="Características del recorrido">
           <span><i class="bi bi-person-check" aria-hidden="true"></i> A tu perfil</span>
-          <span><i class="bi bi-signpost-split" aria-hidden="true"></i> Paso a paso</span>
-          <span><i class="bi bi-lightning-charge" aria-hidden="true"></i> Sin cambiar de pantalla</span>
+          <span><i class="bi bi-signpost-split" aria-hidden="true"></i> Módulos y submódulos</span>
+          <span><i class="bi bi-lightning-charge" aria-hidden="true"></i> Sin alterar tus datos</span>
         </div>
         <label class="form-label fw-semibold" for="milabTourModuleSelect">¿Qué área quieres descubrir?</label>
         <select class="form-select" id="milabTourModuleSelect" aria-describedby="milabTourModuleHelp">
           <option value="">Selecciona un módulo disponible</option>
         </select>
+        <p class="form-text mb-1" id="milabTourModuleDescription" aria-live="polite"></p>
         <div class="form-text" id="milabTourModuleHelp">
-          Elige una ruta breve o conoce todo tu menú. Usa Anterior y Siguiente para avanzar.
+          Explora un área o recorre todo tu menú. Usa Anterior y Siguiente para avanzar; puedes
+          cerrar el recorrido cuando quieras.
         </div>
       </div>
       <div class="modal-footer border-0 pt-0">

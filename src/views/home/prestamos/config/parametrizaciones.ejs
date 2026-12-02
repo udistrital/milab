@@ -3,7 +3,7 @@
 <main class="container app-page-shell">
   <section class="app-page-header">
     <h1 class="app-page-title">Parametrizaciones (Cuotas mensuales)</h1>
-    <p class="app-page-subtitle">Administra las cuotas mensuales globales de practicas libres y prestamos de equipos.</p>
+    <p class="app-page-subtitle">Administra las cuotas mensuales globales de prácticas libres y préstamos de equipos.</p>
   </section>
 
   <div id="parametrizacionesAlerts">
@@ -23,7 +23,7 @@
       <form class="row g-3" method="post" action="/milab/prestamos/admin/parametrizaciones">
         <%- include('../../../partials/csrf_field') %>
         <div class="col-md-6">
-          <label for="max_horas_mes_practica_libre" class="form-label">Tiempo maximo por mes para practicas libres (horas)</label>
+          <label for="max_horas_mes_practica_libre" class="form-label">Tiempo máximo por mes para prácticas libres (horas)</label>
           <input
             type="number"
             class="form-control"
@@ -38,7 +38,7 @@
         </div>
 
         <div class="col-md-6">
-          <label for="max_horas_mes_prestamos" class="form-label">Tiempo maximo por mes para prestamos de equipos (horas)</label>
+          <label for="max_horas_mes_prestamos" class="form-label">Tiempo máximo por mes para préstamos de equipos (horas)</label>
           <input
             type="number"
             class="form-control"
@@ -54,7 +54,7 @@
 
         <div class="col-12 d-flex justify-content-end gap-2">
           <a class="btn btn-outline-secondary" href="/milab/prestamos">Volver</a>
-          <button class="btn btn-perso" type="submit" data-submit-lock="true">Guardar configuracion</button>
+          <button class="btn btn-perso" type="submit" data-submit-lock="true">Guardar configuración</button>
         </div>
       </form>
     </div>

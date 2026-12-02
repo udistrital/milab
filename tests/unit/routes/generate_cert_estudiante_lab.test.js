@@ -12,6 +12,7 @@ const routePath = path.resolve(
   '../../../src/routes/api/generate_cert_estudiante_lab.js'
 );
 const dbPath = path.resolve(__dirname, '../../../src/libs/db.js');
+const auditPath = path.resolve(__dirname, '../../../src/libs/paz-y-salvo-audit.js');
 const appUrlPath = path.resolve(__dirname, '../../../src/libs/app-url.js');
 const generatePathPath = path.resolve(__dirname, '../../../src/libs/generate-path.js');
 const oatiClientPath = path.resolve(__dirname, '../../../src/libs/oati-client.js');
@@ -171,6 +172,8 @@ function loadRoute({
   ];
 
   delete require.cache[routePath];
+  originals.set(auditPath, require.cache[auditPath]);
+  delete require.cache[auditPath];
   delete require.cache[oatiStudentRecordPath];
 
   for (const [modulePath, stub] of stubs) {
@@ -489,6 +492,7 @@ test('generate_cert_estudiante_lab creates a PDF and requests email after all ch
     const certificateInsert = loaded.queryCalls.find(({ sql }) =>
       sql.includes('INSERT INTO certificado_estudiante')
     );
+    const auditInsert = loaded.queryCalls.find(({ sql }) => sql.includes('INSERT INTO log'));
 
     assert.equal(response.status, 200);
     assert.equal(response.body.view, 'home/message_success');
@@ -499,6 +503,9 @@ test('generate_cert_estudiante_lab creates a PDF and requests email after all ch
     assert.ok(certificateInsert);
     assert.equal(certificateInsert.params[4], validCertificateForm.correo);
     assert.equal(certificateInsert.params[5], validCertificateForm.motivo_exp);
+    assert.ok(auditInsert);
+    assert.equal(auditInsert.params[1], '1024467835');
+    assert.equal(auditInsert.params[2], 'Emitir certificado de paz y salvo estudiantil');
     assert.equal(loaded.sgaRequests.length, 1);
   } finally {
     loaded.restore();

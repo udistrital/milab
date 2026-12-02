@@ -114,7 +114,9 @@ Base: `/milab/prestamos/`. Todas montadas en `src/routes/api/prestamos.js` y pro
 | `/practicas/solicitar`, `/practicas/mis-reservas` | `requireRoles(['estudiante', 'docente'])` (autoservicio) | `estudiante`, `docente`                                        |
 | `/practicas/gestion`           | `requirePermissions('prestamos.practices.manage')`                     | `admin`, `coordinador`, `laboratorista`, `monitor`              |
 | `/salas`, `/salas/api/*`       | `requirePermissions('prestamos.rooms.manage')`                         | `admin`, `coordinador`, `laboratorista`                        |
-| `/reportes`, `/reportes/export/:dataset` | `requirePermissions('prestamos.reports.view')`               | `admin`, `coordinador`, `laboratorista`, `monitor`              |
+| `/reportes`, `/reportes/export/:dataset`, `/reportes/print` | `requirePermissions('prestamos.reports.view')` | `admin`, `coordinador`, `laboratorista`, `monitor` |
+| `/reportes/laboratorista.pdf` | `requirePermissions('prestamos.reports.view')` + atribución al actor; coordinadores solo personal de su alcance | `admin`, `coordinador`, `laboratorista` |
+| `/reportes/laboratorio.pdf` | `requirePermissions('prestamos.reports.view')` + UAL dentro del alcance | `admin`, `coordinador` |
 | `/auditoria`                   | `requirePermissions('prestamos.audit.view')`                            | `admin`, `coordinador`, `laboratorista`                        |
 | `/admin/parametrizaciones`     | `requirePermissions('prestamos.parameters.admin')`                      | `admin`                                                        |
 | `/admin/esquema-bd`            | `requireRoles('admin')` + verificación explícita de rol `admin` (solo lectura del esquema) | `admin`                                   |

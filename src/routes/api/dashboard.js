@@ -2669,11 +2669,15 @@ router.post(
 
 router.get('/hojas-vida', requireDashboardAccess, (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
+  if (req.query.fragment !== '1') {
+    return res.redirect('/milab/api/dashboard#hojas-vida');
+  }
   return res.render('home/prestamos/hojas-vida/dashboard', {
     tiposMantenimiento: TIPOS_MANTENIMIENTO,
     estadosMantenimiento: ESTADOS_MANTENIMIENTO,
     successMessage: null,
     errorMessage: null,
+    fragment: true,
   });
 });
 
@@ -3351,6 +3355,7 @@ router.get('/', requireDashboardAccess, requirePlatformMonitoringAccess, async (
       selectedFacultyId: scope.selectedFacultyId,
       selectedUalId: scope.selectedUalId,
       inventoryDashboardUrl,
+      hvDashboardUrl: '/milab/api/dashboard/hojas-vida?fragment=1',
       dashboardWarnings,
       canViewInventoryDashboard: !laboratoristaScopeUnavailable,
     };

@@ -2022,9 +2022,23 @@ router.get('/hojas-vida/:equipoId', requireInventoryAccess, async function (req,
     const prestamosResult = await pool.query(
       `
         SELECT COUNT(*)::int AS total
-        FROM solicitud_prestamo
-        WHERE equipo_id = $1
-          AND activo = TRUE
+        FROM solicitud_prestamo sp
+        WHERE sp.activo = TRUE
+          AND (
+            sp.equipo_id = $1
+            OR EXISTS (
+              SELECT 1
+              FROM jsonb_array_elements(
+                CASE
+                  WHEN jsonb_typeof(sp.formato_payload->'entrega_equipos_adicionales') = 'array'
+                    THEN sp.formato_payload->'entrega_equipos_adicionales'
+                  ELSE '[]'::jsonb
+                END
+              ) adicional
+              WHERE adicional->>'tipo_inventario' = 'equipo_arka'
+                AND adicional->>'equipo_id' = $1::text
+            )
+          )
       `,
       [equipoId]
     );
@@ -4667,10 +4681,20 @@ router.get('/aprobaciones/:id', requireInventoryApprover, async function (req, r
     }
     const rows = await fetchBatchRows(pool, cargaId);
     const reviewHistory = await fetchInventoryReviewHistory(pool, cargaId);
+    const signatureResult = await pool.query(
+      `
+        SELECT firma_digital
+        FROM coordinador
+        WHERE documento = $1
+          AND activo = TRUE
+      `,
+      [getUserDocument(req)]
+    );
     return res.render('home/inventarios/aprobaciones/detalle', {
       batch,
       rows,
       reviewHistory,
+      firmaCoordinador: signatureResult.rows[0]?.firma_digital || null,
       inventoryLabels: INVENTORY_LABELS,
       canResolve: isAdmin(req) || isCoordinator(req),
       errorMessage: String(req.query.error || ''),
@@ -4772,6 +4796,7 @@ router.post(
         }
 
         const approved = decision === 'aprobar';
+        let approvalSignature = null;
         if (approved) {
           const coordinators = await getCoordinatorsForLaboratory(client, batch.ual_id);
           if (
@@ -4783,6 +4808,28 @@ router.post(
               'El coordinador de la carga no está activo, no tiene alcance o no es el encargado del laboratorio.',
               409
             );
+          }
+          if (batch.tipo_inventario === INVENTORY_TYPES.ARKA_EQUIPMENT) {
+            const signatureResult = await client.query(
+              `
+                SELECT firma_digital
+                FROM coordinador
+                WHERE documento = $1
+                  AND activo = TRUE
+                FOR UPDATE
+              `,
+              [getUserDocument(req)]
+            );
+            approvalSignature = signatureResult.rows[0]?.firma_digital;
+            if (
+              typeof approvalSignature !== 'string' ||
+              !approvalSignature.startsWith('data:image')
+            ) {
+              throw new InventoryWorkflowError(
+                'Configura tu firma digital en el perfil del coordinador antes de aprobar el inventario oficial.',
+                409
+              );
+            }
           }
           await assignLaboratoryCoordinator(client, req, batch, currentOwner);
         }
@@ -5005,6 +5052,12 @@ router.post(
             comentario,
             filasResueltas: rowsResult.rows.length,
             coordinadorDocumento: batch.coordinador_documento,
+            ...(approvalSignature
+              ? {
+                  firmanteDocumento: getUserDocument(req),
+                  firmaDigital: approvalSignature,
+                }
+              : {}),
           },
         });
         await addGeneralLog(

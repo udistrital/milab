@@ -1,4 +1,66 @@
 <%- include('../../../partials/header'); -%>
+<% const isGroupedInternalRequest = tipoPrestamoInicial === 'libre' && ambitoPrestamoInicial === 'interno'; %>
+<% const isGroupedExternalRequest = tipoPrestamoInicial === 'libre' && ambitoPrestamoInicial === 'externo'; %>
+<% const isDeferredScheduleGroupRequest = isGroupedInternalRequest || isGroupedExternalRequest; %>
+<% const isGroupedRequest = tipoPrestamoInicial === 'clase' || isDeferredScheduleGroupRequest; %>
+
+<style>
+  #solicitudClassCalendar .class-calendar-day {
+    overflow: hidden;
+    border: 1px solid #cbd9e8;
+    border-radius: 0.9rem;
+    background: #f5f9fd;
+    box-shadow: 0 0.25rem 0.75rem rgb(20 54 88 / 8%);
+  }
+
+  #solicitudClassCalendar .class-calendar-day-header {
+    border-bottom: 0;
+    background: linear-gradient(110deg, #174a73, #2676a8);
+    color: #fff;
+    text-transform: capitalize;
+  }
+
+  #solicitudClassCalendar .class-calendar-day-body {
+    background: linear-gradient(160deg, #f8fbff, #edf5fb);
+  }
+
+  #solicitudClassCalendar .class-schedule-option {
+    position: relative;
+    width: 100%;
+    padding: 0.65rem 0.75rem;
+    border: 1px solid #bfd2e3;
+    border-left: 4px solid #2185a8;
+    border-radius: 0.65rem;
+    background: #fff;
+    color: #17344d;
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease,
+      box-shadow 140ms ease,
+      transform 140ms ease;
+  }
+
+  #solicitudClassCalendar .class-schedule-option:hover {
+    transform: translateY(-1px);
+    border-color: #2185a8;
+    background: #eaf5fb;
+    color: #123b5a;
+    box-shadow: 0 0.25rem 0.65rem rgb(23 74 115 / 14%);
+  }
+
+  #solicitudClassCalendar .class-schedule-option:focus-visible {
+    outline: 3px solid #f0ad4e;
+    outline-offset: 2px;
+  }
+
+  #solicitudClassCalendar .class-schedule-option.active {
+    border-color: #198754;
+    border-left-color: #146c43;
+    background: #dff3e8;
+    color: #124b32;
+    box-shadow: 0 0 0 2px rgb(25 135 84 / 16%);
+  }
+</style>
 
 <main class="container app-page-shell">
   <section class="app-page-header">
@@ -14,7 +76,41 @@
     <div class="alert alert-danger" role="alert"><%= errorMessage %></div>
   <% } %>
 
-  <% if (equipos && equipos.length > 0) { %>
+  <% if (isGroupedExternalRequest && !equipos?.length) { %>
+    <div class="alert alert-warning" role="status">
+      No hay equipos oficiales activos y habilitados para préstamo fuera de la universidad en este laboratorio. El laboratorista debe habilitar esa ubicación en los equipos que corresponda.
+    </div>
+  <% } %>
+  <% if (isGroupedExternalRequest && !complementarios?.length) { %>
+    <div class="alert alert-info" role="status">
+      No hay elementos complementarios aprobados disponibles para este laboratorio.
+    </div>
+  <% } %>
+
+  <% if (tipoPrestamoInicial) { %>
+    <div class="alert alert-info" role="status">
+      Modalidad seleccionada: <strong><%= tipoPrestamoInicial === 'clase' ? 'Préstamo de equipos en clase' : isGroupedInternalRequest ? 'Préstamo de equipos interno' : isGroupedExternalRequest ? 'Préstamo de equipos externo' : 'Préstamo regular de equipos' %><%= ambitoPrestamoInicial === 'externo' ? ' · Fuera de la universidad' : '' %></strong>
+    </div>
+  <% } %>
+
+  <% if (isGroupedRequest) { %>
+    <section class="card app-table-panel text-light">
+      <div class="card-body d-flex justify-content-between align-items-center gap-3 flex-wrap">
+        <div>
+          <h5 class="mb-1"><%= isDeferredScheduleGroupRequest ? `Solicitud de préstamo ${isGroupedInternalRequest ? 'interno' : 'externo'}` : 'Solicitud agrupada para una clase' %></h5>
+          <p class="mb-0 text-light-emphasis"><%= isDeferredScheduleGroupRequest ? 'Agrega los equipos y elementos complementarios que necesitas. El laboratorista definirá el horario al aprobar la solicitud.' : 'Selecciona una clase programada durante la semana en curso o la siguiente y agrega los equipos que necesitas.' %></p>
+        </div>
+        <button type="button" class="btn btn-primary" id="<%= isDeferredScheduleGroupRequest ? 'js-open-deferred-group-request' : 'js-open-class-request' %>" <%= tipoPrestamoInicial === 'clase' && !classSchedules?.length ? 'disabled' : '' %>>
+          <i class="bi bi-plus-circle me-1"></i>Iniciar solicitud
+        </button>
+      </div>
+      <% if (tipoPrestamoInicial === 'clase' && !classSchedules?.length) { %>
+        <div class="card-footer">
+          <div class="alert alert-warning mb-0">No hay clases docentes programadas para la semana en curso ni la siguiente en este laboratorio.</div>
+        </div>
+      <% } %>
+    </section>
+  <% } else if (equipos && equipos.length > 0) { %>
     <section class="card app-table-panel text-light">
       <div class="card-header d-flex justify-content-between align-items-center gap-3 flex-wrap">
         <h5 class="mb-0">Listado de equipos</h5>
@@ -25,13 +121,13 @@
           <table class="table table-bordered table-striped app-table-compact js-data-grid" data-grid-page-length="20" data-grid-scroll-x="true">
             <thead class="text-light">
               <tr>
-                <th>Codigo</th>
+                <th>Código</th>
                 <th>Nombre</th>
-                <th>Categoria</th>
+                <th>Categoría</th>
                 <th>Laboratorio</th>
-                <th>Ubicacion</th>
-                <th>Prestamo</th>
-                <th data-grid-filter="false" data-grid-orderable="false">Accion</th>
+                <th>Ubicación</th>
+                <th>Préstamo</th>
+                <th data-grid-filter="false" data-grid-orderable="false">Acción</th>
               </tr>
             </thead>
             <tbody>
@@ -43,7 +139,7 @@
                   <td class="text-light"><%= equipo.laboratorio || '-' %></td>
                   <td class="text-light"><%= equipo.ubicacion || '-' %></td>
                   <td class="text-light">
-                    <%= equipo.ubicacion_prestamo?.dentro ? 'Dentro' : '' %><%= equipo.ubicacion_prestamo?.dentro && equipo.ubicacion_prestamo?.fuera ? ' / ' : '' %><%= equipo.ubicacion_prestamo?.fuera ? 'Fuera' : '' %>
+                    <%= ambitoPrestamoInicial === 'interno' ? 'Dentro de la universidad' : ambitoPrestamoInicial === 'externo' ? 'Fuera de la universidad' : `${equipo.ubicacion_prestamo?.dentro && configuracionPrestamo?.prestamoEquiposInterno !== false ? 'Dentro de la universidad' : ''}${equipo.ubicacion_prestamo?.dentro && configuracionPrestamo?.prestamoEquiposInterno !== false && equipo.ubicacion_prestamo?.fuera && configuracionPrestamo?.prestamoEquiposExterno !== false ? ' / ' : ''}${equipo.ubicacion_prestamo?.fuera && configuracionPrestamo?.prestamoEquiposExterno !== false ? 'Fuera de la universidad' : ''}` %>
                   </td>
                   <td class="text-light">
                     <button
@@ -67,7 +163,7 @@
     <section class="card app-table-panel text-light">
       <div class="card-body">
         <div class="alert alert-info mb-0">
-          No se encontraron equipos disponibles para esta facultad y laboratorio.
+          <%= opcionesEquiposHabilitadas ? 'No se encontraron equipos disponibles para esta facultad y laboratorio.' : 'Este laboratorio no tiene habilitado el préstamo interno ni externo de equipos.' %>
         </div>
         <div class="mt-3">
           <a class="btn btn-outline-secondary" href="/milab/prestamos/solicitar">Volver a consultar</a>
@@ -81,17 +177,107 @@
   <div class="modal-dialog modal-lg">
     <div class="modal-content">
       <div class="modal-header">
-        <h5 class="modal-title" id="solicitudModalLabel">Crear solicitud de prestamo</h5>
+        <h5 class="modal-title" id="solicitudModalLabel">Crear solicitud de préstamo</h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
       </div>
       <div class="modal-body">
         <div id="solicitudModalStatus" class="alert alert-info">
           Cargando horarios del equipo...
         </div>
-        <div class="mb-3">
+        <div class="mb-3 <%= isGroupedRequest ? 'd-none' : '' %>">
           <div class="small text-muted">Equipo</div>
           <div class="fw-semibold" id="solicitudEquipoInfo">-</div>
         </div>
+        <% if (tipoPrestamoInicial === 'clase') { %>
+          <div class="mb-3">
+            <label class="form-label fw-semibold">Clases programadas esta semana y la siguiente *</label>
+            <div class="small text-muted mb-2"><%= classWeekStart %> a <%= classWeekEnd %></div>
+            <div class="row g-2" id="solicitudClassCalendar">
+              <% const classScheduleDates = [...new Set((classSchedules || []).map(function(schedule) {
+                return schedule.fecha_clase;
+              }))]; %>
+              <% classScheduleDates.forEach(function(scheduleDate) { %>
+                <div class="col-12 col-md-6 col-xl-4">
+                  <section class="card class-calendar-day h-100">
+                    <div class="card-header class-calendar-day-header py-2">
+                      <strong><%= new Intl.DateTimeFormat('es-CO', {
+                        timeZone: 'America/Bogota',
+                        weekday: 'long',
+                        day: 'numeric',
+                        month: 'long'
+                      }).format(new Date(scheduleDate + 'T12:00:00-05:00')) %></strong>
+                    </div>
+                    <div class="card-body class-calendar-day-body p-2 vstack gap-2">
+                      <% const dayClasses = (classSchedules || []).filter(function(schedule) {
+                        return schedule.fecha_clase === scheduleDate;
+                      }); %>
+                      <% dayClasses.forEach(function(schedule) { %>
+                        <button
+                          type="button"
+                          class="btn btn-sm text-start class-schedule-option js-class-schedule"
+                          data-class-id="<%= schedule.id %>"
+                          data-date="<%= schedule.fecha_clase %>"
+                          data-start="<%= schedule.hora_inicio %>"
+                          data-end="<%= schedule.hora_fin %>"
+                          data-room="<%= schedule.sala_nombre || '' %>"
+                          data-subject="<%= schedule.asignatura || '' %>"
+                          data-teacher="<%= schedule.docente || '' %>"
+                        >
+                          <span class="d-block fw-semibold"><%= schedule.asignatura || 'Clase programada' %></span>
+                          <span class="d-block"><%= schedule.hora_inicio %> - <%= schedule.hora_fin %> · <%= schedule.sala_nombre %></span>
+                          <% if (schedule.docente) { %><span class="d-block small">Docente: <%= schedule.docente %></span><% } %>
+                        </button>
+                      <% }); %>
+                    </div>
+                  </section>
+                </div>
+              <% }); %>
+            </div>
+            <div class="invalid-feedback d-block" id="solicitudHorarioError" style="display: none;">Selecciona una clase programada.</div>
+          </div>
+          <input type="hidden" id="solicitudHorarioSalaId">
+        <% } %>
+        <% if (isGroupedRequest) { %>
+          <div class="mb-3">
+            <label for="solicitudItemSearch" class="form-label fw-semibold">Equipos e inventario complementario *</label>
+            <input type="search" class="form-control" id="solicitudItemSearch" placeholder="Escribe 3 caracteres o más">
+            <div class="form-text">Selecciona al menos un equipo oficial o elemento complementario. Se solicitará una unidad de cada elemento seleccionado.</div>
+            <div class="small text-light-emphasis mt-2" id="solicitudItemSearchHint" role="status" aria-live="polite">
+              Escribe al menos 3 caracteres para buscar.
+            </div>
+            <div class="list-group mt-2 d-none" id="solicitudItemResults">
+              <% (equipos || []).forEach(function(equipo) { %>
+                <button
+                  type="button"
+                  class="list-group-item list-group-item-action js-class-item-option"
+                  data-item-kind="equipo"
+                  data-item-id="<%= equipo.id %>"
+                  data-item-name="<%= equipo.nombre || '' %>"
+                  data-item-code="<%= equipo.codigo || '' %>"
+                  data-item-search="<%= `${equipo.nombre || ''} ${equipo.codigo || ''}`.toLowerCase() %>"
+                >
+                  <span class="fw-semibold"><%= equipo.nombre || 'Equipo' %></span>
+                  <span class="small text-muted d-block"><%= equipo.codigo || 'Sin código' %> · Equipo prestable</span>
+                </button>
+              <% }); %>
+              <% (complementarios || []).forEach(function(item) { %>
+                <button
+                  type="button"
+                  class="list-group-item list-group-item-action js-class-item-option"
+                  data-item-kind="complementario"
+                  data-item-id="<%= item.id %>"
+                  data-item-name="<%= item.nombre || '' %>"
+                  data-item-code="<%= item.codigo || '' %>"
+                  data-item-search="<%= `${item.nombre || ''} ${item.codigo || ''}`.toLowerCase() %>"
+                >
+                  <span class="fw-semibold"><%= item.nombre || 'Inventario complementario' %></span>
+                  <span class="small text-muted d-block"><%= item.codigo || 'Sin código' %> · Se solicita una unidad</span>
+                </button>
+              <% }); %>
+            </div>
+            <div class="small text-light-emphasis mt-2" id="solicitudSelectedItems">No has agregado elementos.</div>
+          </div>
+        <% } %>
         <form id="solicitudForm" novalidate>
           <input type="hidden" id="solicitudEquipoId" name="equipoId">
           <input type="hidden" id="solicitudFechaInicio" name="fechaInicio">
@@ -111,40 +297,91 @@
             </div>
           </div>
 
-          <div class="mb-3">
+          <div class="mb-3 <%= tipoPrestamoInicial === 'clase' || isDeferredScheduleGroupRequest ? 'd-none' : '' %>">
             <label class="form-label">Horario *</label>
             <div id="solicitudHorariosContainer" class="vstack gap-2"></div>
             <div class="invalid-feedback d-block" id="solicitudHorarioError" style="display: none;">Selecciona un horario.</div>
           </div>
 
-          <div class="mb-3">
-            <label for="solicitudTipoPrestamo" class="form-label">Modalidad de prestamo *</label>
-            <select class="form-select" id="solicitudTipoPrestamo" name="tipo_prestamo" required>
-              <option value="libre">Practica libre</option>
-              <option value="clase">Prestamo en clase</option>
+          <div class="mb-3 <%= isGroupedRequest ? 'd-none' : '' %>">
+            <label for="solicitudTipoPrestamo" class="form-label <%= tipoPrestamoInicial ? 'visually-hidden' : '' %>">Modalidad del préstamo de equipos *</label>
+            <select class="form-select <%= tipoPrestamoInicial ? 'd-none' : '' %>" id="solicitudTipoPrestamo" name="tipo_prestamo" required>
+              <option value="libre" <%= tipoPrestamoInicial === 'libre' ? 'selected' : '' %>>Préstamo regular</option>
+              <option value="clase" <%= tipoPrestamoInicial === 'clase' ? 'selected' : '' %> <%= configuracionPrestamo?.prestamoEquiposClase === false ? 'hidden disabled' : '' %>>Préstamo de equipos en clase</option>
             </select>
-            <div class="form-text">
-              En prestamo en clase podras solicitar hasta 15 minutos despues del inicio y devolver maximo 15 minutos antes de finalizar el bloque.
+            <div class="form-text" id="solicitudTipoPrestamoAyuda">
+              El préstamo en clase aplica las ventanas configuradas para solicitar y devolver equipos.
             </div>
           </div>
 
+          <fieldset class="mb-3 <%= isGroupedRequest ? 'd-none' : '' %>" id="solicitudAmbitoBlock">
+            <legend class="form-label">¿Dónde utilizarás el equipo? *</legend>
+            <div class="d-flex flex-column gap-2" id="solicitudAmbitoOpciones">
+              <% if (configuracionPrestamo?.prestamoEquiposInterno !== false) { %>
+                <div class="form-check">
+                  <input class="form-check-input" type="radio" name="ambito_prestamo" id="solicitudAmbitoInterno" value="interno" required disabled <%= isGroupedInternalRequest ? 'checked' : '' %>>
+                  <label class="form-check-label" for="solicitudAmbitoInterno">Dentro de la universidad</label>
+                </div>
+              <% } %>
+              <% if (configuracionPrestamo?.prestamoEquiposExterno !== false) { %>
+                <div class="form-check">
+                  <input class="form-check-input" type="radio" name="ambito_prestamo" id="solicitudAmbitoExterno" value="externo" required disabled <%= isGroupedExternalRequest ? 'checked' : '' %>>
+                  <label class="form-check-label" for="solicitudAmbitoExterno">Fuera de la universidad</label>
+                </div>
+              <% } %>
+              <% if (configuracionPrestamo?.prestamoEquiposInterno === false && configuracionPrestamo?.prestamoEquiposExterno === false) { %>
+                <div class="text-danger small">Este laboratorio no tiene habilitada una ubicación para préstamos.</div>
+              <% } %>
+            </div>
+            <div class="form-text text-danger d-none" id="solicitudAmbitoMensaje"></div>
+            <div class="form-text">Las opciones también dependen de la ubicación permitida para cada equipo.</div>
+          </fieldset>
+
           <div class="mb-3">
-            <label for="solicitudCategoria" class="form-label">Categoria de practica *</label>
+            <label for="solicitudCategoria" class="form-label">Categoría de práctica *</label>
             <select class="form-select" id="solicitudCategoria" name="categoria_practica" required>
-              <option value="">Selecciona una categoria</option>
-              <option value="academica">Academica</option>
-              <option value="extension">Extension</option>
-              <option value="investigacion">Investigacion</option>
+              <option value="">Selecciona una categoría</option>
+              <option value="academica">Académica</option>
+              <option value="extension">Extensión</option>
+              <option value="investigacion">Investigación</option>
               <option value="otra">Otra</option>
             </select>
-            <div class="invalid-feedback">Selecciona una categoria valida.</div>
+            <div class="invalid-feedback">Selecciona una categoría válida.</div>
           </div>
 
           <div class="mb-3">
-            <label for="solicitudJustificacion" class="form-label">Justificacion academica *</label>
+            <label for="solicitudJustificacion" class="form-label">Justificación académica *</label>
             <textarea class="form-control" id="solicitudJustificacion" name="justificacion" maxlength="2000" rows="3" minlength="10" required></textarea>
-            <div class="invalid-feedback">La justificacion es obligatoria y debe tener al menos 10 caracteres.</div>
+            <div class="invalid-feedback">La justificación es obligatoria y debe tener al menos 10 caracteres.</div>
           </div>
+
+          <% if (isGroupedExternalRequest) { %>
+            <fieldset class="mb-4">
+              <legend class="form-label">Datos de contacto para el préstamo externo *</legend>
+              <div class="row g-3">
+                <div class="col-12">
+                  <label for="solicitudCorreoPersonal" class="form-label">Correo personal *</label>
+                  <input type="email" class="form-control" id="solicitudCorreoPersonal" maxlength="255" autocomplete="email" required>
+                  <div class="invalid-feedback">Ingresa un correo personal válido.</div>
+                </div>
+                <div class="col-12">
+                  <label for="solicitudDireccion" class="form-label">Dirección *</label>
+                  <input type="text" class="form-control" id="solicitudDireccion" maxlength="300" autocomplete="street-address" required>
+                  <div class="invalid-feedback">Ingresa la dirección de residencia.</div>
+                </div>
+                <div class="col-md-6">
+                  <label for="solicitudBarrio" class="form-label">Barrio *</label>
+                  <input type="text" class="form-control" id="solicitudBarrio" maxlength="120" autocomplete="address-level3" required>
+                  <div class="invalid-feedback">Ingresa el barrio.</div>
+                </div>
+                <div class="col-md-6">
+                  <label for="solicitudCelular" class="form-label">Celular *</label>
+                  <input type="tel" class="form-control" id="solicitudCelular" maxlength="20" pattern="\+?[\d\s().-]{7,20}" autocomplete="tel" required>
+                  <div class="invalid-feedback">Ingresa un número de celular válido.</div>
+                </div>
+              </div>
+            </fieldset>
+          <% } %>
 
           <div class="mb-4">
             <div class="card border-info">
@@ -152,9 +389,9 @@
                 <div class="d-flex align-items-center mb-2">
                   <i class="bi bi-file-earmark-pdf text-danger fs-4 me-2"></i>
                   <div>
-                    <h6 class="mb-0">Reglamento de Prestamos</h6>
+                    <h6 class="mb-0">Reglamento de préstamos</h6>
                     <a
-                      href="/milab/prestamos/api/reglamento/descargar"
+                      href="/milab/prestamos/api/reglamento/descargar?ual_id=<%= encodeURIComponent(ualId) %>"
                       target="_blank"
                       rel="noopener noreferrer"
                       class="text-decoration-none small"
@@ -166,7 +403,7 @@
                 <div class="form-check mt-2">
                   <input class="form-check-input" type="checkbox" id="solicitudAceptarReglamento" required>
                   <label class="form-check-label small" for="solicitudAceptarReglamento">
-                    He leido y acepto los terminos y condiciones del reglamento de prestamos de laboratorio.
+                    He leído y acepto los términos y condiciones del reglamento de préstamos de laboratorio.
                     Entiendo que el incumplimiento puede acarrear sanciones.
                   </label>
                 </div>
@@ -223,7 +460,7 @@
                   ></canvas>
                 </div>
                 <div class="d-flex justify-content-between mt-2">
-                  <small class="text-muted">Firma con el cursor, lapiz o dedo.</small>
+                  <small class="text-muted">Firma con el cursor, lápiz o dedo.</small>
                   <button type="button" class="btn btn-sm btn-outline-secondary" id="btnLimpiarFirmaSolicitud">
                     Limpiar dibujo
                   </button>
@@ -277,6 +514,7 @@
         </form>
       </div>
       <div class="modal-footer">
+        <div class="small text-muted w-100" id="solicitudSubmitRequirements" role="status" aria-live="polite"></div>
         <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
         <button type="button" class="btn btn-perso" id="solicitudSubmitBtn" disabled data-submit-lock="true">Enviar solicitud</button>
       </div>
@@ -295,11 +533,35 @@
     var fechaFinInput = document.getElementById('solicitudFechaFin');
     var horariosContainer = document.getElementById('solicitudHorariosContainer');
     var horarioError = document.getElementById('solicitudHorarioError');
+    var horarioSalaIdInput = document.getElementById('solicitudHorarioSalaId');
+    var classCalendar = document.getElementById('solicitudClassCalendar');
+    var classItemSearch = document.getElementById('solicitudItemSearch');
+    var classItemResults = document.getElementById('solicitudItemResults');
+    var classItemSearchHint = document.getElementById('solicitudItemSearchHint');
+    var selectedItemsElement = document.getElementById('solicitudSelectedItems');
+    var selectedEquipmentIds = [];
+    var selectedComplementaryIds = [];
     var submitButton = document.getElementById('solicitudSubmitBtn');
+    var submitRequirements = document.getElementById('solicitudSubmitRequirements');
     var form = document.getElementById('solicitudForm');
     var tipoPrestamoInput = document.getElementById('solicitudTipoPrestamo');
+    var ambitoOptions = document.getElementById('solicitudAmbitoOpciones');
+    var ambitoMessage = document.getElementById('solicitudAmbitoMensaje');
+    var tipoPrestamoInicial = <%- JSON.stringify(tipoPrestamoInicial || 'libre') %>;
+    var isGroupedInternalRequest = <%- JSON.stringify(isGroupedInternalRequest) %>;
+    var isGroupedExternalRequest = <%- JSON.stringify(isGroupedExternalRequest) %>;
+    var solicitudUalId = <%- JSON.stringify(ualId || null) %>;
+    var isDeferredScheduleGroupRequest = isGroupedInternalRequest || isGroupedExternalRequest;
+    var isGroupedRequest = tipoPrestamoInicial === 'clase' || isDeferredScheduleGroupRequest;
+    var shouldAutoOpenClassRequest = <%- JSON.stringify(tipoPrestamoInicial === 'clase' && Boolean(classSchedules?.length)) %>;
+    var shouldAutoOpenDeferredGroupRequest = <%- JSON.stringify(isDeferredScheduleGroupRequest) %>;
+    var ambitoPrestamoInicial = <%- JSON.stringify(ambitoPrestamoInicial || '') %>;
     var categoriaInput = document.getElementById('solicitudCategoria');
     var justificacionInput = document.getElementById('solicitudJustificacion');
+    var correoPersonalInput = document.getElementById('solicitudCorreoPersonal');
+    var direccionInput = document.getElementById('solicitudDireccion');
+    var barrioInput = document.getElementById('solicitudBarrio');
+    var celularInput = document.getElementById('solicitudCelular');
     var aceptarReglamentoInput = document.getElementById('solicitudAceptarReglamento');
     var firmaError = document.getElementById('solicitudFirmaError');
     var drawTab = document.getElementById('solicitud-draw-tab');
@@ -309,10 +571,15 @@
     var textSignatureCanvas = document.getElementById('solicitudTextSignatureCanvas');
     var clearSignatureButton = document.getElementById('btnLimpiarFirmaSolicitud');
     var signaturePadSolicitud = null;
+    var isSubmittingLoanRequest = false;
     var resizeSignaturePadSolicitud = null;
     var hasBoundSignaturePadResize = false;
     var selectedScheduleKey = '';
     var selectedScheduleData = null;
+    var loanWindows = <%- JSON.stringify(classLoanWindows || {
+      maxMinutosSolicitudDespuesInicio: 15,
+      minutosAntesFinSegundoBloque: 15,
+    }) %>;
     var capacitacionOk = true;
     var capacitacionPendiente = null;
     var capacitacionErrorTecnico = false;
@@ -509,6 +776,24 @@
       ctx.fillRect(0, 0, canvas.width, canvas.height);
     }
 
+    function hasSignatureCanvasInk(canvas) {
+      if (!canvas) return false;
+      var context = canvas.getContext('2d');
+      if (!context) return false;
+      var pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      for (var index = 0; index < pixels.length; index += 4) {
+        if (pixels[index] < 245 || pixels[index + 1] < 245 || pixels[index + 2] < 245) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function handleSignatureDrawEnd() {
+      hideSignatureError();
+      updateSubmitAvailability();
+    }
+
     function initSignaturePadSolicitud() {
       var canvas = document.getElementById('signature-pad-solicitud');
       if (!canvas) return;
@@ -531,11 +816,12 @@
       if (!signaturePadSolicitud) {
         signaturePadSolicitud = new SignaturePad(canvas, {
           backgroundColor: 'rgb(255,255,255)',
-          penColor: 'rgb(0,0,0)'
+          penColor: 'rgb(0,0,0)',
+          onEnd: handleSignatureDrawEnd
         });
-
-        canvas.addEventListener('mouseup', updateSubmitAvailability);
-        canvas.addEventListener('touchend', updateSubmitAvailability);
+        canvas.addEventListener('pointerup', handleSignatureDrawEnd);
+        canvas.addEventListener('mouseup', handleSignatureDrawEnd);
+        canvas.addEventListener('touchend', handleSignatureDrawEnd);
       }
 
       if (!hasBoundSignaturePadResize) {
@@ -584,18 +870,28 @@
     }
 
     function getSignatureDataUrl() {
-      if (drawTab && drawTab.classList.contains('active')) {
-        if (!signaturePadSolicitud || signaturePadSolicitud.isEmpty()) {
-          return null;
+      var drawCanvas = document.getElementById('signature-pad-solicitud');
+      if (hasSignatureCanvasInk(drawCanvas)) {
+        return drawCanvas.toDataURL('image/png');
+      }
+
+      if (signatureTextInput && String(signatureTextInput.value || '').trim()) {
+        if (textSignatureCanvas && hasSignatureCanvasInk(textSignatureCanvas)) {
+          return textSignatureCanvas.toDataURL('image/png');
         }
-        return signaturePadSolicitud.toDataURL('image/png');
+      }
+
+      if (drawTab && drawTab.classList.contains('active')) {
+        if (signaturePadSolicitud && !signaturePadSolicitud.isEmpty()) {
+          return signaturePadSolicitud.toDataURL('image/png');
+        }
+        return null;
       }
 
       if (typeTab && typeTab.classList.contains('active')) {
-        if (!signatureTextInput || !String(signatureTextInput.value || '').trim()) {
-          return null;
+        if (signatureTextInput && String(signatureTextInput.value || '').trim()) {
+          return textSignatureCanvas ? textSignatureCanvas.toDataURL('image/png') : null;
         }
-        return textSignatureCanvas ? textSignatureCanvas.toDataURL('image/png') : null;
       }
 
       return null;
@@ -620,26 +916,66 @@
     }
 
     function updateSubmitAvailability() {
-      var hasSchedule = Boolean(selectedScheduleKey);
-      var modeAllowsSelectedSchedule = !(
-        tipoPrestamoInput &&
-        tipoPrestamoInput.value === 'clase' &&
-        selectedScheduleData &&
-        !selectedScheduleData.permitePrestamoClase
-      );
+      var hasSchedule = isDeferredScheduleGroupRequest || Boolean(selectedScheduleKey);
+      var selectedAmbito = form.querySelector('input[name="ambito_prestamo"]:checked');
+      var isClassLoan = tipoPrestamoInput && tipoPrestamoInput.value === 'clase';
+      var isGroupedMode = isClassLoan || isDeferredScheduleGroupRequest;
+      var hasEquipmentSelection =
+        !isGroupedMode || selectedEquipmentIds.length > 0 || selectedComplementaryIds.length > 0;
+      var modeAllowsSelectedSchedule =
+        !selectedScheduleData ||
+        (isClassLoan
+          ? selectedScheduleData.permiteSolicitudClase && selectedScheduleData.permitePrestamoClase
+          : selectedScheduleData.permiteSolicitudLibre);
       var hasCategoria = Boolean(categoriaInput && categoriaInput.value);
       var hasJustificacion = Boolean(justificacionInput && justificacionInput.value.trim().length >= 10);
       var hasReglamento = Boolean(aceptarReglamentoInput && aceptarReglamentoInput.checked);
       var hasFirma = Boolean(getSignatureDataUrl());
+      if (hasFirma) hideSignatureError();
+      var hasExternalContact = !isGroupedExternalRequest || Boolean(
+        correoPersonalInput &&
+        correoPersonalInput.validity.valid &&
+        correoPersonalInput.value.trim() &&
+        direccionInput &&
+        direccionInput.value.trim() &&
+        barrioInput &&
+        barrioInput.value.trim() &&
+        celularInput &&
+        celularInput.validity.valid &&
+        celularInput.value.trim()
+      );
       var canSubmit =
+        !isSubmittingLoanRequest &&
         capacitacionOk &&
         hasSchedule &&
+        hasEquipmentSelection &&
+        (Boolean(selectedAmbito) || isDeferredScheduleGroupRequest) &&
         modeAllowsSelectedSchedule &&
         hasCategoria &&
         hasJustificacion &&
+        hasExternalContact &&
         hasReglamento &&
         hasFirma;
       submitButton.disabled = !canSubmit;
+      if (submitRequirements) {
+        var missingRequirements = [];
+        if (!capacitacionOk) missingRequirements.push('completar la capacitación requerida');
+        if (!hasSchedule) missingRequirements.push('seleccionar un horario');
+        if (!hasEquipmentSelection) missingRequirements.push('seleccionar al menos un elemento del inventario');
+        if (!modeAllowsSelectedSchedule) missingRequirements.push('elegir un horario permitido para esta modalidad');
+        if (!hasCategoria) missingRequirements.push('seleccionar una categoría');
+        if (!hasJustificacion) missingRequirements.push('escribir una justificación de al menos 10 caracteres');
+        if (!hasExternalContact) {
+          missingRequirements.push('completar los datos de contacto externo con un correo válido');
+        }
+        if (!hasReglamento) missingRequirements.push('aceptar el reglamento');
+        if (!hasFirma) missingRequirements.push('agregar la firma');
+        submitRequirements.textContent = isSubmittingLoanRequest
+          ? 'Enviando solicitud…'
+          : missingRequirements.length
+            ? 'Para habilitar el envío: ' + missingRequirements.join('; ') + '.'
+            : 'Todos los requisitos están completos.';
+      }
       if (submitButton) {
         if (!capacitacionOk) {
           submitButton.title = capacitacionErrorTecnico
@@ -660,6 +996,12 @@
       horariosContainer.querySelectorAll('.js-schedule-option').forEach(function(button) {
         button.classList.remove('active');
       });
+      if (classCalendar) {
+        classCalendar.querySelectorAll('.js-class-schedule').forEach(function(button) {
+          button.classList.remove('active');
+        });
+      }
+      if (horarioSalaIdInput) horarioSalaIdInput.value = '';
       updateSubmitAvailability();
     }
 
@@ -667,32 +1009,57 @@
       if (!selectedScheduleData) return;
 
       var tipoPrestamo = tipoPrestamoInput ? tipoPrestamoInput.value : 'libre';
+      var isClassLoan = tipoPrestamo === 'clase';
       fechaInicioInput.value = selectedScheduleData.fecha + 'T' + selectedScheduleData.horaInicio;
-      fechaFinInput.value = selectedScheduleData.fecha + 'T' + (
-        tipoPrestamo === 'clase' && selectedScheduleData.permitePrestamoClase
+      fechaFinInput.value =
+        selectedScheduleData.fecha +
+        'T' +
+        (isClassLoan && selectedScheduleData.permitePrestamoClase
           ? selectedScheduleData.horaFinClase
-          : selectedScheduleData.horaFin
-      );
+          : selectedScheduleData.horaFin);
 
       if (!statusElement) return;
-      if (tipoPrestamo === 'clase') {
-        if (!selectedScheduleData.permitePrestamoClase) {
-          statusElement.className = 'alert alert-warning';
-          statusElement.textContent = 'Este bloque no permite prestamo en clase porque no existe una ventana valida de devolucion.';
-          return;
-        }
-        statusElement.className = selectedScheduleData.disponible ? 'alert alert-secondary' : 'alert alert-warning';
+      if (isClassLoan && !selectedScheduleData.permiteSolicitudClase) {
+        statusElement.className = 'alert alert-warning';
         statusElement.textContent =
-          'Prestamo en clase: la devolucion maxima sera a las ' + selectedScheduleData.horaFinClase + '.';
+          'El préstamo en clase solo puede solicitarse hasta ' +
+          loanWindows.maxMinutosSolicitudDespuesInicio +
+          ' minutos después del inicio del bloque.';
+        return;
+      }
+      if (isClassLoan && !selectedScheduleData.permitePrestamoClase) {
+        statusElement.className = 'alert alert-warning';
+        statusElement.textContent =
+          'Este bloque no permite el préstamo en clase con la anticipación de devolución configurada.';
+        return;
+      }
+      if (!isClassLoan && !selectedScheduleData.permiteSolicitudLibre) {
+        statusElement.className = 'alert alert-warning';
+        statusElement.textContent = 'El préstamo regular debe solicitarse antes de que inicie el horario.';
         return;
       }
 
-      if (selectedScheduleData.disponible) {
-        statusElement.className = 'alert alert-secondary';
-        statusElement.textContent = 'Horario disponible seleccionado.';
-      } else {
-        statusElement.className = 'alert alert-warning';
-        statusElement.textContent = 'Horario ocupado seleccionado: la solicitud se registrará en cola de espera.';
+      statusElement.className = selectedScheduleData.disponible ? 'alert alert-secondary' : 'alert alert-warning';
+      statusElement.textContent = isClassLoan && selectedScheduleData.salaNombre
+        ? 'Clase seleccionada: ' +
+          (selectedScheduleData.asignatura || 'Clase programada') +
+          ' · ' + selectedScheduleData.salaNombre +
+          (selectedScheduleData.docente ? ' · Docente: ' + selectedScheduleData.docente : '') +
+          '. La solicitud incluirá los equipos seleccionados y quedará pendiente de aprobación.'
+        : isClassLoan
+      ? 'Préstamo en clase: solicita hasta ' +
+          loanWindows.maxMinutosSolicitudDespuesInicio +
+          ' minutos después del inicio y devuelve máximo a las ' +
+          selectedScheduleData.horaFinClase +
+          ' (' +
+          loanWindows.minutosAntesFinSegundoBloque +
+          ' minutos antes del fin del segundo bloque).'
+        : isDeferredScheduleGroupRequest
+          ? 'El laboratorista definirá el horario al aprobar la solicitud.'
+          : 'Horario de préstamo regular seleccionado.';
+      if (!selectedScheduleData.disponible) {
+        statusElement.textContent +=
+          ' El horario está ocupado; la solicitud se registrará en cola de espera.';
       }
     }
 
@@ -714,9 +1081,17 @@
         button.innerHTML =
           '<div><strong>' + escapeHtml(slot.fecha) + '</strong></div>' +
           '<div>' + escapeHtml(slot.horaInicio) + ' - ' + escapeHtml(slot.horaFin) + (slot.disponible ? '' : ' (ocupado: se enviará a cola)') + '</div>' +
-          (slot.permitePrestamoClase
-            ? '<div class="small text-muted">Clase: devolucion maxima ' + escapeHtml(slot.horaFinClase || '') + '</div>'
-            : '<div class="small text-muted">Clase: no disponible en este bloque</div>');
+          (isDeferredScheduleGroupRequest
+            ? '<div class="small text-muted">Horario disponible para préstamo dentro de la universidad</div>'
+            : '<div class="small text-muted">En clase: hasta ' +
+              loanWindows.maxMinutosSolicitudDespuesInicio +
+              ' min después del inicio; devolución ' +
+              loanWindows.minutosAntesFinSegundoBloque +
+              ' min antes del fin del segundo bloque' +
+              (slot.permitePrestamoClase
+                ? ' (máximo ' + escapeHtml(slot.horaFinClase || '') + ')'
+                : ' (bloque sin ventana válida)') +
+              '</div>');
 
         button.addEventListener('click', function() {
           clearScheduleSelection();
@@ -731,11 +1106,229 @@
       });
     }
 
+    function subtractMinutesFromClassTime(time, minutes) {
+      var parts = String(time || '').split(':').map(Number);
+      if (parts.length < 2 || !Number.isInteger(parts[0]) || !Number.isInteger(parts[1])) return '';
+      var total = parts[0] * 60 + parts[1] - Number(minutes || 0);
+      if (total < 0) return '';
+      return String(Math.floor(total / 60)).padStart(2, '0') + ':' +
+        String(total % 60).padStart(2, '0');
+    }
+
+    function renderSelectedClassItems() {
+      if (!selectedItemsElement) return;
+      selectedItemsElement.innerHTML = '';
+      var selected = selectedEquipmentIds.map(function(id) {
+        return { kind: 'equipo', id: id };
+      }).concat(selectedComplementaryIds.map(function(id) {
+        return { kind: 'complementario', id: id };
+      }));
+      if (!selected.length) {
+        selectedItemsElement.textContent = 'No has agregado elementos.';
+        return;
+      }
+
+      selected.forEach(function(item) {
+        var option = classItemResults.querySelector(
+          '.js-class-item-option[data-item-kind="' + item.kind + '"][data-item-id="' + item.id + '"]'
+        );
+        if (!option) return;
+        var badge = document.createElement('span');
+        badge.className = 'badge rounded-pill text-bg-info d-inline-flex align-items-center gap-2 me-2 mb-2';
+        var label = document.createElement('span');
+        label.textContent = option.getAttribute('data-item-name') || 'Elemento';
+        var remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'btn-close btn-close-white js-remove-class-item';
+        remove.setAttribute('aria-label', 'Quitar ' + label.textContent);
+        remove.setAttribute('data-item-kind', item.kind);
+        remove.setAttribute('data-item-id', item.id);
+        badge.appendChild(label);
+        badge.appendChild(remove);
+        selectedItemsElement.appendChild(badge);
+      });
+    }
+
+    function normalizeClassItemSearch(value) {
+      return String(value || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLocaleLowerCase()
+        .trim();
+    }
+
+    function filterClassItems() {
+      if (!classItemSearch || !classItemResults || !classItemSearchHint) return;
+
+      var query = normalizeClassItemSearch(classItemSearch.value);
+      var options = classItemResults.querySelectorAll('.js-class-item-option');
+      if (query.length < 3) {
+        options.forEach(function(option) {
+          option.classList.add('d-none');
+        });
+        classItemResults.classList.add('d-none');
+        classItemSearchHint.textContent = 'Escribe al menos 3 caracteres para buscar.';
+        return;
+      }
+
+      var matchCount = 0;
+      options.forEach(function(option) {
+        var id = option.getAttribute('data-item-id');
+        var selectedIds =
+          option.getAttribute('data-item-kind') === 'equipo'
+            ? selectedEquipmentIds
+            : selectedComplementaryIds;
+        var isSelected = selectedIds.indexOf(id) >= 0;
+        var matches = normalizeClassItemSearch(option.getAttribute('data-item-search')).includes(
+          query
+        );
+        option.classList.toggle('d-none', isSelected || !matches);
+        if (!isSelected && matches) matchCount += 1;
+      });
+
+      classItemResults.classList.toggle('d-none', matchCount === 0);
+      classItemSearchHint.textContent = matchCount
+        ? `${matchCount} coincidencia${matchCount === 1 ? '' : 's'} disponible${matchCount === 1 ? '' : 's'}.`
+        : 'No hay coincidencias disponibles con esos caracteres.';
+    }
+
+    if (classCalendar) {
+      classCalendar.addEventListener('click', function(event) {
+        var button = event.target.closest('.js-class-schedule');
+        if (!button || button.disabled) return;
+
+        var date = button.getAttribute('data-date');
+        var start = button.getAttribute('data-start');
+        var end = button.getAttribute('data-end');
+        var endForLoan = subtractMinutesFromClassTime(
+          end,
+          loanWindows.minutosAntesFinSegundoBloque
+        );
+        var startDate = new Date(date + 'T' + start + ':00-05:00');
+        var requestDeadline = new Date(
+          startDate.getTime() + loanWindows.maxMinutosSolicitudDespuesInicio * 60 * 1000
+        );
+        var permittedReturn = Boolean(endForLoan) && endForLoan > start;
+        clearScheduleSelection();
+        button.classList.add('active');
+        selectedScheduleKey = [button.getAttribute('data-class-id'), date, start, end].join('|');
+        selectedScheduleData = {
+          classId: button.getAttribute('data-class-id'),
+          fecha: date,
+          horaInicio: start,
+          horaFin: end,
+          horaFinClase: endForLoan,
+          permiteSolicitudClase: Date.now() <= requestDeadline.getTime(),
+          permitePrestamoClase: permittedReturn,
+          disponible: true,
+          salaNombre: button.getAttribute('data-room') || '',
+          asignatura: button.getAttribute('data-subject') || '',
+          docente: button.getAttribute('data-teacher') || '',
+        };
+        if (horarioSalaIdInput) horarioSalaIdInput.value = selectedScheduleData.classId;
+        applyScheduleSelection();
+        updateSubmitAvailability();
+      });
+    }
+
+    if (classItemSearch && classItemResults) {
+      classItemSearch.addEventListener('input', filterClassItems);
+      classItemResults.addEventListener('click', function(event) {
+        var option = event.target.closest('.js-class-item-option');
+        if (!option) return;
+        var id = option.getAttribute('data-item-id');
+        var collection = option.getAttribute('data-item-kind') === 'equipo'
+          ? selectedEquipmentIds
+          : selectedComplementaryIds;
+        if (collection.indexOf(id) >= 0) return;
+        collection.push(id);
+        filterClassItems();
+        renderSelectedClassItems();
+        updateSubmitAvailability();
+      });
+    }
+
+    if (selectedItemsElement) {
+      selectedItemsElement.addEventListener('click', function(event) {
+        var remove = event.target.closest('.js-remove-class-item');
+        if (!remove) return;
+        var id = remove.getAttribute('data-item-id');
+        var collection = remove.getAttribute('data-item-kind') === 'equipo'
+          ? selectedEquipmentIds
+          : selectedComplementaryIds;
+        var index = collection.indexOf(id);
+        if (index >= 0) collection.splice(index, 1);
+        filterClassItems();
+        renderSelectedClassItems();
+        updateSubmitAvailability();
+      });
+    }
+
+    var openClassRequestButton = document.getElementById('js-open-class-request');
+    var openDeferredGroupButton = document.getElementById('js-open-deferred-group-request');
+    function openGroupedRequest(isClassRequest) {
+        clearScheduleSelection();
+        resetCapacitacionBlock();
+        form.classList.remove('was-validated');
+        if (tipoPrestamoInput) tipoPrestamoInput.value = isClassRequest ? 'clase' : 'libre';
+        if (equipoIdInput) equipoIdInput.value = '';
+        if (horarioSalaIdInput) horarioSalaIdInput.value = '';
+        if (equipoInfoElement) equipoInfoElement.textContent = 'Selecciona los equipos que necesitas';
+        selectedEquipmentIds = [];
+        selectedComplementaryIds = [];
+        if (classItemSearch) classItemSearch.value = '';
+        filterClassItems();
+        renderSelectedClassItems();
+        if (categoriaInput) categoriaInput.value = '';
+        if (justificacionInput) justificacionInput.value = '';
+        [correoPersonalInput, direccionInput, barrioInput, celularInput].forEach(function(input) {
+          if (input) input.value = '';
+        });
+        if (aceptarReglamentoInput) aceptarReglamentoInput.checked = false;
+        resetSignatureInputs();
+        form.querySelectorAll('input[name="ambito_prestamo"]').forEach(function(input) {
+          var selectedAmbito = isGroupedExternalRequest ? 'externo' : 'interno';
+          input.checked = input.value === selectedAmbito;
+          input.disabled = input.value !== selectedAmbito;
+        });
+        if (ambitoMessage) {
+          ambitoMessage.classList.add('d-none');
+          ambitoMessage.textContent = '';
+        }
+        if (statusElement) {
+          statusElement.className = 'alert alert-info';
+          statusElement.textContent = isClassRequest
+            ? 'Selecciona una clase y agrega uno o más equipos prestables.'
+            : 'Agrega equipos y elementos complementarios. El laboratorista definirá el horario al aprobar la solicitud.';
+        }
+        if (horariosContainer) horariosContainer.innerHTML = '';
+        if (submitButton) submitButton.disabled = true;
+        modal.show();
+    }
+    if (openClassRequestButton) {
+      openClassRequestButton.addEventListener('click', function() {
+        openGroupedRequest(true);
+      });
+    }
+    if (openDeferredGroupButton) {
+      openDeferredGroupButton.addEventListener('click', function() {
+        openGroupedRequest(false);
+      });
+    }
+
     async function openRequestModal(equipmentId, equipmentName, equipmentCode) {
       clearScheduleSelection();
       resetCapacitacionBlock();
       form.classList.remove('was-validated');
-      if (tipoPrestamoInput) tipoPrestamoInput.value = 'libre';
+      if (tipoPrestamoInput) tipoPrestamoInput.value = tipoPrestamoInicial;
+      if (ambitoMessage) {
+        ambitoMessage.classList.add('d-none');
+        ambitoMessage.textContent = '';
+      }
+      form.querySelectorAll('input[name="ambito_prestamo"]').forEach(function(input) {
+        input.checked = false;
+        input.disabled = true;
+      });
       categoriaInput.value = '';
       justificacionInput.value = '';
       if (aceptarReglamentoInput) aceptarReglamentoInput.checked = false;
@@ -758,6 +1351,50 @@
           throw new Error(data.message || 'No fue posible consultar la disponibilidad.');
         }
 
+        loanWindows =
+          data.disponibilidad && data.disponibilidad.reglasPrestamo
+            ? data.disponibilidad.reglasPrestamo
+            : loanWindows;
+        var classOption = tipoPrestamoInput
+          ? tipoPrestamoInput.querySelector('option[value="clase"]')
+          : null;
+        if (classOption) {
+          var classLoanAllowed = loanWindows.prestamoEquiposClase !== false;
+          classOption.hidden = !classLoanAllowed;
+          classOption.disabled = !classLoanAllowed;
+          if (!classLoanAllowed && tipoPrestamoInput.value === 'clase') {
+            tipoPrestamoInput.value = 'libre';
+          }
+        }
+        var itemLocation = data.disponibilidad?.equipo?.ubicacion_prestamo || {};
+        var isClassLoan = tipoPrestamoInput && tipoPrestamoInput.value === 'clase';
+        var enabledLocations = {
+          interno:
+            (isClassLoan
+              ? loanWindows.prestamoEquiposClase !== false
+              : loanWindows.prestamoEquiposInterno !== false) && itemLocation.dentro !== false,
+          externo:
+            !isClassLoan &&
+            loanWindows.prestamoEquiposExterno !== false &&
+            Boolean(itemLocation.fuera),
+        };
+        var availableLocationInputs = [];
+        form.querySelectorAll('input[name="ambito_prestamo"]').forEach(function(input) {
+          var enabled =
+            Boolean(enabledLocations[input.value]) &&
+            (!ambitoPrestamoInicial || input.value === ambitoPrestamoInicial);
+          input.disabled = !enabled;
+          input.checked = enabled && input.value === ambitoPrestamoInicial;
+          input.closest('.form-check').classList.toggle('d-none', !enabled);
+          if (enabled) availableLocationInputs.push(input);
+        });
+        if (availableLocationInputs.length) {
+          if (ambitoMessage) ambitoMessage.classList.add('d-none');
+        } else if (ambitoMessage) {
+          ambitoMessage.textContent =
+            'Este equipo no tiene una ubicación de préstamo habilitada por el laboratorio.';
+          ambitoMessage.classList.remove('d-none');
+        }
         statusElement.className = capacitacionOk ? 'alert alert-secondary' : statusElement.className;
         if (capacitacionOk) {
           statusElement.textContent = data.disponibilidad && data.disponibilidad.mensaje
@@ -793,7 +1430,13 @@
         updateSubmitAvailability();
       });
     }
+    if (ambitoOptions) {
+      ambitoOptions.addEventListener('change', updateSubmitAvailability);
+    }
     if (justificacionInput) justificacionInput.addEventListener('input', updateSubmitAvailability);
+    [correoPersonalInput, direccionInput, barrioInput, celularInput].forEach(function(input) {
+      if (input) input.addEventListener('input', updateSubmitAvailability);
+    });
     if (aceptarReglamentoInput) aceptarReglamentoInput.addEventListener('change', updateSubmitAvailability);
     if (signatureTextInput) signatureTextInput.addEventListener('input', updateTypedSignaturePreview);
     if (signatureStyleInput) signatureStyleInput.addEventListener('change', updateTypedSignaturePreview);
@@ -825,9 +1468,14 @@
     }
 
     submitButton.addEventListener('click', async function() {
-      if (!form.checkValidity() || !selectedScheduleKey) {
+      if (isSubmittingLoanRequest) {
+        submitButton.disabled = true;
+        return;
+      }
+      var missingSchedule = !isDeferredScheduleGroupRequest && !selectedScheduleKey;
+      if (!form.checkValidity() || missingSchedule) {
         form.classList.add('was-validated');
-        if (!selectedScheduleKey && horarioError) {
+        if (missingSchedule && horarioError) {
           horarioError.style.display = 'block';
         }
         return;
@@ -842,7 +1490,11 @@
       hideSignatureError();
 
       try {
-        window.MiLabSubmitLock.lock(submitButton, 'Enviando solicitud de prestamo...');
+        isSubmittingLoanRequest = true;
+        updateSubmitAvailability();
+        window.MiLabSubmitLock.lock(submitButton, 'Enviando solicitud de préstamo...');
+        var isClassRequest = tipoPrestamoInput && tipoPrestamoInput.value === 'clase';
+        var isGroupedMode = isClassRequest || isDeferredScheduleGroupRequest;
         var response = await fetch('/milab/prestamos/solicitudes/crear', {
           method: 'POST',
           headers: {
@@ -850,15 +1502,36 @@
             'X-CSRF-Token': <%- JSON.stringify(csrfToken || '') %>,
           },
           body: JSON.stringify({
-            equipoId: equipoIdInput.value,
+            equipoId: isGroupedMode ? selectedEquipmentIds[0] : equipoIdInput.value,
+            equipoIds: isGroupedMode ? selectedEquipmentIds : undefined,
+            inventarioComplementarioIds: isGroupedMode ? selectedComplementaryIds : undefined,
+            ualId: isGroupedMode ? solicitudUalId : undefined,
+            horarioSalaId: isClassRequest && horarioSalaIdInput ? horarioSalaIdInput.value : undefined,
+            solicitudAgrupada: isDeferredScheduleGroupRequest,
             fechaInicio: fechaInicioInput.value,
             fechaFin: fechaFinInput.value,
             tipo_prestamo: tipoPrestamoInput ? tipoPrestamoInput.value : 'libre',
+            ambito_prestamo: form.querySelector('input[name="ambito_prestamo"]:checked')?.value || '',
             categoria_practica: categoriaInput.value,
             justificacion: justificacionInput.value,
+            contacto_externo: isGroupedExternalRequest
+              ? {
+                  correo_personal: correoPersonalInput.value.trim(),
+                  direccion: direccionInput.value.trim(),
+                  barrio: barrioInput.value.trim(),
+                  celular: celularInput.value.trim(),
+                }
+              : undefined,
             firma_digital: signatureDataUrl,
+            acepta_reglamento: Boolean(aceptarReglamentoInput && aceptarReglamentoInput.checked),
           }),
         });
+
+        if (!response.headers.get('content-type')?.includes('application/json')) {
+          throw new Error(
+            'No se pudo validar la sesión o los permisos. Actualiza la página e inicia sesión nuevamente si es necesario.'
+          );
+        }
 
         var data = await response.json();
 
@@ -866,12 +1539,18 @@
           throw new Error(data.message || 'No fue posible registrar la solicitud.');
         }
 
-        window.location.href = '/milab/prestamos/mis-solicitudes?success=' + encodeURIComponent('Solicitud creada correctamente');
+        var successMessage = data.message || 'Solicitud creada correctamente';
+        if (data.codigo_reserva) {
+          successMessage += '. Código de reserva: ' + data.codigo_reserva;
+        }
+        window.location.href = '/milab/prestamos/mis-solicitudes?success=' + encodeURIComponent(successMessage);
       } catch (error) {
         statusElement.className = 'alert alert-danger';
         statusElement.textContent = error.message || 'No fue posible registrar la solicitud.';
       } finally {
         window.MiLabSubmitLock.release(submitButton);
+        isSubmittingLoanRequest = false;
+        updateSubmitAvailability();
       }
     });
 
@@ -879,7 +1558,7 @@
       submitButton.disabled = true;
       submitButton.textContent = 'Enviar solicitud';
       clearScheduleSelection();
-      if (tipoPrestamoInput) tipoPrestamoInput.value = 'libre';
+      if (tipoPrestamoInput) tipoPrestamoInput.value = tipoPrestamoInicial;
       if (aceptarReglamentoInput) aceptarReglamentoInput.checked = false;
       resetSignatureInputs();
       form.classList.remove('was-validated');
@@ -892,6 +1571,13 @@
 
     updateTypedSignaturePreview();
     updateSubmitAvailability();
+    filterClassItems();
+    if (shouldAutoOpenClassRequest && openClassRequestButton) {
+      openClassRequestButton.click();
+    }
+    if (shouldAutoOpenDeferredGroupRequest && openDeferredGroupButton) {
+      openDeferredGroupButton.click();
+    }
   })();
 </script>
 

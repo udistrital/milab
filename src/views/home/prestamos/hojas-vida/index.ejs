@@ -3,7 +3,7 @@
 <main class="container app-page-shell">
   <section class="app-page-header">
     <h1 class="app-page-title">Hojas de Vida y Mantenimientos</h1>
-    <p class="app-page-subtitle">Gestiona la informacion documental, tecnica e historica de los equipos del inventario.</p>
+    <p class="app-page-subtitle">Gestiona la información documental, técnica e histórica de los equipos del inventario.</p>
     <div class="d-flex gap-2 flex-wrap mt-3">
       <a
         href="/milab/inventarios/hojas-vida/dashboard"
@@ -38,7 +38,7 @@
         class="btn btn-outline-info btn-sm"
         data-testid="action-reporte-utilizacion"
       >
-        <i class="bi bi-graph-up"></i> Reporte de utilizacion
+        <i class="bi bi-graph-up"></i> Reporte de utilización
       </a>
     </div>
   </section>
@@ -60,19 +60,19 @@
     <div class="card-body">
       <form id="hv-search-form" class="row g-3 align-items-end">
         <div class="col-md-4">
-          <label for="hv-buscar" class="form-label">Busqueda general</label>
-          <input type="text" class="form-control" id="hv-buscar" name="buscar" placeholder="Codigo, nombre, marca, modelo..." />
+          <label for="hv-buscar" class="form-label">Búsqueda general</label>
+          <input type="text" class="form-control" id="hv-buscar" name="buscar" placeholder="Código, nombre, marca, modelo..." />
         </div>
         <div class="col-md-4">
-          <label for="hv-codigo-inventario" class="form-label">Codigo inventario</label>
+          <label for="hv-codigo-inventario" class="form-label">Código de inventario</label>
           <input type="text" class="form-control" id="hv-codigo-inventario" name="codigo_inventario" placeholder="Placa inventario" />
         </div>
         <div class="col-md-4">
-          <label for="hv-codigo-interno" class="form-label">Codigo interno</label>
-          <input type="text" class="form-control" id="hv-codigo-interno" name="codigo_interno" placeholder="Codigo equipo" />
+          <label for="hv-codigo-interno" class="form-label">Código interno</label>
+          <input type="text" class="form-control" id="hv-codigo-interno" name="codigo_interno" placeholder="Código de equipo" />
         </div>
         <div class="col-md-4">
-          <label for="hv-numero-serie" class="form-label">Numero de serie</label>
+          <label for="hv-numero-serie" class="form-label">Número de serie</label>
           <input type="text" class="form-control" id="hv-numero-serie" name="numero_serie" placeholder="Serie" />
         </div>
         <div class="col-md-4">
@@ -123,15 +123,15 @@
         <table id="hv-grid" class="table table-bordered table-striped app-table-compact js-data-grid" data-grid-page-length="25" data-grid-scroll-x="true">
           <thead class="text-light">
             <tr>
-              <th>Codigo inventario</th>
-              <th>Codigo interno</th>
-              <th>Numero serie</th>
+              <th>Código de inventario</th>
+              <th>Código interno</th>
+              <th>Número de serie</th>
               <th>Nombre</th>
               <th>Marca</th>
               <th>Modelo</th>
               <th>Estado HV</th>
               <th>Alerta mantenimiento</th>
-              <th>Prestamos</th>
+              <th>Préstamos</th>
               <th data-grid-filter="false" data-grid-orderable="false">Acciones</th>
             </tr>
           </thead>

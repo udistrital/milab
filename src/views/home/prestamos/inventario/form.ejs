@@ -87,15 +87,15 @@
         </div>
 
         <div class="col-md-6">
-          <label for="espacio_fisico" class="form-label">Espacio fisico</label>
+          <label for="espacio_fisico" class="form-label">Espacio físico</label>
           <input type="text" class="form-control" id="espacio_fisico" name="espacio_fisico" maxlength="100" value="<%= formItem.espacio_fisico || '' %>">
         </div>
 
         <div class="col-md-6">
-          <label for="disponible_prestamo" class="form-label">Disponible para prestamo</label>
+          <label for="disponible_prestamo" class="form-label">Disponible para préstamo</label>
           <select class="form-select" id="disponible_prestamo" name="disponible_prestamo">
             <option value="false" <%= formItem.disponible_prestamo ? '' : 'selected' %>>No</option>
-            <option value="true" <%= formItem.disponible_prestamo ? 'selected' : '' %>>Si</option>
+            <option value="true" <%= formItem.disponible_prestamo ? 'selected' : '' %>>Sí</option>
           </select>
         </div>
 

@@ -2,8 +2,8 @@
 
 <main class="container app-page-shell">
   <section class="app-page-header">
-    <h1 class="app-page-title">Solicitar practica</h1>
-    <p class="app-page-subtitle">Registra una reserva de practica indicando facultad, laboratorio, franja horaria y una sala disponible.</p>
+    <h1 class="app-page-title">Solicitar práctica</h1>
+    <p class="app-page-subtitle">Registra una reserva de práctica indicando facultad, laboratorio, franja horaria y una sala disponible.</p>
   </section>
 
   <div id="practicaAlerts">
@@ -30,7 +30,7 @@
           <select class="form-select" id="facultad" required>
             <option value="">Cargando facultades...</option>
           </select>
-          <div class="invalid-feedback">Selecciona una facultad valida.</div>
+          <div class="invalid-feedback">Selecciona una facultad válida.</div>
         </div>
 
         <div class="col-md-6">
@@ -38,39 +38,73 @@
           <select class="form-select" id="laboratorio" required disabled>
             <option value="">Selecciona primero una facultad...</option>
           </select>
-          <div class="invalid-feedback">Selecciona un laboratorio valido.</div>
+          <div class="invalid-feedback">Selecciona un laboratorio válido.</div>
         </div>
 
         <div class="col-md-6">
           <label for="fechaPractica" class="form-label">Fecha *</label>
           <input type="date" class="form-control" id="fechaPractica" required disabled>
-          <div class="invalid-feedback">Selecciona una fecha valida para la practica.</div>
+          <div class="form-text">Horarios disponibles desde hoy hasta el domingo de la próxima semana.</div>
+          <div class="invalid-feedback">Selecciona una fecha válida para la práctica.</div>
         </div>
 
         <div class="col-md-6">
-          <label for="tipoPractica" class="form-label">Tipo de practica *</label>
+          <label for="tipoPractica" class="form-label">Tipo de práctica *</label>
           <select class="form-select" id="tipoPractica" required>
             <% if (isDocente) { %>
-              <option value="">Selecciona una opcion...</option>
+              <option value="">Selecciona una opción...</option>
               <option value="libre">Libre</option>
               <option value="docente">Docente</option>
             <% } else { %>
               <option value="libre" selected>Libre</option>
             <% } %>
           </select>
-          <div class="invalid-feedback">Selecciona el tipo de practica.</div>
+          <div class="invalid-feedback">Selecciona el tipo de práctica.</div>
         </div>
 
         <div class="col-md-6">
-          <label for="categoriaPractica" class="form-label">Categoria *</label>
+          <label for="categoriaPractica" class="form-label">Categoría *</label>
           <select class="form-select" id="categoriaPractica" required>
-            <option value="">Selecciona una opcion...</option>
-            <option value="academica">Academica</option>
-            <option value="extension">Extension</option>
-            <option value="investigacion">Investigacion</option>
+            <option value="">Selecciona una opción...</option>
+            <option value="academica">Académica</option>
+            <option value="extension">Extensión</option>
+            <option value="investigacion">Investigación</option>
             <option value="otra">Otra</option>
           </select>
-          <div class="invalid-feedback">Selecciona la categoria de la practica.</div>
+          <div class="invalid-feedback">Selecciona la categoría de la práctica.</div>
+        </div>
+
+        <div class="col-12" id="solicitudLibreFields">
+          <div class="border rounded p-3">
+            <h5 class="mb-3">Solicitud de práctica libre</h5>
+            <div class="row g-3">
+              <div class="col-md-6">
+                <label for="modalidadSolicitudLibre" class="form-label">Modalidad *</label>
+                <select class="form-select" id="modalidadSolicitudLibre">
+                  <option value="">Selecciona una modalidad...</option>
+                  <option value="uno_a_uno">Uno a uno: un estudiante y un equipo</option>
+                  <option value="uno_a_varios">Uno a varios: un estudiante y varios equipos</option>
+                  <option value="varios_a_varios">Varios a varios: varios estudiantes y varios equipos</option>
+                </select>
+                <div class="form-text">Si el laboratorio tiene bancos, el laboratorista asignará uno al aprobar la solicitud.</div>
+              </div>
+              <div class="col-12 d-none" id="companerosPracticaGroup">
+                <label for="codigoCompaneroPractica" class="form-label">Código de cada compañero *</label>
+                <div class="input-group">
+                  <input type="text" class="form-control" id="codigoCompaneroPractica" inputmode="numeric" maxlength="20" autocomplete="off" placeholder="Código estudiantil">
+                  <button type="button" class="btn btn-outline-primary" id="btnAgregarCompaneroPractica">Consultar en OATI y agregar</button>
+                </div>
+                <div class="form-text">El sistema consulta los datos básicos de cada estudiante en OATI. No ingreses tu propio código.</div>
+                <div id="companerosPracticaList" class="list-group mt-2"></div>
+              </div>
+              <div class="col-12">
+                <label class="form-label">Equipos solicitados *</label>
+                <div class="form-text mb-2" id="equiposPracticaInfo">Selecciona un laboratorio para consultar sus equipos disponibles.</div>
+                <div id="equiposPracticaList" class="row g-2"></div>
+              </div>
+              <div class="col-12 small text-muted" id="bancoPracticaInfo"></div>
+            </div>
+          </div>
         </div>
 
         <div class="col-md-6">
@@ -79,17 +113,17 @@
             <option value="">Selecciona primero facultad y laboratorio...</option>
           </select>
           <div class="form-text" id="catalogoInfoText">
-            Para practicas docentes academicas puedes reutilizar una practica preconfigurada por el laboratorista.
+            Para prácticas docentes académicas puedes reutilizar una práctica preconfigurada por el laboratorista.
           </div>
         </div>
 
         <div class="col-md-6">
-          <label for="practicaCatalogo" class="form-label">Practica academica</label>
+          <label for="practicaCatalogo" class="form-label">Práctica académica</label>
           <select class="form-select" id="practicaCatalogo" disabled>
             <option value="">Selecciona una asignatura...</option>
           </select>
           <div class="form-text">
-            El catalogo se filtra por laboratorio y por la asignatura seleccionada.
+            El catálogo se filtra por laboratorio y por la asignatura seleccionada.
           </div>
         </div>
 
@@ -98,7 +132,7 @@
             <div class="card-body">
               <div class="d-flex justify-content-between align-items-start gap-3 flex-wrap mb-2">
                 <div>
-                  <h5 class="mb-1" id="practiceCatalogPreviewTitle">Practica configurada</h5>
+                  <h5 class="mb-1" id="practiceCatalogPreviewTitle">Práctica configurada</h5>
                   <div class="small text-muted" id="practiceCatalogPreviewMeta"></div>
                 </div>
               </div>
@@ -106,20 +140,20 @@
             </div>
           </div>
           <div class="form-text" id="practiceCatalogPreviewEmpty">
-            Cuando selecciones una practica configurada, aqui veras los insumos, equipos y documentos precargados.
+            Cuando selecciones una práctica configurada, aquí verás los insumos, equipos y documentos precargados.
           </div>
         </div>
 
         <div class="col-12">
           <label class="form-label">Horarios disponibles *</label>
           <div class="form-text mb-2" id="salaInfoText">
-            Selecciona facultad, laboratorio, fecha y tipo de practica para consultar las salas con horas disponibles.
+            Selecciona la facultad, el laboratorio, la fecha y el tipo de práctica para consultar las salas con horas disponibles.
           </div>
           <div id="salasContainer" class="d-none">
             <div id="listaSalas" class="d-grid gap-3"></div>
           </div>
           <div class="invalid-feedback d-block" id="salaSeleccionError" style="display: none;">
-            Debes seleccionar una sala y una hora valida para la practica.
+            Debes seleccionar una sala y una hora válida para la práctica.
           </div>
         </div>
 
@@ -130,7 +164,7 @@
         <input type="hidden" id="reservaId" value="<%= initialReservation ? initialReservation.id : '' %>">
 
         <div class="col-12">
-          <label for="justificacion" class="form-label">Justificacion *</label>
+          <label for="justificacion" class="form-label">Justificación *</label>
           <textarea
             class="form-control"
             id="justificacion"
@@ -138,16 +172,16 @@
             maxlength="2000"
             minlength="10"
             required
-            placeholder="Describe el objetivo de la practica."
+            placeholder="Describe el objetivo de la práctica."
           ></textarea>
-          <div class="invalid-feedback">La justificacion es obligatoria y debe tener al menos 10 caracteres.</div>
+          <div class="invalid-feedback">La justificación es obligatoria y debe tener al menos 10 caracteres.</div>
         </div>
 
         <div class="col-12">
           <label for="formatoArchivo" class="form-label">Formato institucional</label>
           <div class="input-group">
             <select class="form-select" id="formatoArchivo">
-              <option value="">No diligenciar formato fisico</option>
+              <option value="">No diligenciar formato físico</option>
               <option value="GL-PR-001-FR-001.pdf">GL-PR-001-FR-001.pdf</option>
               <option value="GL-PR-001-FR-002.pdf">GL-PR-001-FR-002.pdf</option>
               <option value="GL-PR-001-FR-004.pdf">GL-PR-001-FR-004.pdf</option>
@@ -159,7 +193,7 @@
             </button>
           </div>
           <div class="form-text" id="formatoArchivoInfo">
-            Si seleccionas un formato, el reglamento PDF de la reserva usara la plantilla institucional del legacy.
+            Si seleccionas un formato, el reglamento PDF de la reserva usará la plantilla institucional legacy.
           </div>
         </div>
 
@@ -168,13 +202,13 @@
             <div class="form-check">
               <input class="form-check-input" type="checkbox" id="aceptoReglamento" required>
               <label class="form-check-label" for="aceptoReglamento">
-                He leido y acepto los terminos del reglamento para la practica.
+                He leído y acepto los términos del reglamento para la práctica.
               </label>
               <div class="invalid-feedback">Debes aceptar el reglamento para continuar.</div>
             </div>
           </div>
 
-          <label class="form-label fw-semibold">Firma de aceptacion *</label>
+          <label class="form-label fw-semibold">Firma de aceptación *</label>
 
           <ul class="nav nav-tabs mb-3" id="practicaSignatureTabs" role="tablist">
             <li class="nav-item" role="presentation">
@@ -222,7 +256,7 @@
                 ></canvas>
               </div>
               <div class="d-flex justify-content-between mt-2">
-                <small class="text-muted">Firma con el cursor, lapiz o dedo.</small>
+                <small class="text-muted">Firma con el cursor, lápiz o dedo.</small>
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="btnLimpiarFirmaPractica">
                   Limpiar dibujo
                 </button>
@@ -243,7 +277,7 @@
                     class="form-control"
                     id="practicaSignatureText"
                     maxlength="255"
-                    placeholder="Escribe tu nombre aqui"
+                    placeholder="Escribe tu nombre aquí"
                     autocomplete="off"
                   >
                 </div>
@@ -270,13 +304,13 @@
           </div>
 
           <div class="invalid-feedback d-block" id="practicaFirmaError" style="display: none;">
-            La firma es obligatoria para procesar la practica.
+            La firma es obligatoria para procesar la práctica.
           </div>
         </div>
 
         <div class="col-12 d-flex justify-content-end gap-2">
           <a class="btn btn-outline-secondary" href="/milab/inicio">Cancelar</a>
-          <button class="btn btn-perso" id="practicaSubmitBtn" type="submit" data-submit-lock="true">Registrar practica</button>
+          <button class="btn btn-perso" id="practicaSubmitBtn" type="submit" data-submit-lock="true">Registrar práctica</button>
         </div>
       </form>
     </div>
@@ -297,7 +331,7 @@
             <input type="text" class="form-control" id="pdf_fecha" maxlength="10">
           </div>
           <div class="col-md-4">
-            <label class="form-label" for="pdf_cod_equipo">Codigo equipo</label>
+            <label class="form-label" for="pdf_cod_equipo">Código de equipo</label>
             <input type="text" class="form-control" id="pdf_cod_equipo" maxlength="50">
           </div>
           <div class="col-md-4">
@@ -358,6 +392,8 @@
 <script nonce="<%= cspNonce %>">
   (function() {
     var form = document.getElementById('practicaForm');
+    var selectedFacultad = <%- JSON.stringify(selectedFacultad || '') %>;
+    var selectedLaboratorio = <%- JSON.stringify(selectedLaboratorio || '') %>;
     var alertsContainer = document.getElementById('practicaAlerts');
     var facultadSelect = document.getElementById('facultad');
     var laboratorioSelect = document.getElementById('laboratorio');
@@ -366,6 +402,14 @@
     var fechaInicioInput = document.getElementById('fechaInicio');
     var fechaFinInput = document.getElementById('fechaFin');
     var modalidadLibreInput = document.getElementById('modalidadLibre');
+    var modalidadSolicitudLibreInput = document.getElementById('modalidadSolicitudLibre');
+    var codigoCompaneroInput = document.getElementById('codigoCompaneroPractica');
+    var companerosPracticaList = document.getElementById('companerosPracticaList');
+    var equiposPracticaList = document.getElementById('equiposPracticaList');
+    var equiposPracticaInfo = document.getElementById('equiposPracticaInfo');
+    var bancoPracticaInfo = document.getElementById('bancoPracticaInfo');
+    var solicitudLibreFields = document.getElementById('solicitudLibreFields');
+    var companerosPracticaGroup = document.getElementById('companerosPracticaGroup');
     var reservaIdInput = document.getElementById('reservaId');
         var salaInfoText = document.getElementById('salaInfoText');
     var salasContainer = document.getElementById('salasContainer');
@@ -404,7 +448,26 @@
     var initialReservation = <%- JSON.stringify(initialReservation || null) %>;
     var isEditMode = Boolean(initialReservation && initialReservation.id);
     var academicCatalogItems = [];
+    var companerosPractica = [];
+    var resourcesRequestId = 0;
     var lastAutoJustification = '';
+
+    function formatDateInput(date) {
+      return [
+        date.getFullYear(),
+        String(date.getMonth() + 1).padStart(2, '0'),
+        String(date.getDate()).padStart(2, '0'),
+      ].join('-');
+    }
+
+    function getFreePracticeDateRangeForPicker() {
+      var today = new Date();
+      var monday = new Date(today);
+      monday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
+      var nextWeekEnd = new Date(monday);
+      nextWeekEnd.setDate(monday.getDate() + 13);
+      return { min: formatDateInput(today), max: formatDateInput(nextWeekEnd) };
+    }
 
     if (!form || !alertsContainer || !facultadSelect || !laboratorioSelect || !salaIdInput || !fechaInput || !salaInfoText || !submitButton) return;
 
@@ -417,7 +480,7 @@
         tipoPracticaSelect.disabled = true;
         tipoPracticaSelect.value = 'docente';
       }
-      salaInfoText.textContent = 'Modo correccion: actualiza el formato y reenvía la practica para aprobacion.';
+      salaInfoText.textContent = 'Modo corrección: actualiza el formato y reenvía la práctica para aprobación.';
       if (salasContainer) salasContainer.classList.add('d-none');
     }
 
@@ -467,7 +530,7 @@
         practicaCatalogSelect.disabled = true;
       }
       if (catalogInfoText) {
-        catalogInfoText.textContent = message || 'Selecciona una practica docente academica para habilitar el catalogo.';
+        catalogInfoText.textContent = message || 'Selecciona una práctica docente académica para habilitar el catálogo.';
       }
       if (practiceCatalogPreviewCard) practiceCatalogPreviewCard.classList.add('d-none');
       if (practiceCatalogPreviewBody) practiceCatalogPreviewBody.innerHTML = '';
@@ -501,17 +564,17 @@
       var html = '';
 
       if (config.duracion) {
-        html += '<div class="mb-2"><span class="fw-semibold">Duracion:</span> ' + escapeHtml(config.duracion) + ' minuto(s)</div>';
+        html += '<div class="mb-2"><span class="fw-semibold">Duración:</span> ' + escapeHtml(config.duracion) + ' minuto(s)</div>';
       }
       if (selectedPractice.descripcion) {
-        html += '<div class="mb-2"><span class="fw-semibold">Descripcion:</span> ' + escapeHtml(selectedPractice.descripcion) + '</div>';
+        html += '<div class="mb-2"><span class="fw-semibold">Descripción:</span> ' + escapeHtml(selectedPractice.descripcion) + '</div>';
       }
       html += renderPreviewList('Insumos', config.insumos || []);
       html += renderPreviewList('Equipos', config.equipos || []);
       html += renderPreviewList('Competencias', config.competencias || []);
-      html += renderPreviewList('Guias', config.guias_trabajo || []);
+      html += renderPreviewList('Guías', config.guias_trabajo || []);
       html += renderPreviewList('Seguridad', config.recomendaciones_seguridad || []);
-      html += renderPreviewList('Evaluacion', config.parametros_evaluacion || []);
+      html += renderPreviewList('Evaluación', config.parametros_evaluacion || []);
       if (documents.length) {
         html += '<div class="mb-2"><div class="fw-semibold">Documentos</div><div>';
         html += documents.map(function(item) {
@@ -523,7 +586,7 @@
       }
 
       if (practiceCatalogPreviewCard) practiceCatalogPreviewCard.classList.remove('d-none');
-      if (practiceCatalogPreviewTitle) practiceCatalogPreviewTitle.textContent = selectedPractice.nombre || 'Practica configurada';
+      if (practiceCatalogPreviewTitle) practiceCatalogPreviewTitle.textContent = selectedPractice.nombre || 'Práctica configurada';
       if (practiceCatalogPreviewMeta) {
         practiceCatalogPreviewMeta.textContent = [
           selectedSubject ? (selectedSubject.codigo + ' - ' + selectedSubject.nombre) : '',
@@ -531,7 +594,7 @@
         ].filter(Boolean).join(' | ');
       }
       if (practiceCatalogPreviewBody) {
-        practiceCatalogPreviewBody.innerHTML = html || '<span class="text-muted">La practica no tiene datos precargados adicionales.</span>';
+        practiceCatalogPreviewBody.innerHTML = html || '<span class="text-muted">La práctica no tiene datos precargados adicionales.</span>';
       }
       if (practiceCatalogPreviewEmpty) practiceCatalogPreviewEmpty.classList.add('d-none');
     }
@@ -543,7 +606,7 @@
       if (!justificacion || !selectedPractice || !selectedSubject) return;
 
       var nextValue =
-        'Desarrollo de la practica "' +
+        'Desarrollo de la práctica "' +
         selectedPractice.nombre +
         '" para la asignatura "' +
         selectedSubject.nombre +
@@ -567,7 +630,7 @@
       });
 
       if (practicaCatalogSelect) {
-        practicaCatalogSelect.innerHTML = '<option value="">Selecciona una practica...</option>';
+        practicaCatalogSelect.innerHTML = '<option value="">Selecciona una práctica...</option>';
         filteredPractices.forEach(function(item) {
           var option = document.createElement('option');
           option.value = item.id;
@@ -579,8 +642,8 @@
 
       if (catalogInfoText) {
         catalogInfoText.textContent = filteredPractices.length
-          ? 'Selecciona la practica configurada que se diligenciara con esta reserva.'
-          : 'No hay practicas activas para la asignatura seleccionada en este laboratorio.';
+          ? 'Selecciona la práctica configurada que se diligenciará con esta reserva.'
+          : 'No hay prácticas activas para la asignatura seleccionada en este laboratorio.';
       }
 
       renderAcademicCatalogPreview();
@@ -589,18 +652,18 @@
 
     async function loadAcademicCatalog() {
       if (!isAcademicCatalogRequired()) {
-        resetAcademicCatalog('El catalogo solo aplica para practicas docentes academicas.');
+        resetAcademicCatalog('El catálogo solo aplica para prácticas docentes académicas.');
         updateSubmitAvailability();
         return;
       }
 
       if (!facultadSelect.value || !laboratorioSelect.value) {
-        resetAcademicCatalog('Selecciona facultad y laboratorio para cargar el catalogo academico.');
+        resetAcademicCatalog('Selecciona la facultad y el laboratorio para cargar el catálogo académico.');
         updateSubmitAvailability();
         return;
       }
 
-      resetAcademicCatalog('Cargando practicas configuradas...');
+      resetAcademicCatalog('Cargando prácticas configuradas...');
 
       try {
         var params = new URLSearchParams({
@@ -611,7 +674,7 @@
         var data = await response.json();
 
         if (!data.success || !Array.isArray(data.practicas) || !data.practicas.length) {
-          resetAcademicCatalog('No hay practicas academicas configuradas para este laboratorio.');
+          resetAcademicCatalog('No hay prácticas académicas configuradas para este laboratorio.');
           updateSubmitAvailability();
           return;
         }
@@ -642,7 +705,7 @@
         }
 
         if (catalogInfoText) {
-          catalogInfoText.textContent = 'Selecciona primero la asignatura y luego la practica configurada.';
+          catalogInfoText.textContent = 'Selecciona primero la asignatura y luego la práctica configurada.';
         }
 
         if (initialReservation && initialReservation.asignatura_codigo && !asignaturaCatalogSelect.value) {
@@ -655,7 +718,7 @@
         renderAcademicCatalogPreview();
         applyCatalogPracticeToJustification();
       } catch (error) {
-        resetAcademicCatalog('No fue posible cargar el catalogo academico.');
+        resetAcademicCatalog('No fue posible cargar el catálogo académico.');
       }
 
       updateSubmitAvailability();
@@ -686,26 +749,26 @@
       var map = {
         'GL-PR-001-FR-012.pdf': null,
         'GL-PR-001-FR-002.pdf': [
-          { key: 'nombre_practica', label: 'Nombre de la practica', col: 12 },
+          { key: 'nombre_practica', label: 'Nombre de la práctica', col: 12 },
           { key: 'asignatura', label: 'Asignatura', col: 6 },
           { key: 'docente', label: 'Docente', col: 6 },
           { key: 'monitor', label: 'Monitor', col: 6 },
           { key: 'numero_grupos', label: 'N. de grupos', col: 6 },
           { key: 'fecha_solicitud', label: 'Fecha de solicitud', col: 6 },
           { key: 'hora_solicitud', label: 'Hora de solicitud', col: 6 },
-          { key: 'fecha_practica', label: 'Fecha de practica', col: 6 },
-          { key: 'hora_practica', label: 'Hora de practica', col: 6 },
+          { key: 'fecha_practica', label: 'Fecha de práctica', col: 6 },
+          { key: 'hora_practica', label: 'Hora de práctica', col: 6 },
           { key: 'observaciones', label: 'Observaciones', col: 12, textarea: true }
         ],
         'GL-PR-001-FR-001.pdf': [
-          { key: 'tipo_practica_text', label: 'Tipo de practica', col: 12 },
+          { key: 'tipo_practica_text', label: 'Tipo de práctica', col: 12 },
           { key: 'nombre', label: 'Nombre', col: 6 },
-          { key: 'codigo', label: 'Codigo/Cedula', col: 6 },
-          { key: 'titulo_practica', label: 'Titulo de la practica', col: 8 },
-          { key: 'codigo_grupo', label: 'Codigo de grupo', col: 4 },
-          { key: 'dia', label: 'Dia (DD)', col: 2 },
+          { key: 'codigo', label: 'Código/Cédula', col: 6 },
+          { key: 'titulo_practica', label: 'Título de la práctica', col: 8 },
+          { key: 'codigo_grupo', label: 'Código de grupo', col: 4 },
+          { key: 'dia', label: 'Día (DD)', col: 2 },
           { key: 'mes', label: 'Mes (MM)', col: 2 },
-          { key: 'ano', label: 'Ano (AAAA)', col: 2 },
+          { key: 'ano', label: 'Año (AAAA)', col: 2 },
           { key: 'hora_solicitud', label: 'Hora solicitud', col: 6 },
           { key: 'dependencia', label: 'Dependencia/Lugar', col: 6 },
           { key: 'consecutivo', label: 'Consecutivo', col: 6 },
@@ -719,14 +782,14 @@
           { key: 'consecutivo', label: 'Consecutivo', col: 6 },
           { key: 'motivo', label: 'Motivo', col: 6 },
           { key: 'destino', label: 'Destino de los equipos', col: 6 },
-          { key: 'lugar', label: 'Lugar donde reposaran', col: 12 },
+          { key: 'lugar', label: 'Lugar donde reposarán', col: 12 },
           { key: 'responsable_nombre', label: 'Responsable - Nombre', col: 6 },
-          { key: 'responsable_cedula', label: 'Responsable - Cedula', col: 6 },
-          { key: 'responsable_empresa', label: 'Empresa/Institucion', col: 6 },
+          { key: 'responsable_cedula', label: 'Responsable - Cédula', col: 6 },
+          { key: 'responsable_empresa', label: 'Empresa/Institución', col: 6 },
           { key: 'responsable_cargo', label: 'Cargo', col: 6 }
         ],
         'GL-PR-001-FR-004.pdf': [
-          { key: 'nombre_practica', label: 'Nombre de la practica', col: 12 },
+          { key: 'nombre_practica', label: 'Nombre de la práctica', col: 12 },
           { key: 'docente', label: 'Docente', col: 6 },
           { key: 'asignatura', label: 'Asignatura', col: 6 },
           { key: 'monitor', label: 'Monitor', col: 6 },
@@ -745,9 +808,9 @@
       var html = '<div class="row g-3 mt-1">';
       fields.forEach(function(field) {
         if (field.key === 'tipo_practica_text') {
-          html += '<div class="col-md-' + field.col + '"><label class="form-label">' + field.label + '</label><select class="form-select" data-key="' + field.key + '"><option value="">Seleccione...</option><option value="Academico">Academico</option><option value="Investigacion">Investigacion</option><option value="Extension">Extension</option><option value="Servicios">Servicios</option><option value="Otros">Otros</option></select></div>';
+          html += '<div class="col-md-' + field.col + '"><label class="form-label">' + field.label + '</label><select class="form-select" data-key="' + field.key + '"><option value="">Seleccione...</option><option value="Academico">Académico</option><option value="Investigacion">Investigación</option><option value="Extension">Extensión</option><option value="Servicios">Servicios</option><option value="Otros">Otros</option></select></div>';
         } else if (field.key === 'motivo') {
-          html += '<div class="col-md-' + field.col + '"><label class="form-label">' + field.label + '</label><select class="form-select" data-key="' + field.key + '"><option value="">Seleccione...</option><option value="practica">Practica academica</option><option value="mantenimiento">Mantenimiento</option><option value="investigacion">Investigacion</option><option value="prestamo">Prestamo</option><option value="garantia">Garantia</option><option value="otro">Otro</option></select></div>';
+          html += '<div class="col-md-' + field.col + '"><label class="form-label">' + field.label + '</label><select class="form-select" data-key="' + field.key + '"><option value="">Seleccione...</option><option value="practica">Práctica académica</option><option value="mantenimiento">Mantenimiento</option><option value="investigacion">Investigación</option><option value="prestamo">Préstamo</option><option value="garantia">Garantía</option><option value="otro">Otro</option></select></div>';
         } else if (field.textarea) {
           html += '<div class="col-md-' + field.col + '"><label class="form-label">' + field.label + '</label><textarea class="form-control" maxlength="2000" data-key="' + field.key + '"></textarea></div>';
         } else {
@@ -757,13 +820,13 @@
       html += '</div>';
 
       if (file === 'GL-PR-001-FR-002.pdf') {
-        html += '<div class="mt-3"><div class="d-flex justify-content-between align-items-center"><div class="fw-semibold">Materiales / Reactivos / Concentracion / Cantidad</div><button type="button" class="btn btn-outline-secondary btn-sm" id="btnAddFilaFR002">Agregar fila</button></div><div class="mt-2" id="fr002Rows"></div></div>';
+        html += '<div class="mt-3"><div class="d-flex justify-content-between align-items-center"><div class="fw-semibold">Materiales / Reactivos / Concentración / Cantidad</div><button type="button" class="btn btn-outline-secondary btn-sm" id="btnAddFilaFR002">Agregar fila</button></div><div class="mt-2" id="fr002Rows"></div></div>';
       } else if (file === 'GL-PR-001-FR-001.pdf') {
-        html += '<div class="mt-3"><div class="d-flex justify-content-between align-items-center"><div class="fw-semibold">Cant / Descripcion / Interno / Entrega</div><button type="button" class="btn btn-outline-secondary btn-sm" id="btnAddFilaFR001">Agregar fila</button></div><div class="mt-2" id="fr001Rows"></div></div>';
+        html += '<div class="mt-3"><div class="d-flex justify-content-between align-items-center"><div class="fw-semibold">Cant. / Descripción / Interno / Entrega</div><button type="button" class="btn btn-outline-secondary btn-sm" id="btnAddFilaFR001">Agregar fila</button></div><div class="mt-2" id="fr001Rows"></div></div>';
       } else if (file === 'GL-PR-001-FR-004.pdf') {
-        html += '<div class="mt-3"><div class="d-flex justify-content-between align-items-center"><div class="fw-semibold">Descripcion y Grupos 1-15</div><button type="button" class="btn btn-outline-secondary btn-sm" id="btnAddFilaFR004">Agregar fila</button></div><div class="mt-2" id="fr004Rows"></div></div>';
+        html += '<div class="mt-3"><div class="d-flex justify-content-between align-items-center"><div class="fw-semibold">Descripción y grupos 1-15</div><button type="button" class="btn btn-outline-secondary btn-sm" id="btnAddFilaFR004">Agregar fila</button></div><div class="mt-2" id="fr004Rows"></div></div>';
       } else if (file === 'GL-PR-001-FR-006.pdf') {
-        html += '<div class="mt-3"><div class="d-flex justify-content-between align-items-center"><div class="fw-semibold">Elementos (Descripcion / Placa / F.Salida / F.Devol / Precio)</div><button type="button" class="btn btn-outline-secondary btn-sm" id="btnAddFilaFR006Elem">Agregar fila</button></div><div class="mt-2" id="fr006ElemRows"></div></div><div class="mt-3"><div class="d-flex justify-content-between align-items-center"><div class="fw-semibold">Usuarios (Nombre / Codigo / Cedula / Celular)</div><button type="button" class="btn btn-outline-secondary btn-sm" id="btnAddFilaFR006Usr">Agregar fila</button></div><div class="mt-2" id="fr006UsrRows"></div></div>';
+        html += '<div class="mt-3"><div class="d-flex justify-content-between align-items-center"><div class="fw-semibold">Elementos (descripción / placa / fecha de salida / fecha de devolución / precio)</div><button type="button" class="btn btn-outline-secondary btn-sm" id="btnAddFilaFR006Elem">Agregar fila</button></div><div class="mt-2" id="fr006ElemRows"></div></div><div class="mt-3"><div class="d-flex justify-content-between align-items-center"><div class="fw-semibold">Usuarios (nombre / código / cédula / celular)</div><button type="button" class="btn btn-outline-secondary btn-sm" id="btnAddFilaFR006Usr">Agregar fila</button></div><div class="mt-2" id="fr006UsrRows"></div></div>';
       }
 
       extraContainer.innerHTML = html;
@@ -776,7 +839,7 @@
           if (!fr002Rows || count >= 20) return;
           var row = document.createElement('div');
           row.className = 'row g-2 align-items-end fr002-row';
-          row.innerHTML = '<div class="col-md-5"><label class="form-label">Materiales y equipos</label><input type="text" class="form-control" maxlength="2000" data-key="materiales"></div><div class="col-md-3"><label class="form-label">Reactivos</label><input type="text" class="form-control" maxlength="2000" data-key="reactivos"></div><div class="col-md-2"><label class="form-label">Concentracion</label><input type="text" class="form-control" maxlength="2000" data-key="concentracion"></div><div class="col-md-2"><label class="form-label">Cantidad</label><input type="text" class="form-control" maxlength="50" data-key="cantidad"></div>';
+          row.innerHTML = '<div class="col-md-5"><label class="form-label">Materiales y equipos</label><input type="text" class="form-control" maxlength="2000" data-key="materiales"></div><div class="col-md-3"><label class="form-label">Reactivos</label><input type="text" class="form-control" maxlength="2000" data-key="reactivos"></div><div class="col-md-2"><label class="form-label">Concentración</label><input type="text" class="form-control" maxlength="2000" data-key="concentracion"></div><div class="col-md-2"><label class="form-label">Cantidad</label><input type="text" class="form-control" maxlength="50" data-key="cantidad"></div>';
           fr002Rows.appendChild(row);
         };
         if (fr002Btn) fr002Btn.addEventListener('click', addFr002Row);
@@ -789,7 +852,7 @@
           if (!fr001Rows || count >= 18) return;
           var row = document.createElement('div');
           row.className = 'row g-2 align-items-end fr001-row';
-          row.innerHTML = '<div class="col-md-2"><label class="form-label">Cant</label><input type="text" class="form-control" maxlength="50" data-key="cant"></div><div class="col-md-6"><label class="form-label">Descripcion</label><input type="text" class="form-control" maxlength="2000" data-key="desc"></div><div class="col-md-2"><label class="form-label">Interno</label><input type="text" class="form-control" maxlength="255" data-key="interno"></div><div class="col-md-2"><label class="form-label">Entrega</label><input type="text" class="form-control" maxlength="255" data-key="entrega"></div>';
+          row.innerHTML = '<div class="col-md-2"><label class="form-label">Cant.</label><input type="text" class="form-control" maxlength="50" data-key="cant"></div><div class="col-md-6"><label class="form-label">Descripción</label><input type="text" class="form-control" maxlength="2000" data-key="desc"></div><div class="col-md-2"><label class="form-label">Interno</label><input type="text" class="form-control" maxlength="255" data-key="interno"></div><div class="col-md-2"><label class="form-label">Entrega</label><input type="text" class="form-control" maxlength="255" data-key="entrega"></div>';
           fr001Rows.appendChild(row);
         };
         if (fr001Btn) fr001Btn.addEventListener('click', addFr001Row);
@@ -802,7 +865,7 @@
           if (!fr004Rows || count >= 21) return;
           var row = document.createElement('div');
           row.className = 'row g-2 align-items-end fr004-row';
-          var inner = '<div class="col-md-4"><label class="form-label">Descripcion</label><input type="text" class="form-control" maxlength="2000" data-key="desc"></div>';
+          var inner = '<div class="col-md-4"><label class="form-label">Descripción</label><input type="text" class="form-control" maxlength="2000" data-key="desc"></div>';
           for (var i = 1; i <= 15; i += 1) {
             inner += '<div class="col-md-1"><label class="form-label">G' + i + '</label><input type="text" class="form-control" maxlength="50" data-key="g' + i + '"></div>';
           }
@@ -819,7 +882,7 @@
           if (!fr006ElemRows || count >= 4) return;
           var row = document.createElement('div');
           row.className = 'row g-2 align-items-end fr006-elem-row';
-          row.innerHTML = '<div class="col-md-4"><label class="form-label">Descripcion</label><input type="text" class="form-control" maxlength="2000" data-key="desc"></div><div class="col-md-2"><label class="form-label">Placa</label><input type="text" class="form-control" maxlength="100" data-key="placa"></div><div class="col-md-2"><label class="form-label">F. Salida</label><input type="text" class="form-control" maxlength="10" data-key="fSalida"></div><div class="col-md-2"><label class="form-label">F. Devol</label><input type="text" class="form-control" maxlength="10" data-key="fDevol"></div><div class="col-md-2"><label class="form-label">Precio</label><input type="text" class="form-control" maxlength="50" data-key="precio"></div>';
+          row.innerHTML = '<div class="col-md-4"><label class="form-label">Descripción</label><input type="text" class="form-control" maxlength="2000" data-key="desc"></div><div class="col-md-2"><label class="form-label">Placa</label><input type="text" class="form-control" maxlength="100" data-key="placa"></div><div class="col-md-2"><label class="form-label">F. salida</label><input type="text" class="form-control" maxlength="10" data-key="fSalida"></div><div class="col-md-2"><label class="form-label">F. devolución</label><input type="text" class="form-control" maxlength="10" data-key="fDevol"></div><div class="col-md-2"><label class="form-label">Precio</label><input type="text" class="form-control" maxlength="50" data-key="precio"></div>';
           fr006ElemRows.appendChild(row);
         };
         if (fr006ElemBtn) fr006ElemBtn.addEventListener('click', addFr006ElemRow);
@@ -832,7 +895,7 @@
           if (!fr006UsrRows || count >= 5) return;
           var row = document.createElement('div');
           row.className = 'row g-2 align-items-end fr006-usr-row';
-          row.innerHTML = '<div class="col-md-6"><label class="form-label">Nombre</label><input type="text" class="form-control" maxlength="200" data-key="uNom"></div><div class="col-md-2"><label class="form-label">Codigo</label><input type="text" class="form-control" maxlength="19" data-key="uCod"></div><div class="col-md-2"><label class="form-label">Cedula</label><input type="text" class="form-control" maxlength="50" data-key="uCed"></div><div class="col-md-2"><label class="form-label">Celular</label><input type="text" class="form-control" maxlength="20" data-key="uCel"></div>';
+          row.innerHTML = '<div class="col-md-6"><label class="form-label">Nombre</label><input type="text" class="form-control" maxlength="200" data-key="uNom"></div><div class="col-md-2"><label class="form-label">Código</label><input type="text" class="form-control" maxlength="19" data-key="uCod"></div><div class="col-md-2"><label class="form-label">Cédula</label><input type="text" class="form-control" maxlength="50" data-key="uCed"></div><div class="col-md-2"><label class="form-label">Celular</label><input type="text" class="form-control" maxlength="20" data-key="uCel"></div>';
           fr006UsrRows.appendChild(row);
         };
         if (fr006UsrBtn) fr006UsrBtn.addEventListener('click', addFr006UsrRow);
@@ -1044,6 +1107,21 @@
       var hasJustificacion = Boolean(document.getElementById('justificacion').value.trim().length >= 10);
       var hasReglamento = Boolean(aceptarReglamentoInput && aceptarReglamentoInput.checked);
       var hasFirma = Boolean(getSignatureDataUrl());
+      var isFreePractice = document.getElementById('tipoPractica').value === 'libre';
+      var modalidadSolicitud = modalidadSolicitudLibreInput
+        ? modalidadSolicitudLibreInput.value
+        : '';
+      var selectedEquipmentCount = equiposPracticaList
+        ? equiposPracticaList.querySelectorAll('input[name="equipoPractica"]:checked').length
+        : 0;
+      var validEquipmentCount = modalidadSolicitud === 'uno_a_uno'
+        ? selectedEquipmentCount === 1
+        : selectedEquipmentCount >= 2;
+      var validFreePracticeRequest = !isFreePractice || Boolean(
+        modalidadSolicitud &&
+        validEquipmentCount &&
+        (modalidadSolicitud !== 'varios_a_varios' || companerosPractica.length > 0)
+      );
       var hasAcademicCatalog = !isAcademicCatalogRequired() || Boolean(
         asignaturaCatalogSelect &&
         asignaturaCatalogSelect.value &&
@@ -1059,11 +1137,140 @@
         hasTipo &&
         hasCategoria &&
         hasSala &&
+        validFreePracticeRequest &&
         hasJustificacion &&
         hasAcademicCatalog &&
         hasReglamento &&
         hasFirma
       );
+    }
+
+    function renderCompanerosPractica() {
+      if (!companerosPracticaList) return;
+      companerosPracticaList.replaceChildren();
+      companerosPractica.forEach(function(student) {
+        var item = document.createElement('div');
+        item.className = 'list-group-item d-flex justify-content-between align-items-center';
+        var description = document.createElement('span');
+        description.textContent = student.nombre + ' (' + student.codigo + ')';
+        var removeButton = document.createElement('button');
+        removeButton.type = 'button';
+        removeButton.className = 'btn btn-sm btn-outline-danger';
+        removeButton.textContent = 'Quitar';
+        removeButton.addEventListener('click', function() {
+          companerosPractica = companerosPractica.filter(function(current) {
+            return current.codigo !== student.codigo;
+          });
+          renderCompanerosPractica();
+          loadSalasDisponibles();
+          updateSubmitAvailability();
+        });
+        item.append(description, removeButton);
+        companerosPracticaList.appendChild(item);
+      });
+    }
+
+    async function addCompaneroPractica() {
+      var codigo = String(codigoCompaneroInput && codigoCompaneroInput.value || '').trim();
+      if (!/^\d+$/.test(codigo)) {
+        showAlert('warning', 'Ingresa un código estudiantil numérico válido.');
+        return;
+      }
+      if (companerosPractica.some(function(student) { return student.codigo === codigo; })) {
+        showAlert('warning', 'Ese estudiante ya está agregado a la solicitud.');
+        return;
+      }
+
+      var button = document.getElementById('btnAgregarCompaneroPractica');
+      button.disabled = true;
+      button.textContent = 'Consultando...';
+      try {
+        var response = await fetch(
+          '/milab/prestamos/practicas/api/estudiantes/' + encodeURIComponent(codigo)
+        );
+        var data = await response.json();
+        if (!response.ok || !data.success || !data.estudiante) {
+          throw new Error(data.message || 'No se encontro el estudiante en OATI.');
+        }
+        companerosPractica.push(data.estudiante);
+        renderCompanerosPractica();
+        codigoCompaneroInput.value = '';
+        loadSalasDisponibles();
+        updateSubmitAvailability();
+      } catch (error) {
+        showAlert('warning', error.message || 'No fue posible consultar el código en OATI.');
+      } finally {
+        button.disabled = false;
+        button.textContent = 'Consultar en OATI y agregar';
+      }
+    }
+
+    async function loadPracticeResources() {
+      if (!facultadSelect.value || !laboratorioSelect.value || !equiposPracticaList) return;
+      var requestId = ++resourcesRequestId;
+      equiposPracticaInfo.textContent = 'Consultando equipos del laboratorio...';
+      equiposPracticaList.replaceChildren();
+      bancoPracticaInfo.textContent = '';
+      try {
+        var params = new URLSearchParams({
+          facultad: facultadSelect.value,
+          laboratorio: laboratorioSelect.value,
+        });
+        var response = await fetch('/milab/prestamos/practicas/api/recursos?' + params.toString());
+        var data = await response.json();
+        if (requestId !== resourcesRequestId) return;
+        if (!response.ok || !data.success) {
+          throw new Error(data.message || 'No fue posible consultar los equipos del laboratorio.');
+        }
+        if (!Array.isArray(data.equipos) || !data.equipos.length) {
+          equiposPracticaInfo.textContent = 'Este laboratorio no tiene equipos disponibles para solicitar.';
+        } else {
+          equiposPracticaInfo.textContent = 'Selecciona uno o varios equipos para la práctica.';
+          data.equipos.forEach(function(equipment, index) {
+            var column = document.createElement('div');
+            column.className = 'col-md-6';
+            var label = document.createElement('label');
+            label.className = 'form-check border rounded p-2 ps-5 h-100';
+            var checkbox = document.createElement('input');
+            checkbox.className = 'form-check-input';
+            checkbox.type = 'checkbox';
+            checkbox.name = 'equipoPractica';
+            checkbox.value = equipment.tipo + ':' + equipment.id;
+            checkbox.dataset.tipo = equipment.tipo;
+            checkbox.dataset.id = equipment.id;
+            checkbox.dataset.codigo = equipment.codigo || '';
+            checkbox.dataset.nombre = equipment.nombre || '';
+            checkbox.id = 'equipoPractica' + index;
+            checkbox.addEventListener('change', updateSubmitAvailability);
+            var title = document.createElement('span');
+            title.className = 'fw-semibold';
+            title.textContent = equipment.nombre;
+            var detail = document.createElement('small');
+            detail.className = 'd-block text-muted';
+            detail.textContent = [equipment.codigo, equipment.tipo === 'complementario' ? 'Complementario' : 'Oficial']
+              .filter(Boolean)
+              .join(' · ');
+            label.htmlFor = checkbox.id;
+            label.append(checkbox, title, detail);
+            column.appendChild(label);
+            equiposPracticaList.appendChild(column);
+          });
+        }
+        if (data.bancos && data.bancos.tiene_bancos) {
+          bancoPracticaInfo.textContent =
+            'El laboratorista asignará el banco al aprobar. Este laboratorio cuenta con ' +
+            data.bancos.cantidad_bancos + ' banco(s), ' +
+            data.bancos.capacidad_por_banco + ' puesto(s) por banco.';
+        } else {
+          bancoPracticaInfo.textContent =
+            'Este laboratorio no tiene bancos configurados; puedes solicitar sin asignación de banco.';
+        }
+        updateSubmitAvailability();
+      } catch (error) {
+        if (requestId !== resourcesRequestId) return;
+        equiposPracticaInfo.textContent =
+          error.message || 'No fue posible consultar los equipos del laboratorio.';
+      }
     }
 
     async function loadFacultades() {
@@ -1149,7 +1356,7 @@
         salasContainer.classList.remove('d-none');
       }
       salaInfoText.textContent =
-        'Selecciona facultad, laboratorio, fecha y tipo de practica para consultar las salas con horas disponibles.';
+        'Selecciona la facultad, el laboratorio, la fecha y el tipo de práctica para consultar las salas con horas disponibles.';
     }
 
     function canLoadSalas() {
@@ -1165,7 +1372,7 @@
       if (!formatoArchivoSelect || !formatoArchivoInfo) return;
       if (!formatoArchivoSelect.value) {
         formatoArchivoInfo.textContent =
-          'Si seleccionas un formato, el reglamento PDF de la reserva usara la plantilla institucional del legacy.';
+          'Si seleccionas un formato, el reglamento PDF de la reserva usará la plantilla institucional del legacy.';
         return;
       }
 
@@ -1177,7 +1384,7 @@
 
     async function loadSalasDisponibles() {
       if (!canLoadSalas()) {
-        resetSalas('Completa primero facultad, laboratorio, fecha y tipo de practica...');
+        resetSalas('Completa primero la facultad, el laboratorio, la fecha y el tipo de práctica...');
         return;
       }
 
@@ -1214,13 +1421,23 @@
           var horariosHtml = Array.isArray(item.horarios)
             ? item.horarios.map(function(slot) {
                 var cupos = Number(slot.cupos_disponibles || 0);
-                var buttonClass = cupos > 0 ? 'btn-outline-primary' : 'btn-outline-secondary';
-                var badgeClass = cupos > 0 ? 'bg-primary' : 'bg-secondary';
-                var cuposLabel = cupos > 0 ? '' : ' (ocupado: se enviará a cola)';
+              var requiredSeats = document.getElementById('modalidadSolicitudLibre').value === 'varios_a_varios'
+                ? companerosPractica.length + 1
+                : 1;
+              var hasEnoughSeats = cupos >= requiredSeats;
+              var groupCannotFit = document.getElementById('modalidadSolicitudLibre').value === 'varios_a_varios' && !hasEnoughSeats;
+              var buttonClass = hasEnoughSeats ? 'btn-outline-primary' : 'btn-outline-secondary';
+              var badgeClass = hasEnoughSeats ? 'bg-primary' : 'bg-secondary';
+              var cuposLabel = hasEnoughSeats
+                ? ''
+                : groupCannotFit
+                  ? ' (no hay cupos para todo el grupo)'
+                  : ' (ocupado: se enviara a cola)';
                 return (
                   '<button type="button" class="btn ' +
                   buttonClass +
                   ' m-1 js-practica-horario" ' +
+                (groupCannotFit ? 'disabled ' : '') +
                   'data-start="' + slot.hora_inicio + '" ' +
                   'data-end="' + slot.hora_fin + '" ' +
                   'data-sala="' + item.id + '" ' +
@@ -1285,10 +1502,13 @@
             }
 
             var selectedCupos = Number(button.getAttribute('data-cupos') || 0);
+            var requiredSeats = document.getElementById('modalidadSolicitudLibre').value === 'varios_a_varios'
+              ? companerosPractica.length + 1
+              : 1;
             salaInfoText.textContent =
-              selectedCupos > 0
+              selectedCupos >= requiredSeats
                 ? 'Horario disponible seleccionado.'
-                : 'Horario ocupado seleccionado: la solicitud se registrará en cola de espera.';
+                : 'No hay suficientes cupos para el grupo; la solicitud se registrara en cola de espera.';
             updateSubmitAvailability();
           });
         });
@@ -1303,8 +1523,14 @@
       laboratorioSelect.disabled = true;
       fechaInput.value = '';
       fechaInput.disabled = true;
-      resetSalas('Completa primero facultad, laboratorio, fecha y tipo de practica...');
-      resetAcademicCatalog('Selecciona un laboratorio para cargar el catalogo academico.');
+      resetSalas('Completa primero la facultad, el laboratorio, la fecha y el tipo de práctica...');
+      resetAcademicCatalog('Selecciona un laboratorio para cargar el catálogo académico.');
+      if (equiposPracticaList) equiposPracticaList.replaceChildren();
+      resourcesRequestId += 1;
+      if (equiposPracticaInfo) equiposPracticaInfo.textContent = 'Selecciona un laboratorio para consultar sus equipos disponibles.';
+      if (bancoPracticaInfo) bancoPracticaInfo.textContent = '';
+      companerosPractica = [];
+      renderCompanerosPractica();
 
       if (facultadSelect.value) {
         loadLaboratorios(facultadSelect.value);
@@ -1316,10 +1542,24 @@
       fechaInput.disabled = !laboratorioSelect.value;
       resetSalas('Selecciona una fecha para consultar horarios disponibles.');
       loadAcademicCatalog();
+      loadPracticeResources();
       updateSubmitAvailability();
     });
     fechaInput.addEventListener('change', loadSalasDisponibles);
-    document.getElementById('tipoPractica').addEventListener('change', loadSalasDisponibles);
+    document.getElementById('tipoPractica').addEventListener('change', function() {
+      var isFreePractice = document.getElementById('tipoPractica').value === 'libre';
+      if (solicitudLibreFields) solicitudLibreFields.classList.toggle('d-none', !isFreePractice);
+      if (isFreePractice) {
+        var dateRange = getFreePracticeDateRangeForPicker();
+        fechaInput.min = dateRange.min;
+        fechaInput.max = dateRange.max;
+      } else {
+        fechaInput.removeAttribute('min');
+        fechaInput.removeAttribute('max');
+      }
+      loadSalasDisponibles();
+      updateSubmitAvailability();
+    });
     document.getElementById('categoriaPractica').addEventListener('change', loadSalasDisponibles);
     if (asignaturaCatalogSelect) {
       asignaturaCatalogSelect.addEventListener('change', function() {
@@ -1343,6 +1583,30 @@
       loadAcademicCatalog();
       updateSubmitAvailability();
     });
+    if (modalidadSolicitudLibreInput) {
+      modalidadSolicitudLibreInput.addEventListener('change', function() {
+        if (companerosPracticaGroup) {
+          companerosPracticaGroup.classList.toggle(
+            'd-none',
+            modalidadSolicitudLibreInput.value !== 'varios_a_varios'
+          );
+        }
+        loadSalasDisponibles();
+        updateSubmitAvailability();
+      });
+    }
+    var agregarCompaneroButton = document.getElementById('btnAgregarCompaneroPractica');
+    if (agregarCompaneroButton) {
+      agregarCompaneroButton.addEventListener('click', addCompaneroPractica);
+    }
+    if (codigoCompaneroInput) {
+      codigoCompaneroInput.addEventListener('keydown', function(event) {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          addCompaneroPractica();
+        }
+      });
+    }
     document.getElementById('categoriaPractica').addEventListener('change', function() {
       loadAcademicCatalog();
       updateSubmitAvailability();
@@ -1456,7 +1720,7 @@
         event.stopPropagation();
         form.classList.add('was-validated');
         if (!signatureDataUrl) {
-          showSignatureError('La firma es obligatoria para procesar la practica.');
+          showSignatureError('La firma es obligatoria para procesar la práctica.');
         }
         if (!hasSelectedSchedule && !editingId) {
           showScheduleError();
@@ -1469,7 +1733,7 @@
       var btn = submitButton;
 
       try {
-        window.MiLabSubmitLock.lock(btn, editingId ? 'Reenviando solicitud de practica...' : 'Enviando solicitud de practica...');
+        window.MiLabSubmitLock.lock(btn, editingId ? 'Reenviando solicitud de práctica...' : 'Enviando solicitud de práctica...');
         var endpoint = editingId
           ? '/milab/prestamos/practicas/' + encodeURIComponent(editingId) + '/reenviar'
           : '/milab/prestamos/practicas/reservar';
@@ -1502,6 +1766,7 @@
             }
             return null;
           })(),
+          acepta_reglamento: Boolean(aceptarReglamentoInput && aceptarReglamentoInput.checked),
         };
         if (!editingId) {
           requestBody.facultad = facultadSelect.value;
@@ -1510,35 +1775,65 @@
           requestBody.fechaFin = fechaFinInput.value;
           requestBody.salaId = salaIdInput.value;
           requestBody.tipo_practica = document.getElementById('tipoPractica').value;
-          requestBody.modalidad_libre = modalidadLibreInput ? modalidadLibreInput.value : null;
+          if (requestBody.tipo_practica === 'libre') {
+            requestBody.modalidad_solicitud = modalidadSolicitudLibreInput
+              ? modalidadSolicitudLibreInput.value
+              : '';
+            requestBody.codigos_companeros = companerosPractica.map(function(student) {
+              return student.codigo;
+            });
+            requestBody.equipos_solicitados = Array.from(
+              equiposPracticaList.querySelectorAll('input[name="equipoPractica"]:checked')
+            ).map(function(input) {
+              return {
+                tipo: input.dataset.tipo,
+                id: input.dataset.id,
+                codigo: input.dataset.codigo,
+                nombre: input.dataset.nombre,
+              };
+            });
+          }
         }
 
         var result = await postJson(endpoint, requestBody);
 
-        showAlert('success', result.message || 'Practica registrada correctamente.');
+        showAlert('success', result.message || 'Práctica registrada correctamente.');
         if (!editingId) {
           form.reset();
           laboratorioSelect.innerHTML = '<option value="">Selecciona primero una facultad...</option>';
           laboratorioSelect.disabled = true;
           fechaInput.disabled = true;
-          resetSalas('Completa primero facultad, laboratorio, fecha y tipo de practica...');
-          resetAcademicCatalog('Selecciona facultad y laboratorio para cargar el catalogo academico.');
+          resetSalas('Completa primero la facultad, el laboratorio, la fecha y el tipo de práctica...');
+          resetAcademicCatalog('Selecciona la facultad y el laboratorio para cargar el catálogo académico.');
           if (aceptarReglamentoInput) aceptarReglamentoInput.checked = false;
+          if (modalidadSolicitudLibreInput) modalidadSolicitudLibreInput.value = '';
+          if (companerosPracticaGroup) companerosPracticaGroup.classList.add('d-none');
+          companerosPractica = [];
+          renderCompanerosPractica();
+          if (equiposPracticaList) equiposPracticaList.replaceChildren();
+          resourcesRequestId += 1;
+          if (equiposPracticaInfo) equiposPracticaInfo.textContent = 'Selecciona un laboratorio para consultar sus equipos disponibles.';
+          if (bancoPracticaInfo) bancoPracticaInfo.textContent = '';
           resetSignatureInputs();
           syncSelectedFormatInfo();
           form.classList.remove('was-validated');
           updateSubmitAvailability();
         } else {
-          window.location.href = '/milab/prestamos/practicas/mis-reservas?success=Practica%20reenviada';
+          window.location.href = '/milab/prestamos/practicas/mis-reservas?success=Pr%C3%A1ctica%20reenviada';
         }
       } catch (error) {
-        showAlert('danger', error.message || 'No fue posible registrar la practica.');
+        showAlert('danger', error.message || 'No fue posible registrar la práctica.');
       } finally {
         window.MiLabSubmitLock.release(btn);
       }
     });
 
     async function initForm() {
+      if (document.getElementById('tipoPractica').value === 'libre') {
+        var dateRange = getFreePracticeDateRangeForPicker();
+        fechaInput.min = dateRange.min;
+        fechaInput.max = dateRange.max;
+      }
       await loadFacultades();
       if (initialReservation) {
         facultadSelect.value = initialReservation.facultad || '';
@@ -1549,6 +1844,12 @@
         fechaInput.disabled = !laboratorioSelect.value;
         fechaInput.value = initialReservation.fecha_inicio ? String(initialReservation.fecha_inicio).slice(0, 10) : '';
         document.getElementById('tipoPractica').value = initialReservation.tipo_practica || document.getElementById('tipoPractica').value;
+        if (solicitudLibreFields) {
+          solicitudLibreFields.classList.toggle(
+            'd-none',
+            document.getElementById('tipoPractica').value !== 'libre'
+          );
+        }
         document.getElementById('categoriaPractica').value = initialReservation.categoria_practica || document.getElementById('categoriaPractica').value;
         document.getElementById('justificacion').value = initialReservation.justificacion || '';
         if (formatoArchivoSelect) {
@@ -1557,14 +1858,25 @@
         syncSelectedFormatInfo();
         syncModalFields();
         await loadAcademicCatalog();
+      } else if (selectedFacultad) {
+        facultadSelect.value = selectedFacultad;
+        if (facultadSelect.value) {
+          await loadLaboratorios(selectedFacultad);
+          laboratorioSelect.value = selectedLaboratorio;
+          fechaInput.disabled = !laboratorioSelect.value;
+          if (laboratorioSelect.value) {
+            await loadAcademicCatalog();
+            await loadPracticeResources();
+          }
+        }
       } else {
-        resetAcademicCatalog('Selecciona facultad y laboratorio para cargar el catalogo academico.');
+        resetAcademicCatalog('Selecciona la facultad y el laboratorio para cargar el catálogo académico.');
       }
       updateSubmitAvailability();
     }
 
     initForm();
-    resetSalas('Completa primero facultad, laboratorio, fecha y tipo de practica...');
+    resetSalas('Completa primero la facultad, el laboratorio, la fecha y el tipo de práctica...');
     syncSelectedFormatInfo();
     initSignaturePadPractica();
     updateTypedSignaturePreview();
