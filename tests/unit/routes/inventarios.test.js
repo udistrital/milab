@@ -2269,6 +2269,29 @@ test('inventory migration drops the compatibility view before altering its sourc
   assert.match(migration, /ALTER COLUMN espacio_fisico TYPE VARCHAR\(255\)/);
 });
 
+test('OATI phase one migrations backfill metadata, maintain modification dates and widen currency precision', () => {
+  const structure = fs.readFileSync(
+    resolveRepoPath('sql-scripts/preprod/db_structure_inventarios.sql'),
+    'utf8'
+  );
+  const seed = fs.readFileSync(
+    resolveRepoPath('sql-scripts/preprod/db_seed_inventarios.sql'),
+    'utf8'
+  );
+
+  assert.match(structure, /ADD COLUMN IF NOT EXISTS activo BOOLEAN/);
+  assert.match(structure, /ADD COLUMN IF NOT EXISTS fecha_modificacion TIMESTAMPTZ/);
+  assert.match(structure, /SET activo = COALESCE\(activo, TRUE\)/);
+  assert.match(structure, /CREATE OR REPLACE FUNCTION oati_actualizar_fecha_modificacion\(\)/);
+  assert.match(structure, /NEW\.fecha_modificacion := CURRENT_TIMESTAMP/);
+  assert.match(
+    structure,
+    /CREATE TRIGGER trg_oati_fecha_modificacion\s+BEFORE UPDATE ON reclamacion_sancion/
+  );
+  assert.match(seed, /ALTER TABLE hoja_vida\s+ALTER COLUMN valor_compra TYPE NUMERIC\(20, 7\)/);
+  assert.match(seed, /ALTER TABLE mantenimiento\s+ALTER COLUMN costo TYPE NUMERIC\(20, 7\)/);
+});
+
 test('inventarios genera el PDF de hoja de vida con la informacion vigente (CA05/CA06)', async () => {
   const pool = {
     async query(sql) {

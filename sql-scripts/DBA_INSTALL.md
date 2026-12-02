@@ -105,7 +105,8 @@ para registrar esos datos.
 El submenú de Festivos colombianos y su permiso exclusivo para el rol `admin` se declaran en
 `preprod/db_seed_inventarios.sql`. La configuración permite importar festivos nacionales de
 Colombia desde Nager.Date (`https://date.nager.at/api/v3/PublicHolidays/{año}/CO`) y agregar o
-eliminar fechas manualmente.
+desactivar fechas manualmente. Las fechas desactivadas se conservan para historial y no se usan
+en la validación de horarios.
 
 El módulo **Configuración → Período académico** consulta `periodo_academico/A` en el servicio
 OATI definido por `OATI_SERVICE_NAME` (por ejemplo, `academica_pruebas` en pruebas). El historial
@@ -142,6 +143,11 @@ asignaciones oficiales. No crea UALs nuevos.
   de inventarios necesita los roles y menus base creados por db_seed_system.sql.
 - db_structure_inventarios.sql migra los campos descriptivos antiguos de equipo a
   inventario y crea equipo_catalogo. Debe ejecutarse antes de db_seed_certificacion.sql.
+- En la fase OATI, db_structure_inventarios.sql agrega y completa metadatos estándar donde
+  faltan, conserva fecha_ultima_modificacion de config_facultad_multas como equivalente
+  existente y mantiene fecha_modificacion en las entidades modificables mediante triggers.
+- db_seed_inventarios.sql amplía valor_compra y costo a NUMERIC(20,7); ejecútelo después de
+  db_structure_hojas_vida.sql, conforme al orden indicado.
 - db_seed_inventarios.sql se ejecuta despues de db_seed_certificacion.sql porque
   crea relaciones de equipo especializado para los cursos de prueba.
 - En una base existente, aplique `sql/20261021_gestor_laboratorio.sql` antes de

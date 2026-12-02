@@ -2,6 +2,12 @@ SET search_path TO milab;
 
 BEGIN;
 
+ALTER TABLE hoja_vida
+    ALTER COLUMN valor_compra TYPE NUMERIC(20, 7);
+
+ALTER TABLE mantenimiento
+    ALTER COLUMN costo TYPE NUMERIC(20, 7);
+
 INSERT INTO menu_item (section, label, icon, order_index, activo)
 SELECT 'secondary', 'Configuración', 'bi-gear', 5, TRUE
 WHERE NOT EXISTS (

@@ -865,4 +865,206 @@ CREATE TABLE IF NOT EXISTS prestamo_laboratorista_medalla (
     CONSTRAINT pk_prestamo_laboratorista_medalla PRIMARY KEY (usuario_id, ual_id)
 );
 
+ALTER TABLE config_facultad_multas
+    ADD COLUMN IF NOT EXISTS activo BOOLEAN,
+    ADD COLUMN IF NOT EXISTS fecha_creacion TIMESTAMPTZ;
+
+UPDATE config_facultad_multas
+SET activo = COALESCE(activo, TRUE),
+    fecha_creacion = COALESCE(fecha_creacion, fecha_ultima_modificacion, CURRENT_TIMESTAMP)
+WHERE activo IS NULL OR fecha_creacion IS NULL;
+
+ALTER TABLE config_facultad_multas
+    ALTER COLUMN activo SET DEFAULT TRUE,
+    ALTER COLUMN activo SET NOT NULL,
+    ALTER COLUMN fecha_creacion SET DEFAULT CURRENT_TIMESTAMP,
+    ALTER COLUMN fecha_creacion SET NOT NULL;
+
+COMMENT ON COLUMN config_facultad_multas.fecha_ultima_modificacion IS
+    'Marca de modificación heredada; se conserva sin duplicarla mientras se migra su nombre de forma compatible.';
+
+ALTER TABLE reclamacion_sancion
+    ADD COLUMN IF NOT EXISTS activo BOOLEAN,
+    ADD COLUMN IF NOT EXISTS fecha_modificacion TIMESTAMPTZ;
+
+UPDATE reclamacion_sancion
+SET activo = COALESCE(activo, TRUE),
+    fecha_modificacion = COALESCE(
+        fecha_modificacion,
+        fecha_lectura,
+        fecha_respuesta,
+        fecha_creacion,
+        CURRENT_TIMESTAMP
+    )
+WHERE activo IS NULL OR fecha_modificacion IS NULL;
+
+ALTER TABLE reclamacion_sancion
+    ALTER COLUMN activo SET DEFAULT TRUE,
+    ALTER COLUMN activo SET NOT NULL,
+    ALTER COLUMN fecha_modificacion SET DEFAULT CURRENT_TIMESTAMP,
+    ALTER COLUMN fecha_modificacion SET NOT NULL;
+
+ALTER TABLE festivo_colombia
+    ADD COLUMN IF NOT EXISTS activo BOOLEAN;
+
+UPDATE festivo_colombia
+SET activo = COALESCE(activo, TRUE)
+WHERE activo IS NULL;
+
+ALTER TABLE festivo_colombia
+    ALTER COLUMN activo SET DEFAULT TRUE,
+    ALTER COLUMN activo SET NOT NULL;
+
+ALTER TABLE inventario_carga
+    ADD COLUMN IF NOT EXISTS activo BOOLEAN,
+    ADD COLUMN IF NOT EXISTS fecha_modificacion TIMESTAMPTZ;
+
+UPDATE inventario_carga
+SET activo = COALESCE(activo, TRUE),
+    fecha_modificacion = COALESCE(fecha_modificacion, fecha_creacion, CURRENT_TIMESTAMP)
+WHERE activo IS NULL OR fecha_modificacion IS NULL;
+
+ALTER TABLE inventario_carga
+    ALTER COLUMN activo SET DEFAULT TRUE,
+    ALTER COLUMN activo SET NOT NULL,
+    ALTER COLUMN fecha_modificacion SET DEFAULT CURRENT_TIMESTAMP,
+    ALTER COLUMN fecha_modificacion SET NOT NULL;
+
+ALTER TABLE inventario_carga_fila
+    ADD COLUMN IF NOT EXISTS fecha_modificacion TIMESTAMPTZ;
+
+UPDATE inventario_carga_fila
+SET fecha_modificacion = COALESCE(fecha_modificacion, fecha_creacion, CURRENT_TIMESTAMP)
+WHERE fecha_modificacion IS NULL;
+
+ALTER TABLE inventario_carga_fila
+    ALTER COLUMN fecha_modificacion SET DEFAULT CURRENT_TIMESTAMP,
+    ALTER COLUMN fecha_modificacion SET NOT NULL;
+
+ALTER TABLE inventario_identificador
+    ADD COLUMN IF NOT EXISTS fecha_modificacion TIMESTAMPTZ;
+
+UPDATE inventario_identificador
+SET fecha_modificacion = COALESCE(fecha_modificacion, fecha_creacion, CURRENT_TIMESTAMP)
+WHERE fecha_modificacion IS NULL;
+
+ALTER TABLE inventario_identificador
+    ALTER COLUMN fecha_modificacion SET DEFAULT CURRENT_TIMESTAMP,
+    ALTER COLUMN fecha_modificacion SET NOT NULL;
+
+ALTER TABLE inventario_existencia
+    ADD COLUMN IF NOT EXISTS fecha_modificacion TIMESTAMPTZ;
+
+UPDATE inventario_existencia
+SET fecha_modificacion = COALESCE(fecha_modificacion, fecha_creacion, CURRENT_TIMESTAMP)
+WHERE fecha_modificacion IS NULL;
+
+ALTER TABLE inventario_existencia
+    ALTER COLUMN fecha_modificacion SET DEFAULT CURRENT_TIMESTAMP,
+    ALTER COLUMN fecha_modificacion SET NOT NULL;
+
+ALTER TABLE inventario_estado_laboratorio
+    ADD COLUMN IF NOT EXISTS fecha_creacion TIMESTAMPTZ;
+
+UPDATE inventario_estado_laboratorio estado
+SET fecha_creacion = COALESCE(
+    estado.fecha_creacion,
+    estado.fecha_aprobacion,
+    (
+        SELECT carga.fecha_creacion
+        FROM inventario_carga carga
+        WHERE carga.id = estado.carga_id
+    ),
+    estado.fecha_modificacion,
+    CURRENT_TIMESTAMP
+)
+WHERE estado.fecha_creacion IS NULL;
+
+ALTER TABLE inventario_estado_laboratorio
+    ALTER COLUMN fecha_creacion SET DEFAULT CURRENT_TIMESTAMP,
+    ALTER COLUMN fecha_creacion SET NOT NULL;
+
+ALTER TABLE arka_conciliacion_corrida
+    ADD COLUMN IF NOT EXISTS fecha_modificacion TIMESTAMPTZ;
+
+UPDATE arka_conciliacion_corrida
+SET fecha_modificacion = COALESCE(
+    fecha_modificacion,
+    fecha_fin,
+    fecha_inicio,
+    fecha_solicitud,
+    CURRENT_TIMESTAMP
+)
+WHERE fecha_modificacion IS NULL;
+
+ALTER TABLE arka_conciliacion_corrida
+    ALTER COLUMN fecha_modificacion SET DEFAULT CURRENT_TIMESTAMP,
+    ALTER COLUMN fecha_modificacion SET NOT NULL;
+
+UPDATE prestamo_ual_configuracion
+SET fecha_creacion = COALESCE(fecha_creacion, fecha_modificacion, CURRENT_TIMESTAMP),
+    fecha_modificacion = COALESCE(fecha_modificacion, fecha_creacion, CURRENT_TIMESTAMP)
+WHERE fecha_creacion IS NULL OR fecha_modificacion IS NULL;
+
+ALTER TABLE prestamo_ual_configuracion
+    ALTER COLUMN fecha_creacion SET DEFAULT CURRENT_TIMESTAMP,
+    ALTER COLUMN fecha_creacion SET NOT NULL,
+    ALTER COLUMN fecha_modificacion SET DEFAULT CURRENT_TIMESTAMP,
+    ALTER COLUMN fecha_modificacion SET NOT NULL;
+
+CREATE OR REPLACE FUNCTION oati_actualizar_fecha_modificacion()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    NEW.fecha_modificacion := CURRENT_TIMESTAMP;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_oati_fecha_modificacion ON reclamacion_sancion;
+CREATE TRIGGER trg_oati_fecha_modificacion
+    BEFORE UPDATE ON reclamacion_sancion
+    FOR EACH ROW EXECUTE FUNCTION oati_actualizar_fecha_modificacion();
+
+DROP TRIGGER IF EXISTS trg_oati_fecha_modificacion ON festivo_colombia;
+CREATE TRIGGER trg_oati_fecha_modificacion
+    BEFORE UPDATE ON festivo_colombia
+    FOR EACH ROW EXECUTE FUNCTION oati_actualizar_fecha_modificacion();
+
+DROP TRIGGER IF EXISTS trg_oati_fecha_modificacion ON inventario_carga;
+CREATE TRIGGER trg_oati_fecha_modificacion
+    BEFORE UPDATE ON inventario_carga
+    FOR EACH ROW EXECUTE FUNCTION oati_actualizar_fecha_modificacion();
+
+DROP TRIGGER IF EXISTS trg_oati_fecha_modificacion ON inventario_carga_fila;
+CREATE TRIGGER trg_oati_fecha_modificacion
+    BEFORE UPDATE ON inventario_carga_fila
+    FOR EACH ROW EXECUTE FUNCTION oati_actualizar_fecha_modificacion();
+
+DROP TRIGGER IF EXISTS trg_oati_fecha_modificacion ON inventario_identificador;
+CREATE TRIGGER trg_oati_fecha_modificacion
+    BEFORE UPDATE ON inventario_identificador
+    FOR EACH ROW EXECUTE FUNCTION oati_actualizar_fecha_modificacion();
+
+DROP TRIGGER IF EXISTS trg_oati_fecha_modificacion ON inventario_existencia;
+CREATE TRIGGER trg_oati_fecha_modificacion
+    BEFORE UPDATE ON inventario_existencia
+    FOR EACH ROW EXECUTE FUNCTION oati_actualizar_fecha_modificacion();
+
+DROP TRIGGER IF EXISTS trg_oati_fecha_modificacion ON inventario_estado_laboratorio;
+CREATE TRIGGER trg_oati_fecha_modificacion
+    BEFORE UPDATE ON inventario_estado_laboratorio
+    FOR EACH ROW EXECUTE FUNCTION oati_actualizar_fecha_modificacion();
+
+DROP TRIGGER IF EXISTS trg_oati_fecha_modificacion ON arka_conciliacion_corrida;
+CREATE TRIGGER trg_oati_fecha_modificacion
+    BEFORE UPDATE ON arka_conciliacion_corrida
+    FOR EACH ROW EXECUTE FUNCTION oati_actualizar_fecha_modificacion();
+
+DROP TRIGGER IF EXISTS trg_oati_fecha_modificacion ON prestamo_ual_configuracion;
+CREATE TRIGGER trg_oati_fecha_modificacion
+    BEFORE UPDATE ON prestamo_ual_configuracion
+    FOR EACH ROW EXECUTE FUNCTION oati_actualizar_fecha_modificacion();
+
 COMMIT;

@@ -14,7 +14,7 @@ function setup({ user = { tipo: 'admin', documento: '123' }, fetchImpl } = {}) {
   const query = async (sql, params) => {
     calls.push({ sql, params });
     if (sql.includes('INSERT INTO festivo_colombia')) return { rows: [], rowCount: 1 };
-    if (sql.includes('DELETE FROM festivo_colombia')) {
+    if (sql.includes('UPDATE festivo_colombia')) {
       return { rows: [{ fecha: '2026-01-01', nombre: 'Año Nuevo' }], rowCount: 1 };
     }
     if (sql.includes('SELECT TO_CHAR(fecha')) {
@@ -110,8 +110,29 @@ test('holiday import accepts only national dates and preserves manual entries on
     const insert = fixture.calls.find((call) => call.sql.includes('INSERT INTO festivo_colombia'));
     assert.deepEqual(insert.params, ['2026-01-01', 'Año Nuevo']);
     assert.match(insert.sql, /WHERE festivo_colombia\.fuente <> 'manual'/);
+    assert.match(insert.sql, /activo = TRUE/);
+    const deactivate = fixture.calls.find((call) => call.sql.includes('UPDATE festivo_colombia'));
+    assert.match(deactivate.sql, /SET activo = FALSE/);
+    assert.deepEqual(deactivate.params, ['2026-01-01', ['2026-01-01']]);
     assert.ok(!fixture.calls.some((call) => call.params?.[0] === '2026-06-15'));
+    assert.ok(!fixture.calls.some((call) => call.sql.includes('DELETE FROM festivo_colombia')));
     assert.ok(fixture.calls.some((call) => call.sql === 'COMMIT'));
+  } finally {
+    fixture.restore();
+  }
+});
+
+test('admin can deactivate a holiday without physically deleting its history', async () => {
+  const fixture = setup();
+  try {
+    const response = await request(fixture.app).post('/eliminar').send({ fecha: '2026-01-01' });
+    assert.equal(response.status, 303);
+    assert.match(response.headers.location, /success=/);
+    const deactivation = fixture.calls.find((call) => call.sql.includes('UPDATE festivo_colombia'));
+    assert.deepEqual(deactivation.params, ['2026-01-01']);
+    assert.match(deactivation.sql, /SET activo = FALSE/);
+    assert.match(deactivation.sql, /AND activo = TRUE/);
+    assert.ok(!fixture.calls.some((call) => call.sql.includes('DELETE FROM festivo_colombia')));
   } finally {
     fixture.restore();
   }

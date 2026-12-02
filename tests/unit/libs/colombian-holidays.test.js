@@ -41,6 +41,7 @@ test('holiday lookup queries the existing holiday table only for valid dates', a
     nombre: 'Año Nuevo',
   });
   assert.match(calls[0].sql, /FROM festivo_colombia/);
+  assert.match(calls[0].sql, /AND activo = TRUE/);
   assert.deepEqual(calls[0].params, ['2026-01-01']);
 });
 
@@ -56,4 +57,5 @@ test('calendar holiday query returns labels for the existing national holiday re
     { fecha: '2026-12-25', nombre: 'Navidad' },
   ]);
   assert.match(calls[0], /FROM festivo_colombia/);
+  assert.match(calls[0], /WHERE activo = TRUE/);
 });
