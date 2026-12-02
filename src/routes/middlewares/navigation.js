@@ -274,6 +274,11 @@ function buildStaticNavigation(user) {
         createLink('Roles', '/milab/api/admin/roles', 'bi-people'),
         createLink('Catálogo de sanciones', '/milab/api/admin/sanciones', 'bi-shield-exclamation'),
         createLink('Esquema de base de datos', '/milab/api/admin/esquema-bd', 'bi-database'),
+        createLink(
+          'Ventana de mantenimiento',
+          '/milab/api/admin/ventana-mantenimiento',
+          'bi-cone-striped'
+        ),
       ])
     );
     primaryLinks.push(createLink('Monitoreo', '/milab/api/dashboard', 'bi-activity'));

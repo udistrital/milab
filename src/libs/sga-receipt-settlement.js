@@ -36,15 +36,18 @@ async function settleReceiptForSanction(db, row) {
 async function settleSgaDebtForMultaId(db, multaId) {
   const rowResult = await db.query(
     `
-      SELECT id,
-             sga_deuda_id,
-             sga_deuda_estado,
-             periodo,
-             tipo_sancionado,
-             codigo_sancionado,
-             TO_CHAR(fecha_multa, 'YYYY-MM-DD') AS fecha_multa_formateada
-        FROM multa
-       WHERE id = $1
+      SELECT m.id,
+             m.sga_deuda_id,
+             m.sga_deuda_estado,
+             m.periodo,
+             CASE WHEN pd.usuario_id IS NOT NULL THEN 'docente' ELSE 'estudiante' END AS tipo_sancionado,
+             COALESCE(pe.codigo::text, us.codigo::text, '') AS codigo_sancionado,
+             TO_CHAR(m.fecha_multa, 'YYYY-MM-DD') AS fecha_multa_formateada
+        FROM multa m
+        LEFT JOIN usuario us ON us.id = m.usuario_sancionado_id
+        LEFT JOIN perfil_estudiante pe ON pe.usuario_id = m.usuario_sancionado_id
+        LEFT JOIN perfil_docente pd ON pd.usuario_id = m.usuario_sancionado_id
+       WHERE m.id = $1
     `,
     [multaId]
   );

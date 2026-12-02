@@ -1,0 +1,81 @@
+<%- include('../partials/header'); -%>
+
+<main class="container app-page-shell">
+  <section class="app-page-header">
+    <h1 class="app-page-title">Ventana de mantenimiento</h1>
+    <p class="app-page-subtitle">
+      Bloquea el acceso a MiLab mientras realizas labores de mantenimiento. Solo los
+      administradores podrán seguir navegando.
+    </p>
+  </section>
+
+  <section class="row justify-content-center">
+    <div class="col-xl-9">
+      <% if (error) { %>
+        <div class="alert alert-danger"><%= error %></div>
+      <% } %>
+
+      <% if (success) { %>
+        <div class="alert alert-success"><%= success %></div>
+      <% } %>
+
+      <div class="card shadow-sm border-0 mb-4">
+        <div class="card-body">
+          <div class="d-flex align-items-center justify-content-between mb-3">
+            <h2 class="h5 mb-0">Estado actual</h2>
+            <% if (maintenanceEnabled) { %>
+              <span class="badge text-bg-warning">Mantenimiento activo</span>
+            <% } else { %>
+              <span class="badge text-bg-success">Acceso normal</span>
+            <% } %>
+          </div>
+
+          <form method="POST" action="/milab/api/admin/ventana-mantenimiento">
+            <%- include('../partials/csrf_field') %>
+
+            <div class="form-check form-switch mb-3">
+              <input
+                class="form-check-input"
+                type="checkbox"
+                role="switch"
+                id="maintenanceEnabled"
+                name="enabled"
+                value="on"
+                <%= maintenanceEnabled ? 'checked' : '' %>
+              />
+              <label class="form-check-label" for="maintenanceEnabled">
+                Activar la ventana de mantenimiento
+              </label>
+            </div>
+
+            <div class="mb-3">
+              <label class="form-label" for="maintenanceMessage">Mensaje para los usuarios</label>
+              <textarea
+                class="form-control"
+                id="maintenanceMessage"
+                name="message"
+                rows="4"
+                maxlength="1000"
+                placeholder="<%= defaultMessage %>"
+              ><%= maintenanceMessage %></textarea>
+              <div class="form-text">
+                Este texto se muestra a cualquier usuario que intente entrar mientras la ventana
+                esté activa. Si lo dejas vacío se usará el mensaje por defecto.
+              </div>
+            </div>
+
+            <div class="alert alert-warning small mb-3">
+              Mientras esté activa, todos los usuarios (estudiantes, docentes, coordinadores y
+              laboratoristas) verán únicamente la página de mantenimiento. Los administradores
+              conservan el acceso completo para poder desactivarla.
+            </div>
+
+            <button type="submit" class="btn btn-primary">Guardar</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<%- include('../partials/footer'); -%>
