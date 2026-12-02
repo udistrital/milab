@@ -20,11 +20,11 @@
     </div>
   <% } else if (bloqueoReciboPago && !esSolicitudQr) { %>
     <div class="alert alert-danger" role="alert">
-      Tienes una sancion activa con bloqueo de recibo de pago. No puedes buscar laboratorios hasta resolverla.
+      Tienes una sanción activa con bloqueo de recibo de pago. No puedes buscar laboratorios hasta resolverla.
     </div>
   <% } else if (sancionesActivas > 0) { %>
     <div class="alert alert-warning" role="alert">
-      Tienes <strong><%= sancionesActivas %></strong> sancion(es) activa(s). Puedes buscar laboratorios, pero no crear solicitudes mientras las sanciones esten activas.
+      Tienes <strong><%= sancionesActivas %></strong> sanción(es) activa(s). Puedes buscar laboratorios, pero no crear solicitudes mientras las sanciones estén activas.
     </div>
   <% } %>
 
@@ -43,7 +43,7 @@
             <select class="form-select" id="facultad" name="facultad" required>
               <option value="">Cargando facultades...</option>
             </select>
-            <div class="invalid-feedback">Selecciona una facultad valida.</div>
+            <div class="invalid-feedback">Selecciona una facultad válida.</div>
           </div>
 
           <div class="col-12 d-none" id="laboratorioGroup">
@@ -66,7 +66,7 @@
               Selecciona primero una facultad.
             </div>
             <div class="list-group d-none" id="laboratorioResults" role="listbox"></div>
-            <div class="invalid-feedback">Selecciona un laboratorio valido de las coincidencias.</div>
+            <div class="invalid-feedback">Selecciona un laboratorio válido de las coincidencias.</div>
           </div>
 
           <div class="col-12 d-flex justify-content-end gap-2">

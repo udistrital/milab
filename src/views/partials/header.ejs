@@ -156,6 +156,7 @@
     'Verificar docente': 'nav-verificar-docente',
     'Generar PYS Docente': 'nav-verificar-docente',
     'Generar Paz y Salvos Masivo': 'nav-generar-pys-masivo',
+    'Monitoreo de hojas de vida': 'nav-hojas-vida-monitoreo',
     'Administración': 'nav-administracion',
     'Sanciones de estudiantes': 'nav-sanciones-estudiantes',
     'Registro de sanciones a estudiantes': 'nav-sanciones-estudiantes',
@@ -163,20 +164,29 @@
     'Registro de sanciones a docentes': 'nav-sanciones-docentes',
     'Configuración': 'nav-configuracion',
     'Esquema de base de datos': 'nav-esquema-bd',
+    'Festivos colombianos': 'nav-configuracion-festivos',
+    'Período académico': 'nav-configuracion-periodo',
+    'Periodo académico': 'nav-configuracion-periodo',
     'Permisos y menus': 'nav-permisos-menus',
     'Permisos y menús': 'nav-permisos-menus',
+    'Menus y accesos': 'nav-permisos-menus',
     Roles: 'nav-roles',
     'Catálogo de sanciones': 'nav-catalogo-sanciones',
+    'Catalogo de sanciones': 'nav-catalogo-sanciones',
     'Prestamos': 'nav-prestamos',
     'Inventario': 'nav-prestamos-inventario',
     'Equipos': 'nav-prestamos-equipos',
     'Solicitar equipo': 'nav-prestamos-solicitar-equipo',
     'Mis solicitudes': 'nav-prestamos-mis-solicitudes',
     'Gestion de solicitudes': 'nav-prestamos-gestion-solicitudes',
+    'Gestión de solicitudes': 'nav-prestamos-gestion-solicitudes',
     'Entrega y devolucion': 'nav-prestamos-entrega-devolucion',
+    'Entrega y devolución': 'nav-prestamos-entrega-devolucion',
     'Incidencias': 'nav-prestamos-incidencias',
     'Solicitar practica': 'nav-prestamos-solicitar-practica',
+    'Solicitar práctica': 'nav-prestamos-solicitar-practica',
     'Mis practicas': 'nav-prestamos-mis-practicas',
+    'Mis prácticas': 'nav-prestamos-mis-practicas',
     'Gestion de practicas': 'nav-prestamos-gestion-practicas',
     'Gestión de prácticas': 'nav-prestamos-gestion-practicas',
     'Salas': 'nav-prestamos-salas',
@@ -184,10 +194,14 @@
     'Auditoria': 'nav-prestamos-auditoria',
     'Parametrizaciones': 'nav-prestamos-parametrizaciones',
     'Configuracion de practicas': 'nav-prestamos-configuracion-practicas',
+    'Configuración de prácticas': 'nav-prestamos-configuracion-practicas',
     'Hojas de Vida y Mantenimientos': 'nav-hojas-vida-mantenimientos',
+    'Hojas de vida y mantenimientos': 'nav-hojas-vida-mantenimientos',
     'Inventarios': 'nav-inventarios',
     'Gestión del inventario': 'nav-inventario-gestion',
     'Aprobaciones de inventario': 'nav-inventario-aprobaciones',
+    'Inventario ARKA': 'nav-inventario-arka',
+    'Conciliaciones ARKA': 'nav-inventario-arka',
     'Capacitación': 'nav-capacitacion',
     'Creación de cursos': 'nav-capacitacion-cursos',
     'Asociación curso-equipo': 'nav-capacitacion-asociacion-equipos',
@@ -733,11 +747,11 @@
                         href="/milab/auth/logout"
                         data-logout-trigger="true"
                         data-guide="logout-action"
-                        aria-label="Cerrar sesion"
-                        title="Cerrar sesion"
+                        aria-label="Cerrar sesión"
+                        title="Cerrar sesión"
                       >
                         <i class="bi bi-box-arrow-right" aria-hidden="true"></i>
-                        <span>Cerrar sesion</span>
+                        <span>Cerrar sesión</span>
                       </a>
                     </li>
                   </ul>
@@ -915,11 +929,11 @@
                         href="/milab/auth/logout"
                         data-logout-trigger="true"
                         data-guide="logout-action"
-                        aria-label="Cerrar sesion"
-                        title="Cerrar sesion"
+                        aria-label="Cerrar sesión"
+                        title="Cerrar sesión"
                       >
                         <i class="bi bi-box-arrow-right" aria-hidden="true"></i>
-                        <span>Cerrar sesion</span>
+                        <span>Cerrar sesión</span>
                       </a>
                     </li>
                   </ul>
@@ -1141,6 +1155,7 @@
               aria-label="Mis medallas"
               title="Mis medallas"
               data-sidebar-action="medals"
+              data-guide-module="Encuentros"
               <%- isNavigationLinkActive({ href: '/milab/encuentros/mis-logros' }) ? 'aria-current="page"' : '' %>
               data-guide="nav-mis-logros"
             >

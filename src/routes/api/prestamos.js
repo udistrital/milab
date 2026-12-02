@@ -25,6 +25,17 @@ const { getAcademicServicePath, requestOati } = require('../../libs/oati-client'
 const { fetchOperationalRoleScopeByUser } = require('../../libs/operational-role-assignments');
 const { APP_PERMISSIONS, hasPermission } = require('../../libs/permissions');
 const { getPrestamosModuleAccess } = require('../../libs/prestamos-module-access');
+const {
+  fetchLaboratoryStatus,
+  fetchReportActor,
+  fetchReportableLabActors,
+  fetchReportableLaboratories,
+  fetchStaffActivity,
+} = require('../../libs/prestamos-reportes');
+const {
+  renderLaboratoryStatusPdf,
+  renderStaffActivityPdf,
+} = require('../../libs/prestamos-reportes-pdf');
 const { getPrimaryRole, normalizeRoles } = require('../../libs/roles');
 const { normalizeIdentifier } = require('../../libs/inventario-import');
 const {
@@ -7483,6 +7494,45 @@ function resolveReportDateRange(query = {}) {
     isValid: fechaInicio <= fechaFin,
     defaultFechaInicio,
     defaultFechaFin,
+  };
+}
+
+function isValidCalendarDateOnly(value) {
+  if (!isValidDateOnly(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function resolveStaffActivityReportRange(query = {}) {
+  const defaultFechaFin = getCurrentDateKey();
+  const defaultFechaInicio = `${defaultFechaFin.slice(0, 7)}-01`;
+  if (toBoolean(query.todo_historico)) {
+    return {
+      fechaInicio: null,
+      fechaFin: null,
+      isValid: true,
+      todoHistorico: true,
+      defaultFechaInicio,
+      defaultFechaFin,
+      label: 'Todo el histórico',
+    };
+  }
+
+  const fechaInicio = sanitizeDateOnly(query.actividad_desde) || defaultFechaInicio;
+  const fechaFin = sanitizeDateOnly(query.actividad_hasta) || defaultFechaFin;
+  const isValid =
+    isValidCalendarDateOnly(fechaInicio) &&
+    isValidCalendarDateOnly(fechaFin) &&
+    fechaInicio <= fechaFin;
+
+  return {
+    fechaInicio,
+    fechaFin,
+    isValid,
+    todoHistorico: false,
+    defaultFechaInicio,
+    defaultFechaFin,
+    label: isValid ? `${fechaInicio} a ${fechaFin}` : '',
   };
 }
 
@@ -23781,13 +23831,197 @@ router.post('/coordinador/firma', requireCoordinatorSignatureAuthorized, async f
   }
 });
 
+function buildReportPagePermissions(req) {
+  const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+  return {
+    canDownloadStaffReport:
+      roles.includes('admin') || roles.includes('coordinador') || roles.includes('laboratorista'),
+    canSelectStaffActor: roles.includes('admin') || roles.includes('coordinador'),
+    canViewLaboratoryStatus: roles.includes('admin') || roles.includes('coordinador'),
+  };
+}
+
+async function fetchReportPageOptions(req, scope) {
+  const permissions = buildReportPagePermissions(req);
+  const authDocument = sanitizeText(
+    req.session?.user?.documento_real || req.session?.user?.documento
+  );
+  const [reportActors, reportLaboratories] = await Promise.all([
+    permissions.canDownloadStaffReport
+      ? fetchReportableLabActors({
+          roles: req.session?.user?.roles || req.session?.user?.tipo,
+          authDocument,
+          scope,
+        })
+      : [],
+    permissions.canViewLaboratoryStatus ? fetchReportableLaboratories(scope) : [],
+  ]);
+  const activityRange = resolveStaffActivityReportRange(req.query);
+
+  return {
+    ...permissions,
+    reportActors,
+    reportLaboratories,
+    activityFilters: {
+      fecha_inicio: activityRange.fechaInicio || activityRange.defaultFechaInicio,
+      fecha_fin: activityRange.fechaFin || activityRange.defaultFechaFin,
+    },
+  };
+}
+
+router.get('/reportes/laboratorista.pdf', requireReportesAuthorized, async function (req, res) {
+  try {
+    const scope = await resolveLoanManagementScope(req);
+    const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+    const range = resolveStaffActivityReportRange(req.query);
+    if (!range.isValid) {
+      return res.status(400).send('El rango de fechas del reporte no es válido.');
+    }
+
+    const actor = await fetchReportActor({
+      roles,
+      authDocument: sanitizeText(req.session?.user?.documento_real || req.session?.user?.documento),
+      requestedDocument: sanitizeText(req.query.laboratorista_documento),
+      scope,
+    });
+    if (!actor) {
+      return res.status(403).send('No tienes acceso al reporte de este laboratorista.');
+    }
+
+    const activities = await fetchStaffActivity(
+      actor,
+      range,
+      scope,
+      roles.includes('coordinador') && !roles.includes('admin'),
+      PRESTAMOS_AUDIT_ACTIONS
+    );
+    const pdf = await renderStaffActivityPdf({
+      actorName: actor.nombre,
+      actorDocument: actor.documento,
+      rangeLabel: range.label,
+      activities,
+    });
+    const filenameRange = range.todoHistorico
+      ? 'historico'
+      : `${range.fechaInicio}_${range.fechaFin}`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="reporte-gestion-laboratorista-${filenameRange}.pdf"`
+    );
+    return res.send(pdf);
+  } catch (error) {
+    console.error('Error generando reporte de gestión del laboratorista MiLab:', error);
+    return res
+      .status(500)
+      .send(
+        resolveLoanDbErrorMessage(error, 'No fue posible generar el reporte del laboratorista.')
+      );
+  }
+});
+
+router.get('/reportes/laboratorio.pdf', requireReportesAuthorized, async function (req, res) {
+  try {
+    const scope = await resolveLoanManagementScope(req);
+    const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+    if (!roles.includes('admin') && !roles.includes('coordinador')) {
+      return res.status(403).send('No tienes acceso al reporte de estado del laboratorio.');
+    }
+
+    const ualId = Number(req.query.ual_id);
+    if (!Number.isInteger(ualId) || ualId <= 0) {
+      return res.status(400).send('Selecciona un laboratorio válido.');
+    }
+    const report = await fetchLaboratoryStatus(ualId, scope);
+    if (!report) {
+      return res.status(404).send('El laboratorio no existe o está fuera de tu alcance.');
+    }
+
+    const quantityColumns = [
+      { label: 'Estado', width: 1.8 },
+      { label: 'Cantidad', width: 0.7 },
+    ];
+    const countRows = (rows) => rows.map((row) => [row.estado, String(row.cantidad)]);
+    const pdf = await renderLaboratoryStatusPdf({
+      laboratory: report.laboratory,
+      generatedAt: new Date().toLocaleString('es-CO', { timeZone: 'America/Bogota' }),
+      sections: [
+        {
+          title: 'Aprobación del inventario',
+          columns: [
+            { label: 'Tipo de inventario', width: 1.5 },
+            { label: 'Estado', width: 1.2 },
+            { label: 'Declaración sin inventario', width: 1.3 },
+          ],
+          rows: report.inventoryStatus.map((row) => [
+            row.tipo_inventario,
+            row.estado,
+            row.sin_inventario ? 'Sí' : 'No',
+          ]),
+        },
+        {
+          title: 'Elementos de inventario',
+          columns: [
+            { label: 'Tipo', width: 1.5 },
+            { label: 'Estado de aprobación', width: 1.2 },
+            { label: 'Cantidad', width: 0.7 },
+          ],
+          rows: report.inventoryItems.map((row) => [
+            row.tipo_inventario,
+            row.estado_aprobacion,
+            String(row.cantidad),
+          ]),
+        },
+        {
+          title: 'Estado de los equipos',
+          columns: quantityColumns,
+          rows: countRows(report.equipmentStatus),
+        },
+        {
+          title: 'Solicitudes y préstamos',
+          columns: quantityColumns,
+          rows: countRows(report.loanStatus),
+        },
+        {
+          title: 'Mantenimientos',
+          columns: quantityColumns,
+          rows: countRows(report.maintenanceStatus),
+        },
+        {
+          title: 'Paz y salvos / sanciones',
+          columns: quantityColumns,
+          rows: countRows(report.pazYSalvoStatus),
+        },
+        {
+          title: 'Cargas de inventario',
+          columns: quantityColumns,
+          rows: countRows(report.inventoryLoads),
+        },
+      ],
+    });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="reporte-estado-laboratorio-${ualId}.pdf"`
+    );
+    return res.send(pdf);
+  } catch (error) {
+    console.error('Error generando reporte de estado del laboratorio MiLab:', error);
+    return res
+      .status(500)
+      .send(resolveLoanDbErrorMessage(error, 'No fue posible generar el reporte del laboratorio.'));
+  }
+});
+
 router.get('/reportes', requireReportesAuthorized, async function (req, res) {
   try {
     const scope = await resolveLoanManagementScope(req);
     const range = resolveReportDateRange(req.query);
+    const reportOptions = await fetchReportPageOptions(req, scope);
 
     if (!range.isValid) {
       return res.render('home/prestamos/reportes/index', {
+        ...reportOptions,
         filters: {
           fecha_inicio: range.defaultFechaInicio,
           fecha_fin: range.defaultFechaFin,
@@ -23818,12 +24052,20 @@ router.get('/reportes', requireReportesAuthorized, async function (req, res) {
 
     return res.render('home/prestamos/reportes/index', {
       ...reportData,
+      ...reportOptions,
       successMessage: sanitizeText(req.query.success),
       errorMessage: sanitizeText(req.query.error),
     });
   } catch (error) {
     console.error('Error cargando reportes de prestamos MiLab:', error);
     return res.render('home/prestamos/reportes/index', {
+      ...buildReportPagePermissions(req),
+      reportActors: [],
+      reportLaboratories: [],
+      activityFilters: {
+        fecha_inicio: `${getCurrentDateKey().slice(0, 7)}-01`,
+        fecha_fin: getCurrentDateKey(),
+      },
       filters: {
         fecha_inicio: getShiftedDateKey(-5),
         fecha_fin: getCurrentDateKey(),
@@ -23933,6 +24175,7 @@ router.__private = {
   validateSalaPayload,
   fetchDashboardStatsForLaboratory,
   insertSalaSchedule,
+  resolveStaffActivityReportRange,
 };
 
 module.exports = router;

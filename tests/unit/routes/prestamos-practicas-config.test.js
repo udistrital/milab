@@ -11,6 +11,11 @@ const QRCode = require('qrcode');
 
 const routePath = path.resolve(__dirname, '../../../src/routes/api/prestamos.js');
 const dbPath = path.resolve(__dirname, '../../../src/libs/db.js');
+const prestamosReportesPath = path.resolve(__dirname, '../../../src/libs/prestamos-reportes.js');
+const prestamosReportesPdfPath = path.resolve(
+  __dirname,
+  '../../../src/libs/prestamos-reportes-pdf.js'
+);
 const facultyScopePath = path.resolve(__dirname, '../../../src/libs/faculty-scope.js');
 const emailNotificationsPath = path.resolve(__dirname, '../../../src/libs/email-notifications.js');
 const prestamosModuleAccessPath = path.resolve(
@@ -114,6 +119,10 @@ function loadRoute({
   };
 
   delete require.cache[routePath];
+  for (const modulePath of [prestamosReportesPath, prestamosReportesPdfPath]) {
+    originals.set(modulePath, require.cache[modulePath]);
+    delete require.cache[modulePath];
+  }
 
   Module._load = function patchedLoader(request, parent, isMain) {
     if (Object.prototype.hasOwnProperty.call(packageStubs, request)) {
@@ -860,6 +869,118 @@ test('prestamos exige que la práctica libre se solicite antes de iniciar', () =
       loaded.route.__private.validateLoanRequestPayload(payload, new Date('2025-01-10T14:00:00Z')),
       'La fecha de inicio debe ser posterior a la fecha actual para prestamos regulares.'
     );
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('prestamos activity report defaults to the current month and validates historical ranges', () => {
+  const loaded = loadRoute();
+
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    const defaultRange = loaded.route.__private.resolveStaffActivityReportRange();
+    assert.equal(defaultRange.fechaInicio, `${today.slice(0, 7)}-01`);
+    assert.equal(defaultRange.fechaFin, today);
+    assert.equal(defaultRange.isValid, true);
+
+    const historicalRange = loaded.route.__private.resolveStaffActivityReportRange({
+      todo_historico: 'true',
+    });
+    assert.equal(historicalRange.todoHistorico, true);
+    assert.equal(historicalRange.fechaInicio, null);
+    assert.equal(historicalRange.fechaFin, null);
+
+    const invalidRange = loaded.route.__private.resolveStaffActivityReportRange({
+      actividad_desde: '2024-02-31',
+      actividad_hasta: '2024-03-01',
+    });
+    assert.equal(invalidRange.isValid, false);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('prestamos laboratorista report returns an attached PDF from audit activity', async () => {
+  const loaded = loadRoute({
+    pdfDocument: PDFDocument,
+    dbQuery: async (sql) => {
+      if (sql.includes('FROM laboratorista l')) {
+        return {
+          rows: [
+            {
+              documento: '12345',
+              nombre: 'Laboratorista Prueba',
+              n_usuario: 'lab.test',
+              usuario_id: '67',
+              usuario_documento: '12345',
+            },
+          ],
+        };
+      }
+      if (sql.includes('SELECT id::text AS id') && sql.includes('FROM usuario')) {
+        return { rows: [{ id: '67' }] };
+      }
+      if (sql.includes('WITH actividades AS')) {
+        return {
+          rows: [
+            {
+              fecha: '05/03/2025 09:00',
+              modulo: 'Préstamos y prácticas',
+              accion: 'Aprobar Solicitud Prestamo',
+              detalle: 'Solicitud 42',
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    },
+  });
+
+  try {
+    const app = buildApp(loaded.route, {
+      tipo: 'admin',
+      roles: ['admin'],
+      documento: '100',
+    });
+    const response = await request(app).get(
+      '/reportes/laboratorista.pdf?laboratorista_documento=12345&actividad_desde=2025-03-01&actividad_hasta=2025-03-31'
+    );
+
+    assert.equal(response.status, 200);
+    assert.match(response.headers['content-type'], /application\/pdf/);
+    assert.match(response.headers['content-disposition'], /reporte-gestion-laboratorista/);
+    assert.equal(response.body.subarray(0, 5).toString('ascii'), '%PDF-');
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('prestamos laboratory status report returns a current-state PDF', async () => {
+  const loaded = loadRoute({
+    pdfDocument: PDFDocument,
+    dbQuery: async (sql) => {
+      if (sql.includes('FROM ual u') && sql.includes('WHERE u.ual_id = $1')) {
+        return {
+          rows: [{ ual_id: 7, nombre: 'Laboratorio A', facultad: 'Facultad A' }],
+        };
+      }
+      return { rows: [] };
+    },
+  });
+
+  try {
+    const app = buildApp(loaded.route, {
+      tipo: 'admin',
+      roles: ['admin'],
+      documento: '100',
+    });
+    const response = await request(app).get('/reportes/laboratorio.pdf?ual_id=7');
+
+    assert.equal(response.status, 200);
+    assert.match(response.headers['content-type'], /application\/pdf/);
+    assert.match(response.headers['content-disposition'], /reporte-estado-laboratorio-7/);
+    assert.equal(response.body.subarray(0, 5).toString('ascii'), '%PDF-');
   } finally {
     loaded.restore();
   }

@@ -7,7 +7,7 @@
 
 <main class="container app-page-shell">
   <section class="app-page-header">
-    <h1 class="app-page-title">Entrega y devolucion</h1>
+    <h1 class="app-page-title">Entrega y devolución</h1>
     <p class="app-page-subtitle">Gestion operativa de solicitudes aprobadas y prestamos activos.</p>
   </section>
 
@@ -302,7 +302,7 @@
             <div id="entregaEquiposAdicionalesSeleccionados" class="d-grid gap-2 mt-2"></div>
           </div>
           <div class="mb-3">
-            <label for="entregaCondicion" class="form-label">Condicion de la entrega *</label>
+            <label for="entregaCondicion" class="form-label">Condición de la entrega *</label>
             <textarea
               class="form-control"
               id="entregaCondicion"
@@ -336,7 +336,7 @@
           <div class="mb-3">
             <label for="incidenciaTipo" class="form-label">Tipo de incidencia *</label>
             <select class="form-select" id="incidenciaTipo" required>
-              <option value="">Selecciona una opcion</option>
+              <option value="">Selecciona una opción</option>
               <option value="danio_fisico">Daño físico</option>
               <option value="faltante">Faltante</option>
               <option value="mal_funcionamiento">Mal funcionamiento</option>
@@ -344,7 +344,7 @@
             </select>
           </div>
           <div class="mb-0">
-            <label for="incidenciaDescripcion" class="form-label">Descripcion *</label>
+            <label for="incidenciaDescripcion" class="form-label">Descripción *</label>
             <textarea
               class="form-control"
               id="incidenciaDescripcion"
@@ -355,14 +355,14 @@
             ></textarea>
           </div>
           <div class="mt-3">
-            <label for="incidenciaEvidencia" class="form-label">Evidencia fotografica</label>
+            <label for="incidenciaEvidencia" class="form-label">Evidencia fotográfica</label>
             <input
               type="file"
               class="form-control"
               id="incidenciaEvidencia"
               accept="image/*"
             >
-            <div class="form-text">Opcional. Puedes adjuntar una imagen de maximo 1 MB.</div>
+            <div class="form-text">Opcional. Puedes adjuntar una imagen de máximo 1 MB.</div>
           </div>
         </div>
         <div class="modal-footer">
@@ -379,7 +379,7 @@
     <div class="modal-content">
       <form id="ultimaHoraForm" novalidate>
         <div class="modal-header">
-          <h5 class="modal-title" id="ultimaHoraModalLabel">Prestamo de ultima hora</h5>
+          <h5 class="modal-title" id="ultimaHoraModalLabel">Préstamo de última hora</h5>
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
         </div>
         <div class="modal-body">
@@ -402,7 +402,7 @@
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
-          <button type="submit" class="btn btn-secondary" id="ultimaHoraSubmitBtn" data-submit-lock="true">Enviar a ultima hora</button>
+          <button type="submit" class="btn btn-secondary" id="ultimaHoraSubmitBtn" data-submit-lock="true">Enviar a última hora</button>
         </div>
       </form>
     </div>
@@ -414,7 +414,7 @@
     <div class="modal-content">
       <form id="devolucionForm" novalidate>
         <div class="modal-header">
-          <h5 class="modal-title" id="devolucionModalLabel">Registrar devolucion</h5>
+          <h5 class="modal-title" id="devolucionModalLabel">Registrar devolución</h5>
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
         </div>
         <div class="modal-body">
@@ -424,7 +424,7 @@
             Registra la devolución cuando recibas físicamente el equipo. Puedes hacerlo antes de la fecha prevista.
           </div>
           <div class="mb-3">
-            <label for="devolucionCondicion" class="form-label">Condicion de la devolucion *</label>
+            <label for="devolucionCondicion" class="form-label">Condición de la devolución *</label>
             <textarea
               class="form-control"
               id="devolucionCondicion"
@@ -447,7 +447,7 @@
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
-          <button type="submit" class="btn btn-warning" id="devolucionSubmitBtn" data-submit-lock="true">Confirmar devolucion</button>
+          <button type="submit" class="btn btn-warning" id="devolucionSubmitBtn" data-submit-lock="true">Confirmar devolución</button>
         </div>
       </form>
     </div>
@@ -835,7 +835,7 @@
       ultimaHoraDocumento.classList.remove('is-invalid');
 
       try {
-        window.MiLabSubmitLock.lock(ultimaHoraSubmitBtn, 'Registrando prestamo de ultima hora...');
+        window.MiLabSubmitLock.lock(ultimaHoraSubmitBtn, 'Registrando préstamo de última hora...');
         var result = await postJson(
           '/milab/prestamos/entrega-equipos/' + encodeURIComponent(ultimaHoraSolicitudId.value) + '/ultima-hora',
           {
@@ -844,12 +844,12 @@
         );
 
         ultimaHoraModal.hide();
-        showAlert('success', result.message || 'Prestamo de ultima hora registrado correctamente.');
+        showAlert('success', result.message || 'Préstamo de última hora registrado correctamente.');
         window.setTimeout(function() {
           window.location.reload();
         }, 900);
       } catch (error) {
-        showAlert('danger', error.message || 'No fue posible registrar el prestamo de ultima hora.');
+        showAlert('danger', error.message || 'No fue posible registrar el préstamo de última hora.');
       } finally {
         window.MiLabSubmitLock.release(ultimaHoraSubmitBtn);
       }
@@ -866,7 +866,7 @@
       devolucionCondicion.classList.remove('is-invalid');
 
       try {
-        window.MiLabSubmitLock.lock(devolucionSubmitBtn, 'Confirmando devolucion...');
+        window.MiLabSubmitLock.lock(devolucionSubmitBtn, 'Confirmando devolución...');
         var result = await postJson(
           '/milab/prestamos/entrega-equipos/' + encodeURIComponent(devolucionSolicitudId.value) + '/recibir',
           {
@@ -878,13 +878,13 @@
         devolucionModal.hide();
         showAlert(
           result.history_warning ? 'warning' : 'success',
-          result.message || 'Devolucion registrada correctamente.'
+          result.message || 'Devolución registrada correctamente.'
         );
         window.setTimeout(function() {
           window.location.reload();
         }, 900);
       } catch (error) {
-        showAlert('danger', error.message || 'No fue posible registrar la devolucion.');
+        showAlert('danger', error.message || 'No fue posible registrar la devolución.');
       } finally {
         window.MiLabSubmitLock.release(devolucionSubmitBtn);
       }

@@ -60,6 +60,7 @@
         type="button"
         class="dropdown-item app-user-menu-action"
         data-guide="mis-cursos"
+        data-guide-module="Capacitación"
         data-bs-toggle="modal"
         data-bs-target="#misCursosModal"
         aria-label="Mis cursos certificados"
@@ -73,7 +74,17 @@
     <li><hr class="dropdown-divider"></li>
     <% accountLinks.forEach(function(item) { %>
       <li>
-        <a class="dropdown-item" href="<%= item.href %>">
+        <a
+          class="dropdown-item"
+          href="<%= item.href %>"
+          <% if (item.href === '/milab/api/sanciones/mis-sanciones') { %>
+            data-guide="nav-mis-sanciones"
+            data-guide-module="Sanciones"
+          <% } else if (item.href === '/milab/prestamos/coordinador/firma') { %>
+            data-guide="nav-prestamos-firma"
+            data-guide-module="Prestamos"
+          <% } %>
+        >
           <i class="bi <%= item.icon %>" aria-hidden="true"></i>
           <span><%= item.label %></span>
         </a>

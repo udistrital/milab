@@ -6,6 +6,7 @@ const request = require('supertest');
 
 const routePath = path.resolve(__dirname, '../../../src/routes/api/verificar_docente.js');
 const dbPath = path.resolve(__dirname, '../../../src/libs/db.js');
+const auditPath = path.resolve(__dirname, '../../../src/libs/paz-y-salvo-audit.js');
 const oatiClientPath = path.resolve(__dirname, '../../../src/libs/oati-client.js');
 const userIdentityPath = path.resolve(__dirname, '../../../src/libs/user-identity.js');
 const authPath = path.resolve(__dirname, '../../../src/routes/middlewares/auth.js');
@@ -30,11 +31,15 @@ function buildApp(route) {
 
 function loadRoute({ multaRows = [] } = {}) {
   const originals = new Map();
+  const queryCalls = [];
   const stubs = [
     [
       dbPath,
       {
-        query: async (sql) => ({ rows: sql.includes('FROM multa m') ? multaRows : [] }),
+        query: async (sql, params) => {
+          queryCalls.push({ sql, params });
+          return { rows: sql.includes('FROM multa m') ? multaRows : [] };
+        },
       },
     ],
     [
@@ -68,6 +73,8 @@ function loadRoute({ multaRows = [] } = {}) {
   ];
 
   delete require.cache[routePath];
+  originals.set(auditPath, require.cache[auditPath]);
+  delete require.cache[auditPath];
 
   for (const [modulePath, stub] of stubs) {
     originals.set(modulePath, require.cache[modulePath]);
@@ -81,6 +88,7 @@ function loadRoute({ multaRows = [] } = {}) {
 
   return {
     route: require(routePath),
+    getQueryCalls: () => queryCalls,
     restore() {
       for (const [modulePath, original] of originals.entries()) {
         if (original) {
@@ -108,6 +116,11 @@ test('verificar_docente parses form submissions and reaches the success flow', a
     assert.equal(response.body.view, 'home/get-info-docente');
     assert.equal(response.body.locals.documento, '79520182');
     assert.equal(response.body.locals.nombre, 'Docente Prueba');
+    const auditCall = loaded.getQueryCalls().find(({ sql }) => sql.includes('INSERT INTO log'));
+    assert.ok(auditCall);
+    assert.equal(auditCall.params[1], '1024467835');
+    assert.equal(auditCall.params[2], 'Consultar paz y salvo docente');
+    assert.equal(auditCall.params[3], 'Sin deudas activas.');
   } finally {
     loaded.restore();
   }

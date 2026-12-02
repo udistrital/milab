@@ -19,6 +19,7 @@ const {
 } = require('../../libs/oati-student-record');
 const { requireRoles } = require('../middlewares/auth');
 const { respondOatiUnavailable } = require('../middlewares/error-handler');
+const { registerPazYSalvoAuditEntry } = require('../../libs/paz-y-salvo-audit');
 
 // Variables de entorno
 require('dotenv').config();
@@ -780,9 +781,7 @@ router.post('/', requireStaffStudentCertificateAccess, function (req, res) {
 
   // Función para subir data a la ba se de datos - certificados solicitadas
 
-  async function submit_data(req) {
-    // Usar pool centralizado
-
+  async function submit_data(data) {
     const {
       usuario_id,
       fecha_creacion,
@@ -792,9 +791,8 @@ router.post('/', requireStaffStudentCertificateAccess, function (req, res) {
       motivo_exp,
       motivo_expedicion,
       multa,
-    } = req;
-    // AQUÍ AGREGAMOS motivo_expedicion AL QUERY
-    return pool.query(
+    } = data;
+    const result = await pool.query(
       'INSERT INTO certificado_estudiante (usuario_id, fecha_creacion, fecha_vencimiento, certificado_id, correo, motivo_exp, motivo_expedicion, multa) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *',
       [
         usuario_id,
@@ -807,6 +805,11 @@ router.post('/', requireStaffStudentCertificateAccess, function (req, res) {
         multa,
       ]
     );
+    await registerPazYSalvoAuditEntry(req, {
+      accion: 'Emitir certificado de paz y salvo estudiantil',
+      detalle: 'Certificado de paz y salvo estudiantil generado.',
+    });
+    return result;
   }
 
   // Función para consultar multas asignadas al usuario

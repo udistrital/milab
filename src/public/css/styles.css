@@ -2805,11 +2805,6 @@ body.app-shell .form-label {
   color: var(--app-text-main);
 }
 
-body.app-shell .form-control,
-body.app-shell .form-select,
-body.app-shell textarea,
-body.app-shell input[type='text'],
-body.app-shell input[type='number'],
 body.app-shell .dashboard-page--simplified {
   display: grid;
   gap: 1.15rem;
@@ -3808,7 +3803,13 @@ body.app-shell input[type='text']:focus,
 body.app-shell input[type='number']:focus,
 body.app-shell input[type='email']:focus,
 body.app-shell input[type='url']:focus,
-body.app-shell input[type='password']:focus {
+body.app-shell input[type='password']:focus,
+body.app-shell input[type='date']:focus,
+body.app-shell input[type='datetime-local']:focus,
+body.app-shell input[type='time']:focus,
+body.app-shell input[type='tel']:focus,
+body.app-shell input[type='search']:focus,
+body.app-shell form select:focus {
   border-color: rgba(255, 191, 0, 0.75);
   box-shadow:
     0 0 0 4px rgba(255, 191, 0, 0.12),
@@ -6337,4 +6338,23 @@ body.app-shell .app-claim-summary {
   max-width: 32rem;
   white-space: normal !important;
   overflow-wrap: anywhere;
+}
+
+body.app-shell .form-control:not(.form-control-sm):not(.form-control-lg):not(.form-control-color),
+body.app-shell .form-select:not(.form-select-sm):not(.form-select-lg),
+body.app-shell form input[type='text']:not(.form-control-sm):not(.form-control-lg),
+body.app-shell form input[type='number']:not(.form-control-sm):not(.form-control-lg),
+body.app-shell form input[type='email']:not(.form-control-sm):not(.form-control-lg),
+body.app-shell form input[type='url']:not(.form-control-sm):not(.form-control-lg),
+body.app-shell form input[type='password']:not(.form-control-sm):not(.form-control-lg),
+body.app-shell form input[type='date']:not(.form-control-sm):not(.form-control-lg),
+body.app-shell form input[type='datetime-local']:not(.form-control-sm):not(.form-control-lg),
+body.app-shell form input[type='time']:not(.form-control-sm):not(.form-control-lg),
+body.app-shell form input[type='tel']:not(.form-control-sm):not(.form-control-lg),
+body.app-shell form input[type='search']:not(.form-control-sm):not(.form-control-lg),
+body.app-shell form select:not(.form-select-sm):not(.form-select-lg),
+body.app-shell form textarea:not(.form-control-sm):not(.form-control-lg) {
+  min-height: 3rem;
+  border-radius: 1rem;
+  color: var(--app-text-main);
 }

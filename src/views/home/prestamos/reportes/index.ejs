@@ -2,8 +2,8 @@
 
 <main class="container app-page-shell">
   <section class="app-page-header">
-    <h1 class="app-page-title">Reportes de prestamos</h1>
-    <p class="app-page-subtitle">Tablero operativo de equipos, solicitudes, practicas, incidencias y uso de salas segun tu alcance.</p>
+    <h1 class="app-page-title">Reportes de préstamos</h1>
+    <p class="app-page-subtitle">Tablero operativo de equipos, solicitudes, prácticas, incidencias y uso de salas según tu alcance.</p>
   </section>
 
   <% if (successMessage) { %>
@@ -41,45 +41,96 @@
           <button type="submit" class="btn btn-perso w-100" data-read-only-lock="true">Aplicar filtro</button>
         </div>
       </form>
-      <div class="d-flex flex-wrap gap-2 mt-3">
-        <a
-          class="btn btn-perso btn-sm"
-          target="_blank"
-          rel="noopener noreferrer"
-          href="/milab/prestamos/reportes/print?autoprint=true&fecha_inicio=<%= encodeURIComponent(filters && filters.fecha_inicio ? filters.fecha_inicio : '') %>&fecha_fin=<%= encodeURIComponent(filters && filters.fecha_fin ? filters.fecha_fin : '') %>"
-        >
-          Imprimir / PDF
-        </a>
-        <a
-          class="btn btn-outline-light btn-sm"
-          href="/milab/prestamos/reportes/export/solicitudes?fecha_inicio=<%= encodeURIComponent(filters && filters.fecha_inicio ? filters.fecha_inicio : '') %>&fecha_fin=<%= encodeURIComponent(filters && filters.fecha_fin ? filters.fecha_fin : '') %>"
-        >
-          Exportar solicitudes CSV
-        </a>
-        <a
-          class="btn btn-outline-light btn-sm"
-          href="/milab/prestamos/reportes/export/practicas?fecha_inicio=<%= encodeURIComponent(filters && filters.fecha_inicio ? filters.fecha_inicio : '') %>&fecha_fin=<%= encodeURIComponent(filters && filters.fecha_fin ? filters.fecha_fin : '') %>"
-        >
-          Exportar practicas CSV
-        </a>
-        <a
-          class="btn btn-outline-light btn-sm"
-          href="/milab/prestamos/reportes/export/incidencias?fecha_inicio=<%= encodeURIComponent(filters && filters.fecha_inicio ? filters.fecha_inicio : '') %>&fecha_fin=<%= encodeURIComponent(filters && filters.fecha_fin ? filters.fecha_fin : '') %>"
-        >
-          Exportar incidencias CSV
-        </a>
-        <a
-          class="btn btn-outline-light btn-sm"
-          href="/milab/prestamos/reportes/export/equipos-top?fecha_inicio=<%= encodeURIComponent(filters && filters.fecha_inicio ? filters.fecha_inicio : '') %>&fecha_fin=<%= encodeURIComponent(filters && filters.fecha_fin ? filters.fecha_fin : '') %>"
-        >
-          Exportar equipos top CSV
-        </a>
-        <a
-          class="btn btn-outline-light btn-sm"
-          href="/milab/prestamos/reportes/export/salas-top?fecha_inicio=<%= encodeURIComponent(filters && filters.fecha_inicio ? filters.fecha_inicio : '') %>&fecha_fin=<%= encodeURIComponent(filters && filters.fecha_fin ? filters.fecha_fin : '') %>"
-        >
-          Exportar salas top CSV
-        </a>
+
+      <div class="row g-3 mt-2">
+        <% if (canDownloadStaffReport) { %>
+          <div class="<%= canViewLaboratoryStatus ? 'col-xl-7' : 'col-12' %>">
+            <form
+              method="get"
+              action="/milab/prestamos/reportes/laboratorista.pdf"
+              class="border rounded p-3 h-100"
+            >
+              <h2 class="h5 mb-3">Reporte de gestión del laboratorista</h2>
+              <div class="mb-3">
+                <label for="laboratoristaDocumento" class="form-label">Laboratorista</label>
+                <select
+                  id="laboratoristaDocumento"
+                  name="laboratorista_documento"
+                  class="form-select"
+                  required
+                >
+                  <option value="" <%= canSelectStaffActor ? 'selected' : '' %> disabled>
+                    Selecciona un laboratorista
+                  </option>
+                  <% (reportActors || []).forEach(function(actor) { %>
+                    <option
+                      value="<%= actor.documento %>"
+                      <%= !canSelectStaffActor && (reportActors || []).length === 1 ? 'selected' : '' %>
+                    >
+                      <%= actor.nombre %>
+                    </option>
+                  <% }) %>
+                </select>
+                <% if (!reportActors || !reportActors.length) { %>
+                  <div class="form-text text-light">No hay laboratoristas disponibles en tu alcance.</div>
+                <% } %>
+              </div>
+              <div class="row g-3">
+                <div class="col-md-6">
+                  <label for="actividadDesde" class="form-label">Desde</label>
+                  <input
+                    type="date"
+                    id="actividadDesde"
+                    name="actividad_desde"
+                    class="form-control"
+                    value="<%= activityFilters && activityFilters.fecha_inicio ? activityFilters.fecha_inicio : '' %>"
+                  >
+                </div>
+                <div class="col-md-6">
+                  <label for="actividadHasta" class="form-label">Hasta</label>
+                  <input
+                    type="date"
+                    id="actividadHasta"
+                    name="actividad_hasta"
+                    class="form-control"
+                    value="<%= activityFilters && activityFilters.fecha_fin ? activityFilters.fecha_fin : '' %>"
+                  >
+                </div>
+              </div>
+              <div class="d-flex flex-wrap gap-2 mt-3">
+                <button type="submit" class="btn btn-perso">Descargar PDF del periodo</button>
+                <button type="submit" name="todo_historico" value="true" class="btn btn-outline-light">
+                  Descargar todo el histórico
+                </button>
+              </div>
+            </form>
+          </div>
+        <% } %>
+
+        <% if (canViewLaboratoryStatus) { %>
+          <div class="<%= canDownloadStaffReport ? 'col-xl-5' : 'col-12' %>">
+            <form
+              method="get"
+              action="/milab/prestamos/reportes/laboratorio.pdf"
+              class="border rounded p-3 h-100"
+            >
+              <h2 class="h5 mb-3">Estado actual del laboratorio</h2>
+              <label for="reporteUalId" class="form-label">Laboratorio</label>
+              <select id="reporteUalId" name="ual_id" class="form-select" required>
+                <option value="" selected disabled>Selecciona un laboratorio</option>
+                <% (reportLaboratories || []).forEach(function(laboratory) { %>
+                  <option value="<%= laboratory.ual_id %>">
+                    <%= laboratory.nombre %> — <%= laboratory.facultad %>
+                  </option>
+                <% }) %>
+              </select>
+              <% if (!reportLaboratories || !reportLaboratories.length) { %>
+                <div class="form-text text-light">No hay laboratorios disponibles en tu alcance.</div>
+              <% } %>
+              <button type="submit" class="btn btn-perso mt-3">Descargar PDF del estado</button>
+            </form>
+          </div>
+        <% } %>
       </div>
     </div>
   </section>
@@ -112,7 +163,7 @@
     <div class="col-xl-2 col-md-4 col-sm-6">
       <article class="card app-form-panel text-light h-100">
         <div class="card-body">
-          <div class="small text-light-emphasis mb-2">Practicas activas</div>
+          <div class="small text-light-emphasis mb-2">Prácticas activas</div>
           <div class="display-6 fw-semibold"><%= stats && Number.isFinite(stats.practicas_activas) ? stats.practicas_activas : 0 %></div>
         </div>
       </article>
@@ -171,7 +222,7 @@
     <div class="col-xl-4">
       <div class="card app-table-panel text-light h-100">
         <div class="card-header">
-          <h5 class="mb-0">Practicas por estado</h5>
+          <h5 class="mb-0">Prácticas por estado</h5>
         </div>
         <div class="card-body">
           <% if (practicasPorEstado && practicasPorEstado.length) { %>
@@ -194,7 +245,7 @@
               </table>
             </div>
           <% } else { %>
-            <div class="alert alert-info mb-0">No hay practicas para el rango seleccionado.</div>
+            <div class="alert alert-info mb-0">No hay prácticas para el rango seleccionado.</div>
           <% } %>
         </div>
       </div>
@@ -267,7 +318,7 @@
     <div class="col-xl-6">
       <div class="card app-table-panel text-light h-100">
         <div class="card-header">
-          <h5 class="mb-0">Practicas por mes</h5>
+          <h5 class="mb-0">Prácticas por mes</h5>
         </div>
         <div class="card-body">
           <% if (practicasPorMes && practicasPorMes.length) { %>
@@ -275,7 +326,7 @@
               <table class="table table-hover table-striped align-middle mb-0">
                 <thead>
                   <tr>
-                    <th>Periodo</th>
+                    <th>Período</th>
                     <th class="text-end">Cantidad</th>
                   </tr>
                 </thead>
@@ -290,7 +341,7 @@
               </table>
             </div>
           <% } else { %>
-            <div class="alert alert-info mb-0">No hay practicas acumuladas por mes en este rango.</div>
+            <div class="alert alert-info mb-0">No hay prácticas acumuladas por mes en este rango.</div>
           <% } %>
         </div>
       </div>
@@ -299,7 +350,7 @@
     <div class="col-xl-6">
       <div class="card app-table-panel text-light h-100">
         <div class="card-header">
-          <h5 class="mb-0">Equipos mas solicitados</h5>
+          <h5 class="mb-0">Equipos más solicitados</h5>
         </div>
         <div class="card-body">
           <% if (equiposTop && equiposTop.length) { %>
@@ -308,7 +359,7 @@
                 <thead>
                   <tr>
                     <th>Equipo</th>
-                    <th>Codigo</th>
+                    <th>Código</th>
                     <th class="text-end">Cantidad</th>
                   </tr>
                 </thead>

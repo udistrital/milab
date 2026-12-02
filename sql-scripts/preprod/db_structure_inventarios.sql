@@ -2,6 +2,14 @@ SET search_path TO milab;
 
 BEGIN;
 
+-- Encuentros conserva las rutas antiguas y guarda en BYTEA las cargas nuevas.
+ALTER TABLE encuentro_evento
+    ADD COLUMN IF NOT EXISTS plantilla_pdf_data BYTEA,
+    ADD COLUMN IF NOT EXISTS banner_data BYTEA;
+
+ALTER TABLE encuentro_evento
+    ALTER COLUMN plantilla_pdf_path DROP NOT NULL;
+
 ALTER TABLE sala
     DROP CONSTRAINT IF EXISTS ck_tipo_espacio_sala;
 

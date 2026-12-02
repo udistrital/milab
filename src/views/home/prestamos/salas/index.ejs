@@ -125,7 +125,7 @@
         <input type="hidden" id="crearFormatoLibre" value="PL_REGLAMENTO_GENERAL">
         <input type="hidden" id="crearFormatoDocente" value="DOC_PRACTICA_DOCENTE_SOLICITUD">
         <div class="col-12">
-          <label for="crearDescripcion" class="form-label">Descripcion</label>
+          <label for="crearDescripcion" class="form-label">Descripción</label>
           <textarea class="form-control" id="crearDescripcion" maxlength="2000" rows="3"><%= selectedSalaInfo?.descripcion || '' %></textarea>
         </div>
         <div class="col-12">
@@ -304,7 +304,7 @@
             <%= selectedSalaInfo ? (selectedSalaInfo.activo ? 'checked' : '') : 'checked' %>
           >
           <label class="form-check-label" for="crearActivo">
-            Activa (si se inactiva quedará no habilitada para prestamo)
+            Activa (si se inactiva, quedará deshabilitada para préstamo).
           </label>
         </div>
         <div class="col-12 d-flex justify-content-end gap-2">
@@ -334,7 +334,7 @@
               <thead>
                 <tr>
                   <th>Nombre</th>
-                  <th>Ubicacion</th>
+                  <th>Ubicación</th>
                   <th>Tipo</th>
                   <th>Capacidad</th>
                   <th>Practicas</th>
@@ -458,15 +458,15 @@
               <input type="number" class="form-control" id="editarCapacidad" min="1" step="1" required>
             </div>
             <div class="col-md-6">
-              <label for="editarFormatoLibre" class="form-label">Formato practica libre</label>
+              <label for="editarFormatoLibre" class="form-label">Formato de práctica libre</label>
               <input type="text" class="form-control" id="editarFormatoLibre" maxlength="80">
             </div>
             <div class="col-md-6">
-              <label for="editarFormatoDocente" class="form-label">Formato practica docente</label>
+              <label for="editarFormatoDocente" class="form-label">Formato de práctica docente</label>
               <input type="text" class="form-control" id="editarFormatoDocente" maxlength="80">
             </div>
             <div class="col-12">
-              <label for="editarDescripcion" class="form-label">Descripcion</label>
+              <label for="editarDescripcion" class="form-label">Descripción</label>
               <textarea class="form-control" id="editarDescripcion" maxlength="2000" rows="3"></textarea>
             </div>
             <div class="col-12">

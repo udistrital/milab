@@ -2,8 +2,8 @@
 
 <main class="container app-page-shell">
   <section class="app-page-header">
-    <h1 class="app-page-title">Mis practicas</h1>
-    <p class="app-page-subtitle">Consulta el estado de tus reservas de practica y cancela las que aun no han sido ejecutadas.</p>
+    <h1 class="app-page-title">Mis prácticas</h1>
+    <p class="app-page-subtitle">Consulta el estado de tus reservas de práctica y cancela las que aún no han sido ejecutadas.</p>
   </section>
 
   <% const weeklyUsage = locals.weeklyUsage || null; %>
@@ -58,7 +58,7 @@
   <section class="card app-table-panel text-light">
     <div class="card-header d-flex justify-content-between align-items-center gap-3 flex-wrap">
       <h5 class="mb-0">Reservas registradas</h5>
-      <a class="btn btn-perso btn-sm" href="/milab/prestamos/practicas/solicitar">Nueva practica</a>
+      <a class="btn btn-perso btn-sm" href="/milab/prestamos/practicas/solicitar">Nueva práctica</a>
     </div>
     <div class="card-body">
       <% if (reservas && reservas.length > 0) { %>
@@ -79,12 +79,12 @@
                 <div class="card-body">
                   <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
                     <div>
-                      <h5 class="mb-1 text-capitalize"><%= item.tipo_practica || 'Practica' %></h5>
+                      <h5 class="mb-1 text-capitalize"><%= item.tipo_practica || 'Práctica' %></h5>
                       <div class="small text-light-emphasis"><%= item.facultad || '-' %> - <%= item.laboratorio || '-' %></div>
                       <div class="small text-light-emphasis">Sala: <%= item.sala_nombre || 'Sin sala asignada' %></div>
                     </div>
                     <span class="badge <%= item.estado === 'pendiente' || item.estado === 'por_aprobacion' ? 'bg-warning text-dark' : item.estado === 'con_comentarios' ? 'bg-info text-dark' : item.estado === 'en_cola' ? 'bg-secondary' : item.estado === 'aprobada' ? 'bg-success' : item.estado === 'activa' || item.estado === 'iniciada' ? 'bg-info text-dark' : item.estado === 'completada' || item.estado === 'finalizada' ? 'bg-primary' : item.estado === 'rechazada' ? 'bg-danger' : 'bg-secondary' %>">
-                      <%= item.estado === 'en_cola' ? 'En cola' : item.estado === 'por_aprobacion' ? 'Por aprobacion' : item.estado === 'con_comentarios' ? 'Con comentarios' : item.estado === 'iniciada' ? 'Iniciada' : item.estado === 'finalizada' ? 'Finalizada' : item.estado ? item.estado.charAt(0).toUpperCase() + item.estado.slice(1) : 'Sin estado' %>
+                      <%= item.estado === 'en_cola' ? 'En cola' : item.estado === 'por_aprobacion' ? 'Por aprobación' : item.estado === 'con_comentarios' ? 'Con comentarios' : item.estado === 'iniciada' ? 'Iniciada' : item.estado === 'finalizada' ? 'Finalizada' : item.estado ? item.estado.charAt(0).toUpperCase() + item.estado.slice(1) : 'Sin estado' %>
                     </span>
                   </div>
 
@@ -95,11 +95,11 @@
                     <%= item.fecha_fin ? new Date(item.fecha_fin).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : '-' %>
                   </div>
 
-                  <div class="small text-light-emphasis mb-1">Categoria</div>
-                  <div class="mb-3 text-capitalize"><%= item.categoria_practica || '-' %></div>
+                  <div class="small text-light-emphasis mb-1">Categoría</div>
+                  <div class="mb-3"><%= item.categoria_practica === 'academica' ? 'Académica' : item.categoria_practica === 'extension' ? 'Extensión' : item.categoria_practica === 'investigacion' ? 'Investigación' : item.categoria_practica === 'otra' ? 'Otra' : item.categoria_practica || '-' %></div>
 
                   <% if (item.practica_id) { %>
-                    <div class="small text-light-emphasis mb-1">Practica configurada</div>
+                    <div class="small text-light-emphasis mb-1">Práctica configurada</div>
                     <div class="mb-3">
                       <div><%= item.practica_nombre || ('ID ' + item.practica_id) %></div>
                       <% if (item.asignatura_codigo || item.asignatura_nombre) { %>
@@ -129,7 +129,7 @@
                     <% } %>
                   <% } %>
 
-                  <div class="small text-light-emphasis mb-1">Justificacion</div>
+                  <div class="small text-light-emphasis mb-1">Justificación</div>
                   <div class="mb-3"><%= item.justificacion || '-' %></div>
 
                   <% if (item.motivo_rechazo) { %>
@@ -182,7 +182,7 @@
         </div>
       <% } else { %>
         <div class="alert alert-info mb-0">
-          Aun no has registrado practicas.
+          Aún no has registrado prácticas.
         </div>
       <% } %>
     </div>
@@ -226,18 +226,18 @@
     document.querySelectorAll('.js-cancel-practice').forEach(function(button) {
       button.addEventListener('click', async function() {
         var reservationId = button.getAttribute('data-reservation-id');
-        if (!reservationId || !(await window.MiLabDialogs.confirm('¿Deseas cancelar esta practica?'))) return;
+        if (!reservationId || !(await window.MiLabDialogs.confirm('¿Deseas cancelar esta práctica?'))) return;
 
         button.disabled = true;
 
         try {
           var result = await postJson('/milab/prestamos/practicas/' + encodeURIComponent(reservationId) + '/cancelar');
-          showAlert('success', result.message || 'Practica cancelada correctamente.');
+          showAlert('success', result.message || 'Práctica cancelada correctamente.');
           window.setTimeout(function() {
             window.location.reload();
           }, 900);
         } catch (error) {
-          showAlert('danger', error.message || 'No fue posible cancelar la practica.');
+          showAlert('danger', error.message || 'No fue posible cancelar la práctica.');
           button.disabled = false;
         }
       });
