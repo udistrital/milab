@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS periodo_academico_historial (
             OR (NOT activo AND fecha_desactivacion IS NOT NULL))
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS uq_periodo_academico_historial_activo
+CREATE UNIQUE INDEX IF NOT EXISTS idx_periodo_academico_historial_activo
     ON periodo_academico_historial (activo)
     WHERE activo = TRUE;
 
@@ -97,7 +97,7 @@ BEGIN
 END
 $$;
 
-CREATE INDEX IF NOT EXISTS idx_coordinador_ual_encargado_documento
+CREATE INDEX IF NOT EXISTS idx_coordinador_ual_encargado_coordinador_documento
     ON coordinador_ual_encargado(coordinador_documento);
 
 COMMENT ON TABLE coordinador_ual_encargado IS
@@ -143,10 +143,11 @@ END
 $$;
 
 ALTER TABLE inventario_carga
-    DROP CONSTRAINT IF EXISTS inventario_carga_estado_check;
+    DROP CONSTRAINT IF EXISTS inventario_carga_estado_check,
+    DROP CONSTRAINT IF EXISTS ck_estado_inventario_carga;
 
 ALTER TABLE inventario_carga
-    ADD CONSTRAINT inventario_carga_estado_check
+    ADD CONSTRAINT ck_estado_inventario_carga
     CHECK (estado IN ('previsualizada', 'pendiente_aprobacion', 'devuelta', 'aprobada', 'rechazada', 'cancelada'));
 
 ALTER TABLE inventario
@@ -161,10 +162,10 @@ ALTER TABLE inventario
     DROP CONSTRAINT IF EXISTS uq_serie_inventario,
     DROP CONSTRAINT IF EXISTS uq_placa_inventario;
 
-CREATE UNIQUE INDEX IF NOT EXISTS uq_inventario_serie_activo
+CREATE UNIQUE INDEX IF NOT EXISTS idx_inventario_serie
     ON inventario(serie)
     WHERE serie IS NOT NULL AND estado_aprobacion <> 'rechazado';
-CREATE UNIQUE INDEX IF NOT EXISTS uq_inventario_placa_activa
+CREATE UNIQUE INDEX IF NOT EXISTS idx_inventario_placa
     ON inventario(placa)
     WHERE placa IS NOT NULL AND estado_aprobacion <> 'rechazado';
 
@@ -172,41 +173,44 @@ DO $$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conname = 'ck_inventario_tipo_inventario'
+        WHERE conname IN ('ck_inventario_tipo_inventario', 'ck_tipo_inventario_inventario')
           AND conrelid = 'milab.inventario'::regclass
     ) THEN
         ALTER TABLE inventario
-            ADD CONSTRAINT ck_inventario_tipo_inventario
+            ADD CONSTRAINT ck_tipo_inventario_inventario
             CHECK (tipo_inventario IN ('legado', 'equipo_arka', 'complementario', 'reactivo'));
     END IF;
 
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conname = 'ck_inventario_estado_aprobacion'
+        WHERE conname IN ('ck_inventario_estado_aprobacion', 'ck_estado_aprobacion_inventario')
           AND conrelid = 'milab.inventario'::regclass
     ) THEN
         ALTER TABLE inventario
-            ADD CONSTRAINT ck_inventario_estado_aprobacion
+            ADD CONSTRAINT ck_estado_aprobacion_inventario
             CHECK (estado_aprobacion IN ('pendiente', 'aprobado', 'rechazado'));
     END IF;
 
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conname = 'ck_inventario_modo_control'
+        WHERE conname IN ('ck_inventario_modo_control', 'ck_modo_control_inventario')
           AND conrelid = 'milab.inventario'::regclass
     ) THEN
         ALTER TABLE inventario
-            ADD CONSTRAINT ck_inventario_modo_control
+            ADD CONSTRAINT ck_modo_control_inventario
             CHECK (modo_control IN ('individual', 'cantidad'));
     END IF;
 
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conname = 'ck_inventario_requisitos_por_tipo'
+        WHERE conname IN (
+            'ck_inventario_requisitos_por_tipo',
+            'ck_placa_nombre_bien_tipo_inventario_atributos_inventario'
+        )
           AND conrelid = 'milab.inventario'::regclass
     ) THEN
         ALTER TABLE inventario
-            ADD CONSTRAINT ck_inventario_requisitos_por_tipo
+            ADD CONSTRAINT ck_placa_nombre_bien_tipo_inventario_atributos_inventario
             CHECK (
                 tipo_inventario = 'legado'
                 OR (
@@ -228,11 +232,14 @@ BEGIN
 
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conname = 'ck_inventario_atributos_longitudes'
+        WHERE conname IN (
+            'ck_inventario_atributos_longitudes',
+            'ck_tipo_inventario_atributos_inventario'
+        )
           AND conrelid = 'milab.inventario'::regclass
     ) THEN
         ALTER TABLE inventario
-            ADD CONSTRAINT ck_inventario_atributos_longitudes
+            ADD CONSTRAINT ck_tipo_inventario_atributos_inventario
             CHECK (
                 tipo_inventario = 'legado'
                 OR (
@@ -302,7 +309,8 @@ ALTER TABLE inventario_identificador
 
 ALTER TABLE inventario_identificador
     DROP CONSTRAINT IF EXISTS ck_inventario_identificador_tipo,
-    ADD CONSTRAINT ck_inventario_identificador_tipo
+    DROP CONSTRAINT IF EXISTS ck_tipo_etiqueta_inventario_identificador,
+    ADD CONSTRAINT ck_tipo_etiqueta_inventario_identificador
         CHECK (
             tipo IN (
                 'placa_arka',
@@ -321,7 +329,7 @@ ALTER TABLE inventario_identificador
             )
         ) NOT VALID;
 
-CREATE UNIQUE INDEX IF NOT EXISTS uq_inventario_identificador_ual_valor
+CREATE UNIQUE INDEX IF NOT EXISTS idx_inventario_identificador_ual_id_valor_normalizado
     ON inventario_identificador(ual_id, valor_normalizado)
     WHERE activo = TRUE;
 
@@ -343,11 +351,11 @@ DO $$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conname = 'ck_inventario_existencia_unidad_no_vacia'
+        WHERE conname IN ('ck_inventario_existencia_unidad_no_vacia', 'ck_unidad_inventario_existencia')
           AND conrelid = 'milab.inventario_existencia'::regclass
     ) THEN
         ALTER TABLE inventario_existencia
-            ADD CONSTRAINT ck_inventario_existencia_unidad_no_vacia
+            ADD CONSTRAINT ck_unidad_inventario_existencia
             CHECK (BTRIM(unidad) <> '') NOT VALID;
     END IF;
 END
@@ -391,10 +399,11 @@ $$;
 
 ALTER TABLE inventario_estado_laboratorio
     DROP CONSTRAINT IF EXISTS inventario_estado_laboratorio_estado_check,
-    DROP CONSTRAINT IF EXISTS ck_inventario_estado_laboratorio_estado;
+    DROP CONSTRAINT IF EXISTS ck_inventario_estado_laboratorio_estado,
+    DROP CONSTRAINT IF EXISTS ck_estado_inventario_estado_laboratorio;
 
 ALTER TABLE inventario_estado_laboratorio
-    ADD CONSTRAINT ck_inventario_estado_laboratorio_estado
+    ADD CONSTRAINT ck_estado_inventario_estado_laboratorio
     CHECK (estado IN ('pendiente', 'pendiente_aprobacion', 'devuelta', 'aprobado', 'rechazado'));
 
 CREATE TABLE IF NOT EXISTS inventario_auditoria (
@@ -687,10 +696,10 @@ ALTER TABLE equipo
     DROP COLUMN IF EXISTS ubicacion,
     DROP COLUMN IF EXISTS activo;
 
-CREATE UNIQUE INDEX IF NOT EXISTS uq_equipo_inventario_id
+CREATE UNIQUE INDEX IF NOT EXISTS idx_equipo_inventario_id
     ON equipo(inventario_id);
 
-CREATE UNIQUE INDEX IF NOT EXISTS uq_inventario_codigo_equipo_activo
+CREATE UNIQUE INDEX IF NOT EXISTS idx_inventario_aux
     ON inventario ((
         CASE
             WHEN tipo_inventario = 'equipo_arka' THEN placa
@@ -751,11 +760,14 @@ DO $$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conname = 'ck_inventario_equipo_atributos_longitudes'
+        WHERE conname IN (
+            'ck_inventario_equipo_atributos_longitudes',
+            'ck_tipo_inventario_atributos_inventario_aux_2'
+        )
           AND conrelid = 'milab.inventario'::regclass
     ) THEN
         ALTER TABLE inventario
-            ADD CONSTRAINT ck_inventario_equipo_atributos_longitudes
+            ADD CONSTRAINT ck_tipo_inventario_atributos_inventario_aux_2
             CHECK (
                 tipo_inventario <> 'legado'
                 OR (
@@ -770,17 +782,17 @@ BEGIN
 END
 $$;
 
-CREATE INDEX IF NOT EXISTS idx_inventario_laboratorio_estado
+CREATE INDEX IF NOT EXISTS idx_inventario_laboratorio_ual_id_tipo_inventario_estado_aproba
     ON inventario(laboratorio_ual_id, tipo_inventario, estado_aprobacion);
-CREATE INDEX IF NOT EXISTS idx_inventario_carga_estado
+CREATE INDEX IF NOT EXISTS idx_inventario_carga_ual_id_estado_fecha_creacion
     ON inventario_carga(ual_id, estado, fecha_creacion DESC);
-CREATE INDEX IF NOT EXISTS idx_inventario_carga_fila_estado
+CREATE INDEX IF NOT EXISTS idx_inventario_carga_fila_inventario_carga_id_estado
     ON inventario_carga_fila(inventario_carga_id, estado);
-CREATE INDEX IF NOT EXISTS idx_inventario_identificador_inventario
+CREATE INDEX IF NOT EXISTS idx_inventario_identificador_inventario_id
     ON inventario_identificador(inventario_id);
-CREATE INDEX IF NOT EXISTS idx_inventario_existencia_inventario
+CREATE INDEX IF NOT EXISTS idx_inventario_existencia_inventario_id
     ON inventario_existencia(inventario_id);
-CREATE INDEX IF NOT EXISTS idx_inventario_auditoria_laboratorio_fecha
+CREATE INDEX IF NOT EXISTS idx_inventario_auditoria_ual_id_fecha_creacion
     ON inventario_auditoria(ual_id, fecha_creacion DESC);
 
 COMMENT ON TABLE inventario_auditoria IS
@@ -816,15 +828,15 @@ CREATE TABLE IF NOT EXISTS arka_conciliacion_corrida (
             OR (tipo = 'manual' AND periodo_mensual IS NULL))
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS uq_arka_conciliacion_corrida_activa_coordinador
+CREATE UNIQUE INDEX IF NOT EXISTS idx_arka_conciliacion_corrida_coordinador_documento
     ON arka_conciliacion_corrida(coordinador_documento)
     WHERE estado IN ('en_cola', 'procesando');
-CREATE UNIQUE INDEX IF NOT EXISTS uq_arka_conciliacion_corrida_periodo_mensual
+CREATE UNIQUE INDEX IF NOT EXISTS idx_arka_conciliacion_corrida_coordinador_documento_periodo_men
     ON arka_conciliacion_corrida(coordinador_documento, periodo_mensual)
     WHERE tipo = 'mensual';
-CREATE INDEX IF NOT EXISTS idx_arka_conciliacion_corrida_ultima
+CREATE INDEX IF NOT EXISTS idx_arka_conciliacion_corrida_coordinador_documento_estado_fech
     ON arka_conciliacion_corrida(coordinador_documento, estado, fecha_fin DESC);
-CREATE INDEX IF NOT EXISTS idx_arka_conciliacion_corrida_cola
+CREATE INDEX IF NOT EXISTS idx_arka_conciliacion_corrida_estado_fecha_solicitud_id
     ON arka_conciliacion_corrida(estado, fecha_solicitud, id);
 
 CREATE TABLE IF NOT EXISTS arka_conciliacion_ual (
@@ -907,9 +919,9 @@ BEGIN
 END
 $$;
 
-CREATE INDEX IF NOT EXISTS idx_arka_conciliacion_detalle_ual_estado
+CREATE INDEX IF NOT EXISTS idx_arka_conciliacion_detalle_arka_conciliacion_corrida_id_ual_
     ON arka_conciliacion_detalle(arka_conciliacion_corrida_id, ual_id, estado);
-CREATE INDEX IF NOT EXISTS idx_arka_conciliacion_detalle_alertas
+CREATE INDEX IF NOT EXISTS idx_arka_conciliacion_detalle_arka_conciliacion_corrida_id_esta
     ON arka_conciliacion_detalle(arka_conciliacion_corrida_id, estado)
     WHERE estado <> 'coincide';
 
@@ -928,7 +940,7 @@ CREATE TABLE IF NOT EXISTS arka_conciliacion_alerta (
     UNIQUE (coordinador_documento, clave_alerta)
 );
 
-CREATE INDEX IF NOT EXISTS idx_arka_conciliacion_alerta_activa
+CREATE INDEX IF NOT EXISTS idx_arka_conciliacion_alerta_coordinador_documento_ual_id_ultim
     ON arka_conciliacion_alerta(coordinador_documento, ual_id, ultima_aparicion DESC)
     WHERE estado = 'activa';
 
@@ -969,13 +981,13 @@ CREATE TABLE IF NOT EXISTS prestamo_ual_configuracion (
     fecha_modificacion TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT pk_prestamo_ual_configuracion PRIMARY KEY (ual_id),
     CONSTRAINT fk_prestamo_ual_configuracion_ual FOREIGN KEY (ual_id) REFERENCES ual(ual_id) ON DELETE CASCADE,
-    CONSTRAINT ck_prestamo_ual_cantidad_bancos CHECK (cantidad_bancos >= 0),
-    CONSTRAINT ck_prestamo_ual_capacidad_por_banco CHECK (capacidad_por_banco >= 0),
-    CONSTRAINT ck_prestamo_ual_solicitud_despues_inicio_minutos
+    CONSTRAINT ck_cantidad_bancos_prestamo_ual_configuracion CHECK (cantidad_bancos >= 0),
+    CONSTRAINT ck_capacidad_por_banco_prestamo_ual_configuracion CHECK (capacidad_por_banco >= 0),
+    CONSTRAINT ck_max_minutos_solicitud_despues_inicio_prestamo_ual_configurac
         CHECK (max_minutos_solicitud_despues_inicio BETWEEN 1 AND 60),
-    CONSTRAINT ck_prestamo_ual_anticipacion_devolucion_minutos
+    CONSTRAINT ck_minutos_antes_fin_segundo_bloque_prestamo_ual_configuracion
         CHECK (minutos_antes_fin_segundo_bloque BETWEEN 1 AND 60),
-    CONSTRAINT ck_prestamo_ual_bancos_consistencia CHECK (
+    CONSTRAINT ck_tiene_bancos_cantidad_bancos_prestamo_ual_configuracion CHECK (
         (tiene_bancos = FALSE AND cantidad_bancos = 0) OR
         (tiene_bancos = TRUE AND cantidad_bancos > 0)
     )
@@ -995,11 +1007,14 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1
         FROM pg_constraint
-        WHERE conname = 'ck_prestamo_ual_capacidad_por_banco'
+        WHERE conname IN (
+            'ck_prestamo_ual_capacidad_por_banco',
+            'ck_capacidad_por_banco_prestamo_ual_configuracion'
+        )
           AND conrelid = 'prestamo_ual_configuracion'::regclass
     ) THEN
         ALTER TABLE prestamo_ual_configuracion
-            ADD CONSTRAINT ck_prestamo_ual_capacidad_por_banco
+            ADD CONSTRAINT ck_capacidad_por_banco_prestamo_ual_configuracion
             CHECK (capacidad_por_banco >= 0);
     END IF;
 END $$;
@@ -1013,7 +1028,8 @@ BEGIN
           AND column_name = 'prestamo_equipos_ambito'
     ) THEN
         ALTER TABLE prestamo_ual_configuracion
-            DROP CONSTRAINT IF EXISTS ck_prestamo_ual_equipos_ambito;
+            DROP CONSTRAINT IF EXISTS ck_prestamo_ual_equipos_ambito,
+            DROP CONSTRAINT IF EXISTS ck_prestamo_equipos_ambito_prestamo_ual_configuracion;
         EXECUTE '
             UPDATE prestamo_ual_configuracion
             SET prestamo_equipos_interno = prestamo_equipos_ambito IN (''interno'', ''ambos''),
@@ -1035,11 +1051,11 @@ BEGIN
         IF NOT EXISTS (
             SELECT 1
             FROM pg_constraint
-            WHERE conname = 'ck_solicitud_prestamo_ambito'
+            WHERE conname IN ('ck_solicitud_prestamo_ambito', 'ck_ambito_prestamo_solicitud_prestamo')
               AND conrelid = 'solicitud_prestamo'::regclass
         ) THEN
             ALTER TABLE solicitud_prestamo
-                ADD CONSTRAINT ck_solicitud_prestamo_ambito
+                ADD CONSTRAINT ck_ambito_prestamo_solicitud_prestamo
                 CHECK (ambito_prestamo IN ('interno', 'externo'));
         END IF;
     END IF;
@@ -1047,22 +1063,28 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1
         FROM pg_constraint
-        WHERE conname = 'ck_prestamo_ual_solicitud_despues_inicio_minutos'
+        WHERE conname IN (
+            'ck_prestamo_ual_solicitud_despues_inicio_minutos',
+            'ck_max_minutos_solicitud_despues_inicio_prestamo_ual_configurac'
+        )
           AND conrelid = 'prestamo_ual_configuracion'::regclass
     ) THEN
         ALTER TABLE prestamo_ual_configuracion
-            ADD CONSTRAINT ck_prestamo_ual_solicitud_despues_inicio_minutos
+            ADD CONSTRAINT ck_max_minutos_solicitud_despues_inicio_prestamo_ual_configurac
             CHECK (max_minutos_solicitud_despues_inicio BETWEEN 1 AND 60);
     END IF;
 
     IF NOT EXISTS (
         SELECT 1
         FROM pg_constraint
-        WHERE conname = 'ck_prestamo_ual_anticipacion_devolucion_minutos'
+        WHERE conname IN (
+            'ck_prestamo_ual_anticipacion_devolucion_minutos',
+            'ck_minutos_antes_fin_segundo_bloque_prestamo_ual_configuracion'
+        )
           AND conrelid = 'prestamo_ual_configuracion'::regclass
     ) THEN
         ALTER TABLE prestamo_ual_configuracion
-            ADD CONSTRAINT ck_prestamo_ual_anticipacion_devolucion_minutos
+            ADD CONSTRAINT ck_minutos_antes_fin_segundo_bloque_prestamo_ual_configuracion
             CHECK (minutos_antes_fin_segundo_bloque BETWEEN 1 AND 60);
     END IF;
 END $$;
@@ -1301,10 +1323,10 @@ BEGIN
 
     IF unique_constraint_name IS NULL THEN
         ALTER TABLE curso
-            ADD CONSTRAINT uq_curso_codigo_curso UNIQUE (codigo_curso);
-    ELSIF unique_constraint_name <> 'uq_curso_codigo_curso' THEN
+            ADD CONSTRAINT uq_codigo_curso_curso UNIQUE (codigo_curso);
+    ELSIF unique_constraint_name <> 'uq_codigo_curso_curso' THEN
         EXECUTE format(
-            'ALTER TABLE curso RENAME CONSTRAINT %I TO uq_curso_codigo_curso',
+            'ALTER TABLE curso RENAME CONSTRAINT %I TO uq_codigo_curso_curso',
             unique_constraint_name
         );
     END IF;
@@ -1472,9 +1494,9 @@ BEGIN
 END
 $$;
 
-CREATE INDEX IF NOT EXISTS idx_curso_laboratorio_curso
+CREATE INDEX IF NOT EXISTS idx_curso_laboratorio_curso_id
     ON curso_laboratorio(curso_id);
-CREATE INDEX IF NOT EXISTS idx_curso_laboratorio_laboratorio
+CREATE INDEX IF NOT EXISTS idx_curso_laboratorio_ual_id
     ON curso_laboratorio(ual_id);
 
 DO $$
@@ -1556,9 +1578,9 @@ BEGIN
 END
 $$;
 
-CREATE INDEX IF NOT EXISTS idx_equipo_especializado_curso
+CREATE INDEX IF NOT EXISTS idx_equipo_especializado_curso_id
     ON equipo_especializado(curso_id);
-CREATE INDEX IF NOT EXISTS idx_equipo_especializado_equipo
+CREATE INDEX IF NOT EXISTS idx_equipo_especializado_equipo_id
     ON equipo_especializado(equipo_id);
 
 ALTER TABLE solicitud_capacitacion
@@ -1621,9 +1643,364 @@ BEGIN
 END
 $$;
 
-DROP INDEX IF EXISTS uq_solicitante_documento_codigo_curso_estado_solicitud_capacitacion;
-CREATE UNIQUE INDEX IF NOT EXISTS uq_solicitante_documento_curso_estado_solicitud_capacitacion
+DROP INDEX IF EXISTS uq_solicitante_documento_codigo_curso_estado_solicitud_capacita;
+DROP INDEX IF EXISTS uq_solicitante_documento_curso_estado_solicitud_capacitacion;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_solicitud_capacitacion_solicitante_documento_curso_id_estad
     ON solicitud_capacitacion(solicitante_documento, curso_id, estado)
     WHERE estado IN ('pendiente','notificado','notificado_programada');
+
+-- Fase 3 OATI: normaliza nombres sin modificar las definiciones de restricciones ni índices.
+CREATE TEMP TABLE _oati_constraint_renames ON COMMIT DROP AS
+WITH raw AS (
+    SELECT
+        constraint_row.oid AS constraint_oid,
+        constraint_row.conrelid AS table_oid,
+        schema_row.oid AS namespace_oid,
+        schema_row.nspname::TEXT AS schema_name,
+        table_row.relname::TEXT AS table_name,
+        constraint_row.conname::TEXT AS old_name,
+        constraint_row.contype,
+        constraint_row.conindid AS constraint_index_oid,
+        COALESCE(
+            (
+                SELECT string_agg(attribute_row.attname::TEXT, '_' ORDER BY key_column.ordinality)
+                FROM unnest(constraint_row.conkey) WITH ORDINALITY AS key_column(attnum, ordinality)
+                JOIN pg_attribute attribute_row
+                    ON attribute_row.attrelid = constraint_row.conrelid
+                   AND attribute_row.attnum = key_column.attnum
+                   AND NOT attribute_row.attisdropped
+            ),
+            'regla'
+        ) AS column_names,
+        referenced_table.relname::TEXT AS referenced_table
+    FROM pg_constraint constraint_row
+    JOIN pg_class table_row ON table_row.oid = constraint_row.conrelid
+    JOIN pg_namespace schema_row ON schema_row.oid = table_row.relnamespace
+    LEFT JOIN pg_class referenced_table ON referenced_table.oid = constraint_row.confrelid
+    WHERE schema_row.nspname = 'milab'
+      AND constraint_row.contype IN ('p', 'f', 'u', 'c')
+),
+named AS (
+    SELECT
+        raw.*,
+        CASE raw.contype
+            WHEN 'p' THEN LEFT('pk_' || raw.table_name, 63)
+            WHEN 'f' THEN LEFT('fk_' || raw.table_name || '_' || raw.referenced_table, 63)
+            WHEN 'u' THEN LEFT('uq_' || raw.column_names || '_' || raw.table_name, 63)
+            WHEN 'c' THEN LEFT('ck_' || raw.column_names || '_' || raw.table_name, 63)
+        END AS base_name
+    FROM raw
+),
+ranked AS (
+    SELECT
+        named.*,
+        COUNT(*) OVER (
+            PARTITION BY
+                CASE WHEN named.contype IN ('p', 'u') THEN named.namespace_oid ELSE named.table_oid END,
+                CASE WHEN named.contype IN ('p', 'u') THEN 'namespace' ELSE 'table' END,
+                named.base_name
+        ) AS candidate_count,
+        ROW_NUMBER() OVER (
+            PARTITION BY
+                CASE WHEN named.contype IN ('p', 'u') THEN named.namespace_oid ELSE named.table_oid END,
+                CASE WHEN named.contype IN ('p', 'u') THEN 'namespace' ELSE 'table' END,
+                named.base_name
+            ORDER BY (named.old_name = named.base_name) DESC, named.table_oid, named.old_name
+        ) AS candidate_rank
+    FROM named
+)
+SELECT
+    ranked.constraint_oid,
+    ranked.table_oid,
+    ranked.namespace_oid,
+    ranked.schema_name,
+    ranked.table_name,
+    ranked.old_name,
+    ranked.contype,
+    ranked.constraint_index_oid,
+    CASE
+        WHEN ranked.candidate_rank > 1 THEN
+            LEFT(
+                ranked.base_name,
+                63 - LENGTH('_aux_' || ranked.candidate_rank::TEXT)
+            ) || '_aux_' || ranked.candidate_rank::TEXT
+        ELSE ranked.base_name
+    END AS new_name,
+    'oati_tmp_c_' || SUBSTRING(MD5(ranked.table_oid::TEXT || ':' || ranked.old_name), 1, 24) AS temp_name
+FROM ranked;
+
+CREATE TEMP TABLE _oati_index_renames ON COMMIT DROP AS
+WITH raw AS (
+    SELECT
+        index_row.indexrelid AS index_oid,
+        index_row.indrelid AS table_oid,
+        schema_row.oid AS namespace_oid,
+        schema_row.nspname::TEXT AS schema_name,
+        table_row.relname::TEXT AS table_name,
+        index_relation.relname::TEXT AS old_name,
+        COALESCE(
+            (
+                SELECT string_agg(
+                    CASE
+                        WHEN key_column.attnum = 0 THEN 'aux'
+                        ELSE attribute_row.attname::TEXT
+                    END,
+                    '_' ORDER BY key_column.ordinality
+                )
+                FROM unnest(index_row.indkey) WITH ORDINALITY AS key_column(attnum, ordinality)
+                LEFT JOIN pg_attribute attribute_row
+                    ON attribute_row.attrelid = index_row.indrelid
+                   AND attribute_row.attnum = key_column.attnum
+                   AND NOT attribute_row.attisdropped
+                WHERE key_column.ordinality <= index_row.indnkeyatts
+            ),
+            'aux'
+        ) AS column_names,
+        pg_get_indexdef(index_row.indexrelid) AS index_definition
+    FROM pg_index index_row
+    JOIN pg_class table_row ON table_row.oid = index_row.indrelid
+    JOIN pg_class index_relation ON index_relation.oid = index_row.indexrelid
+    JOIN pg_namespace schema_row ON schema_row.oid = table_row.relnamespace
+    WHERE schema_row.nspname = 'milab'
+      AND NOT EXISTS (
+          SELECT 1
+          FROM pg_constraint constraint_row
+          WHERE constraint_row.conindid = index_row.indexrelid
+      )
+),
+named AS (
+    SELECT
+        raw.*,
+        LEFT('idx_' || raw.table_name || '_' || raw.column_names, 63) AS base_name
+    FROM raw
+),
+ranked AS (
+    SELECT
+        named.*,
+        COUNT(*) OVER (
+            PARTITION BY named.namespace_oid, named.base_name
+        ) AS candidate_count,
+        ROW_NUMBER() OVER (
+            PARTITION BY named.namespace_oid, named.base_name
+            ORDER BY
+                (named.old_name = named.base_name) DESC,
+                named.table_oid,
+                named.index_definition,
+                named.old_name
+        ) AS candidate_rank
+    FROM named
+)
+SELECT
+    ranked.index_oid,
+    ranked.table_oid,
+    ranked.namespace_oid,
+    ranked.schema_name,
+    ranked.table_name,
+    ranked.old_name,
+    CASE
+        WHEN ranked.candidate_rank > 1 THEN
+            LEFT(
+                ranked.base_name,
+                63 - LENGTH('_aux_' || ranked.candidate_rank::TEXT)
+            ) || '_aux_' || ranked.candidate_rank::TEXT
+        ELSE ranked.base_name
+    END AS new_name,
+    'oati_tmp_i_' || SUBSTRING(MD5(ranked.index_oid::TEXT || ':' || ranked.old_name), 1, 24) AS temp_name
+FROM ranked;
+
+DO $$
+DECLARE
+    conflict RECORD;
+BEGIN
+    SELECT table_name, new_name
+    INTO conflict
+    FROM _oati_constraint_renames
+    GROUP BY table_oid, table_name, new_name
+    HAVING COUNT(*) > 1
+    LIMIT 1;
+    IF FOUND THEN
+        RAISE EXCEPTION 'Colisión de nombres OATI para restricciones en %.%', conflict.table_name, conflict.new_name;
+    END IF;
+
+    SELECT new_name
+    INTO conflict
+    FROM _oati_constraint_renames
+    WHERE contype IN ('p', 'u')
+    GROUP BY namespace_oid, new_name
+    HAVING COUNT(*) > 1
+    LIMIT 1;
+    IF FOUND THEN
+        RAISE EXCEPTION 'Colisión de nombres OATI para índices de restricciones: %', conflict.new_name;
+    END IF;
+
+    SELECT new_name
+    INTO conflict
+    FROM _oati_index_renames
+    GROUP BY namespace_oid, new_name
+    HAVING COUNT(*) > 1
+    LIMIT 1;
+    IF FOUND THEN
+        RAISE EXCEPTION 'Colisión de nombres OATI para índices: %', conflict.new_name;
+    END IF;
+
+    SELECT constraint_map.table_name, constraint_map.new_name
+    INTO conflict
+    FROM _oati_constraint_renames constraint_map
+    JOIN pg_constraint existing_constraint
+        ON existing_constraint.conrelid = constraint_map.table_oid
+       AND existing_constraint.conname::TEXT = constraint_map.new_name
+       AND existing_constraint.oid <> constraint_map.constraint_oid
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM _oati_constraint_renames planned_constraint
+        WHERE planned_constraint.constraint_oid = existing_constraint.oid
+          AND planned_constraint.old_name <> planned_constraint.new_name
+    )
+    LIMIT 1;
+    IF FOUND THEN
+        RAISE EXCEPTION 'El nombre de restricción OATI %.% ya está ocupado.', conflict.table_name, conflict.new_name;
+    END IF;
+
+    SELECT constraint_map.new_name
+    INTO conflict
+    FROM _oati_constraint_renames constraint_map
+    JOIN pg_class existing_relation
+        ON existing_relation.relnamespace = constraint_map.namespace_oid
+       AND existing_relation.relname::TEXT = constraint_map.new_name
+       AND existing_relation.oid <> constraint_map.constraint_index_oid
+    WHERE constraint_map.contype IN ('p', 'u')
+      AND NOT EXISTS (
+          SELECT 1
+          FROM _oati_constraint_renames planned_constraint
+          WHERE planned_constraint.constraint_index_oid = existing_relation.oid
+            AND planned_constraint.old_name <> planned_constraint.new_name
+      )
+      AND NOT EXISTS (
+          SELECT 1
+          FROM _oati_index_renames planned_index
+          WHERE planned_index.index_oid = existing_relation.oid
+            AND planned_index.old_name <> planned_index.new_name
+      )
+    LIMIT 1;
+    IF FOUND THEN
+        RAISE EXCEPTION 'El nombre de índice OATI para una restricción ya está ocupado: %', conflict.new_name;
+    END IF;
+
+    SELECT index_map.new_name
+    INTO conflict
+    FROM _oati_index_renames index_map
+    JOIN pg_class existing_relation
+        ON existing_relation.relnamespace = index_map.namespace_oid
+       AND existing_relation.relname::TEXT = index_map.new_name
+       AND existing_relation.oid <> index_map.index_oid
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM _oati_index_renames planned_index
+        WHERE planned_index.index_oid = existing_relation.oid
+          AND planned_index.old_name <> planned_index.new_name
+    )
+      AND NOT EXISTS (
+          SELECT 1
+          FROM _oati_constraint_renames planned_constraint
+          WHERE planned_constraint.constraint_index_oid = existing_relation.oid
+            AND planned_constraint.old_name <> planned_constraint.new_name
+      )
+    LIMIT 1;
+    IF FOUND THEN
+        RAISE EXCEPTION 'El nombre de índice OATI ya está ocupado: %', conflict.new_name;
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM _oati_constraint_renames constraint_map
+        JOIN pg_constraint existing_constraint
+            ON existing_constraint.conrelid = constraint_map.table_oid
+           AND existing_constraint.conname::TEXT = constraint_map.temp_name
+    ) OR EXISTS (
+        SELECT 1
+        FROM _oati_constraint_renames constraint_map
+        JOIN pg_class existing_relation
+            ON existing_relation.relnamespace = constraint_map.namespace_oid
+           AND existing_relation.relname::TEXT = constraint_map.temp_name
+        WHERE constraint_map.contype IN ('p', 'u')
+    ) THEN
+        RAISE EXCEPTION 'Un nombre temporal de restricción OATI ya está ocupado.';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM _oati_index_renames index_map
+        JOIN pg_class existing_relation
+            ON existing_relation.relnamespace = index_map.namespace_oid
+           AND existing_relation.relname::TEXT = index_map.temp_name
+    ) THEN
+        RAISE EXCEPTION 'Un nombre temporal de índice OATI ya está ocupado.';
+    END IF;
+END
+$$;
+
+DO $$
+DECLARE
+    rename_row RECORD;
+BEGIN
+    FOR rename_row IN
+        SELECT schema_name, table_name, old_name, temp_name
+        FROM _oati_constraint_renames
+        WHERE old_name <> new_name
+        ORDER BY schema_name, table_name, old_name
+    LOOP
+        EXECUTE format(
+            'ALTER TABLE %I.%I RENAME CONSTRAINT %I TO %I',
+            rename_row.schema_name,
+            rename_row.table_name,
+            rename_row.old_name,
+            rename_row.temp_name
+        );
+    END LOOP;
+
+    FOR rename_row IN
+        SELECT schema_name, old_name, temp_name
+        FROM _oati_index_renames
+        WHERE old_name <> new_name
+        ORDER BY schema_name, old_name
+    LOOP
+        EXECUTE format(
+            'ALTER INDEX %I.%I RENAME TO %I',
+            rename_row.schema_name,
+            rename_row.old_name,
+            rename_row.temp_name
+        );
+    END LOOP;
+
+    FOR rename_row IN
+        SELECT schema_name, table_name, temp_name, new_name
+        FROM _oati_constraint_renames
+        WHERE old_name <> new_name
+        ORDER BY schema_name, table_name, old_name
+    LOOP
+        EXECUTE format(
+            'ALTER TABLE %I.%I RENAME CONSTRAINT %I TO %I',
+            rename_row.schema_name,
+            rename_row.table_name,
+            rename_row.temp_name,
+            rename_row.new_name
+        );
+    END LOOP;
+
+    FOR rename_row IN
+        SELECT schema_name, temp_name, new_name
+        FROM _oati_index_renames
+        WHERE old_name <> new_name
+        ORDER BY schema_name, old_name
+    LOOP
+        EXECUTE format(
+            'ALTER INDEX %I.%I RENAME TO %I',
+            rename_row.schema_name,
+            rename_row.temp_name,
+            rename_row.new_name
+        );
+    END LOOP;
+END
+$$;
 
 COMMIT;

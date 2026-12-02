@@ -3585,7 +3585,7 @@ async function ensureAcademicPracticeSchema(client = pool) {
       fecha_creacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
       fecha_modificacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
       CONSTRAINT pk_asignatura PRIMARY KEY (id),
-      CONSTRAINT uq_asignatura_codigo UNIQUE (codigo)
+      CONSTRAINT uq_codigo_asignatura UNIQUE (codigo)
     )
   `);
   await client.query(`CREATE INDEX IF NOT EXISTS idx_asignatura_codigo ON asignatura(codigo)`);
@@ -3601,14 +3601,14 @@ async function ensureAcademicPracticeSchema(client = pool) {
       fecha_creacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
       fecha_modificacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
       CONSTRAINT pk_esquema_practica_ual PRIMARY KEY (id),
-      CONSTRAINT uq_esquema_practica_ual_ual UNIQUE (ual_id),
+      CONSTRAINT uq_ual_id_esquema_practica_ual UNIQUE (ual_id),
       CONSTRAINT fk_esquema_practica_ual_ual FOREIGN KEY (ual_id) REFERENCES ual(ual_id) ON DELETE CASCADE,
       CONSTRAINT fk_esquema_practica_ual_usuario FOREIGN KEY (creado_por_id) REFERENCES usuario(id) ON DELETE SET NULL,
-      CONSTRAINT ck_esquema_practica_ual_schema_json CHECK (jsonb_typeof(schema_json) = 'object')
+      CONSTRAINT ck_schema_json_esquema_practica_ual CHECK (jsonb_typeof(schema_json) = 'object')
     )
   `);
   await client.query(
-    `CREATE INDEX IF NOT EXISTS idx_esquema_practica_ual_ual ON esquema_practica_ual(ual_id)`
+    `CREATE INDEX IF NOT EXISTS idx_esquema_practica_ual_ual_id ON esquema_practica_ual(ual_id)`
   );
 
   await client.query(`
@@ -3627,13 +3627,15 @@ async function ensureAcademicPracticeSchema(client = pool) {
       CONSTRAINT pk_practica PRIMARY KEY (id),
       CONSTRAINT fk_practica_ual FOREIGN KEY (ual_id) REFERENCES ual(ual_id) ON DELETE CASCADE,
       CONSTRAINT fk_practica_usuario FOREIGN KEY (creado_por_id) REFERENCES usuario(id) ON DELETE SET NULL,
-      CONSTRAINT ck_practica_estado CHECK (estado IN ('borrador', 'activa', 'inactiva')),
-      CONSTRAINT ck_practica_configuracion_json CHECK (jsonb_typeof(configuracion_json) = 'object')
+      CONSTRAINT ck_estado_practica CHECK (estado IN ('borrador', 'activa', 'inactiva')),
+      CONSTRAINT ck_configuracion_json_practica CHECK (jsonb_typeof(configuracion_json) = 'object')
     )
   `);
-  await client.query(`CREATE INDEX IF NOT EXISTS idx_practica_ual ON practica(ual_id)`);
+  await client.query(`CREATE INDEX IF NOT EXISTS idx_practica_ual_id ON practica(ual_id)`);
   await client.query(`CREATE INDEX IF NOT EXISTS idx_practica_estado ON practica(estado)`);
-  await client.query(`CREATE INDEX IF NOT EXISTS idx_practica_tipo ON practica(tipo_practica)`);
+  await client.query(
+    `CREATE INDEX IF NOT EXISTS idx_practica_tipo_practica ON practica(tipo_practica)`
+  );
 
   await client.query(`
     CREATE TABLE IF NOT EXISTS asignatura_practica (
@@ -3644,16 +3646,16 @@ async function ensureAcademicPracticeSchema(client = pool) {
       fecha_creacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
       fecha_modificacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
       CONSTRAINT pk_asignatura_practica PRIMARY KEY (id),
-      CONSTRAINT uq_asignatura_practica UNIQUE (asignatura_id, practica_id),
+      CONSTRAINT uq_asignatura_id_practica_id_asignatura_practica UNIQUE (asignatura_id, practica_id),
       CONSTRAINT fk_asignatura_practica_asignatura FOREIGN KEY (asignatura_id) REFERENCES asignatura(id) ON DELETE CASCADE,
       CONSTRAINT fk_asignatura_practica_practica FOREIGN KEY (practica_id) REFERENCES practica(id) ON DELETE CASCADE
     )
   `);
   await client.query(
-    `CREATE INDEX IF NOT EXISTS idx_asignatura_practica_asignatura ON asignatura_practica(asignatura_id)`
+    `CREATE INDEX IF NOT EXISTS idx_asignatura_practica_asignatura_id ON asignatura_practica(asignatura_id)`
   );
   await client.query(
-    `CREATE INDEX IF NOT EXISTS idx_asignatura_practica_practica ON asignatura_practica(practica_id)`
+    `CREATE INDEX IF NOT EXISTS idx_asignatura_practica_practica_id ON asignatura_practica(practica_id)`
   );
 
   academicPracticeSchemaEnsured = true;
@@ -6358,10 +6360,16 @@ function resolveLoanDbErrorMessage(error, fallbackMessage) {
 
   if (error?.code === '23514') {
     const constraint = String(error?.constraint || '').toLowerCase();
-    if (constraint.includes('chk_reserva_practica_rango')) {
+    if (
+      constraint.includes('ck_fecha_inicio_fecha_fin_reserva_practica') ||
+      constraint.includes('chk_reserva_practica_rango')
+    ) {
       return 'La franja horaria no es valida (la hora de inicio debe ser menor a la hora de fin).';
     }
-    if (constraint.includes('chk_reserva_practica_modalidad')) {
+    if (
+      constraint.includes('ck_modalidad_libre_reserva_practica') ||
+      constraint.includes('chk_reserva_practica_modalidad')
+    ) {
       return 'La modalidad de practica libre no es valida. Verifica la configuracion de horarios de salas.';
     }
     return 'Los datos de la solicitud no cumplen las reglas del sistema.';

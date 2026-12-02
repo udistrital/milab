@@ -387,6 +387,7 @@ test('course editing rolls back when a new laboratory association fails', async 
       .send(validCourse({ codigo_curso_original: 'COURSE-1' }));
 
     assert.equal(response.status, 400);
+    assert.equal(response.body.message, 'Uno o más laboratorios seleccionados no existen.');
     assert.ok(calls.includes('ROLLBACK'));
     assert.equal(calls.includes('COMMIT'), false);
   } finally {
@@ -397,6 +398,7 @@ test('course editing rolls back when a new laboratory association fails', async 
 test('course creation maps both legacy and normalized duplicate keys and rolls back', async () => {
   for (const constraint of [
     'pk_curso',
+    'uq_codigo_curso_curso',
     'uq_curso_codigo_curso',
     'pk_cursos',
     'uq_cursos_codigo_curso',

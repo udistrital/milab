@@ -226,14 +226,14 @@ CREATE TABLE IF NOT EXISTS prestamo_activacion_laboratorio (
     activo BOOLEAN NOT NULL DEFAULT TRUE,
     fecha_creacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     fecha_modificacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT uq_prestamo_activacion_laboratorio_ual UNIQUE (ual_id),
+    CONSTRAINT uq_ual_id_prestamo_activacion_laboratorio UNIQUE (ual_id),
     CONSTRAINT fk_prestamo_activacion_laboratorio_ual FOREIGN KEY (ual_id) REFERENCES ual(ual_id) ON DELETE CASCADE,
     CONSTRAINT fk_prestamo_activacion_laboratorio_usuario FOREIGN KEY (activado_por_id) REFERENCES usuario(id) ON DELETE SET NULL,
-    CONSTRAINT ck_prestamo_activacion_laboratorio_checklist_json CHECK (jsonb_typeof(checklist_json) = 'array'),
-    CONSTRAINT ck_prestamo_activacion_laboratorio_configuracion_json CHECK (jsonb_typeof(configuracion_json) = 'object')
+    CONSTRAINT ck_checklist_json_prestamo_activacion_laboratorio CHECK (jsonb_typeof(checklist_json) = 'array'),
+    CONSTRAINT ck_configuracion_json_prestamo_activacion_laboratorio CHECK (jsonb_typeof(configuracion_json) = 'object')
 );
 
-CREATE INDEX IF NOT EXISTS idx_prestamo_activacion_laboratorio_estado
+CREATE INDEX IF NOT EXISTS idx_prestamo_activacion_laboratorio_estado_activacion
   ON prestamo_activacion_laboratorio(estado_activacion);
 
 ALTER TABLE horario_sala
@@ -250,10 +250,10 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1
     FROM pg_constraint
-    WHERE conname = 'ck_horario_sala_origen_carga'
+    WHERE conname IN ('ck_horario_sala_origen_carga', 'ck_origen_carga_horario_sala')
   ) THEN
     ALTER TABLE horario_sala
-      ADD CONSTRAINT ck_horario_sala_origen_carga
+      ADD CONSTRAINT ck_origen_carga_horario_sala
       CHECK (origen_carga IN ('manual', 'excel'));
   END IF;
 END $$;

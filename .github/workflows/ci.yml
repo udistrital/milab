@@ -368,6 +368,7 @@ jobs:
           echo "9) $db_seed_inventarios_script"
           echo "10) $db_seed_hojas_vida_script"
           echo "11) $db_seed_pruebas_ofuscado_script"
+          echo "12) $db_structure_inventarios_script (normalización final de nombres OATI)"
 
           sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$db_structure_script"
           sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$db_structure_prestamos_script"
@@ -391,6 +392,39 @@ jobs:
           sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$db_seed_inventarios_script"
           sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$db_seed_hojas_vida_script"
           sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$db_seed_pruebas_ofuscado_script"
+          sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$db_structure_inventarios_script"
+          oati_noncanonical_count=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "
+            SELECT
+              (SELECT COUNT(*)
+               FROM pg_constraint constraint_row
+               JOIN pg_class table_row ON table_row.oid = constraint_row.conrelid
+               JOIN pg_namespace schema_row ON schema_row.oid = table_row.relnamespace
+               WHERE schema_row.nspname = 'milab'
+                 AND constraint_row.contype IN ('p', 'f', 'u', 'c')
+                 AND (
+                   (constraint_row.contype = 'p' AND LEFT(constraint_row.conname, 3) <> 'pk_')
+                   OR (constraint_row.contype = 'f' AND LEFT(constraint_row.conname, 3) <> 'fk_')
+                   OR (constraint_row.contype = 'u' AND LEFT(constraint_row.conname, 3) <> 'uq_')
+                   OR (constraint_row.contype = 'c' AND LEFT(constraint_row.conname, 3) <> 'ck_')
+                 ))
+              +
+              (SELECT COUNT(*)
+               FROM pg_index index_row
+               JOIN pg_class table_row ON table_row.oid = index_row.indrelid
+               JOIN pg_namespace schema_row ON schema_row.oid = table_row.relnamespace
+               JOIN pg_class index_relation ON index_relation.oid = index_row.indexrelid
+               WHERE schema_row.nspname = 'milab'
+                 AND LEFT(index_relation.relname, 4) <> 'idx_'
+                 AND NOT EXISTS (
+                   SELECT 1
+                   FROM pg_constraint constraint_row
+                   WHERE constraint_row.conindid = index_row.indexrelid
+                 ));
+          ")
+          if [ "$oati_noncanonical_count" != '0' ]; then
+            echo "ERROR: quedaron $oati_noncanonical_count restricciones o índices sin prefijo OATI." >&2
+            exit 1
+          fi
 
           prestamos_count=$(sudo docker exec -i milabud_db_pruebas psql -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM milab.menu_item WHERE label = 'Prestamos';")
           if [ "$prestamos_count" != '1' ]; then

@@ -558,7 +558,7 @@ router.post('/ual/add', async (req, res) => {
 
     if (
       error?.code === '23505' &&
-      String(error?.constraint || '').includes('idx_ual_codigo_abreviacion_unique')
+      String(error?.constraint || '').includes('idx_ual_codigo_abreviacion')
     ) {
       return res.render('home/message_error', {
         message: 'Código abreviado duplicado',
@@ -817,7 +817,7 @@ router.post('/ual/editar', async (req, res) => {
 
     if (
       error?.code === '23505' &&
-      String(error?.constraint || '').includes('idx_ual_codigo_abreviacion_unique')
+      String(error?.constraint || '').includes('idx_ual_codigo_abreviacion')
     ) {
       return res.render('home/message_error', {
         message: 'Código abreviado duplicado',

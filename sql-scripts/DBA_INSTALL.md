@@ -38,6 +38,7 @@ Ejecutar en este orden:
 9. `preprod/db_seed_inventarios.sql`
 10. `preprod/db_seed_hojas_vida.sql`
 11. `preprod/db_seed_pruebas_ofuscado.sql` (solo al reconstruir el ambiente de pruebas)
+12. `preprod/db_structure_inventarios.sql` (normalización final OATI después de todos los DDL y seeds)
 
 ## Comandos recomendados (psql)
 
@@ -59,6 +60,7 @@ psql -h <host> -p <port> -U <user> -d <db> -f prod/db_seed_certificacion.sql
 psql -h <host> -p <port> -U <user> -d <db> -f preprod/db_seed_inventarios.sql
 psql -h <host> -p <port> -U <user> -d <db> -f preprod/db_seed_hojas_vida.sql
 psql -v ON_ERROR_STOP=1 -h <host> -p <port> -U <user> -d <db> -f preprod/db_seed_pruebas_ofuscado.sql
+psql -v ON_ERROR_STOP=1 -h <host> -p <port> -U <user> -d <db> -f preprod/db_structure_inventarios.sql
 ```
 
 Para actualizar una base existente con el rol Gestor de laboratorio y habilitar su gestión
@@ -153,6 +155,12 @@ asignaciones oficiales. No crea UALs nuevos.
   renombra cursos a curso. Las relaciones internas usan curso_id; curso_laboratorio usa
   ual_id y equipo_especializado usa equipo_id. Las solicitudes conservan codigo_curso
   como snapshot histórico, además de su FK curso_id.
+- La fase 3 normaliza en sitio los nombres de restricciones e índices con prefijos pk_, fk_,
+  uq_, ck_ e idx_. No cambia sus definiciones; detecta colisiones antes de renombrar y usa
+  nombres temporales para permitir cambios sin conflictos. Ejecútela con la aplicación
+  detenida y despliegue la versión correspondiente antes de reanudar el servicio. En una
+  instalación completa, vuelva a ejecutar db_structure_inventarios.sql después de todos los
+  scripts de estructura y seeds para normalizar también los objetos creados posteriormente.
 - El seed conserva ON CONFLICT (codigo_curso) en curso, pero inserta las relaciones por
   ID. db_structure_inventarios.sql migra en sitio los datos existentes y
   db_structure_certificacion.sql define o valida el esquema final. Aplique ambos scripts

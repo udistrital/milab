@@ -1226,7 +1226,9 @@ router.post('/gestion/asistencia/marcar', requireLaboratoristaOAdmin, async func
       const ins = await pool.query(
         `INSERT INTO inscripcion_sesion_capacitacion (sesion_capacitacion_id, usuario_documento, usuario_id, usuario_nombre, estado, origen)
          VALUES ($1, $2, $3, $4, 'inscrito', 'lista_asistencia')
-         ON CONFLICT ON CONSTRAINT ux_inscripcion_sesion_usuario DO UPDATE SET estado = 'inscrito', fecha_modificacion = CURRENT_TIMESTAMP
+         ON CONFLICT (sesion_capacitacion_id, usuario_documento)
+         WHERE estado IN ('inscrito', 'cupo_excedido', 'cupo_excedido_lista_espera') AND activo = TRUE
+         DO UPDATE SET estado = 'inscrito', fecha_modificacion = CURRENT_TIMESTAMP
          RETURNING id`,
         [sesionId, documento, userId, userNombre]
       );

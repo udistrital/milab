@@ -228,6 +228,7 @@ function mapDbErrorToMessage(error, defaultMsg) {
   if (code === '23505') {
     if (
       constraint.includes('pk_curso') ||
+      constraint.includes('uq_codigo_curso_curso') ||
       constraint.includes('uq_curso_codigo_curso') ||
       constraint.includes('pk_cursos') ||
       constraint.includes('uq_cursos_codigo_curso')
@@ -237,8 +238,13 @@ function mapDbErrorToMessage(error, defaultMsg) {
     return `Registro duplicado: ${message || constraint}`;
   }
   if (code === '23503') {
-    if (constraint.includes('fk_cursos_facultad')) return 'La dependencia seleccionada no existe.';
-    if (constraint.includes('fk_curso_laboratorio_laboratorio'))
+    if (constraint.includes('fk_curso_facultad') || constraint.includes('fk_cursos_facultad')) {
+      return 'La dependencia seleccionada no existe.';
+    }
+    if (
+      constraint.includes('fk_curso_laboratorio_ual') ||
+      constraint.includes('fk_curso_laboratorio_laboratorio')
+    )
       return 'Uno o más laboratorios seleccionados no existen.';
     return `Referencia inválida: ${message || constraint}`;
   }

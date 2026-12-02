@@ -28,7 +28,7 @@ async function ensureOperationalRoleAssignmentsSchema(executor = pool) {
       fecha_creacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
       fecha_modificacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
       CONSTRAINT pk_usuario_ual_rol_operativo PRIMARY KEY (id),
-      CONSTRAINT uq_usuario_ual_rol_operativo UNIQUE (usuario_id, rol_id, ual_id),
+      CONSTRAINT uq_usuario_id_rol_id_ual_id_usuario_ual_rol_operativo UNIQUE (usuario_id, rol_id, ual_id),
       CONSTRAINT fk_usuario_ual_rol_operativo_usuario FOREIGN KEY (usuario_id) REFERENCES usuario(id) ON DELETE CASCADE,
       CONSTRAINT fk_usuario_ual_rol_operativo_rol FOREIGN KEY (rol_id) REFERENCES rol(id) ON DELETE CASCADE,
       CONSTRAINT fk_usuario_ual_rol_operativo_ual FOREIGN KEY (ual_id) REFERENCES ual(ual_id) ON DELETE CASCADE,
@@ -36,13 +36,13 @@ async function ensureOperationalRoleAssignmentsSchema(executor = pool) {
     )
   `);
   await executor.query(
-    `CREATE INDEX IF NOT EXISTS idx_usuario_ual_rol_operativo_usuario ON usuario_ual_rol_operativo(usuario_id)`
+    `CREATE INDEX IF NOT EXISTS idx_usuario_ual_rol_operativo_usuario_id ON usuario_ual_rol_operativo(usuario_id)`
   );
   await executor.query(
-    `CREATE INDEX IF NOT EXISTS idx_usuario_ual_rol_operativo_rol ON usuario_ual_rol_operativo(rol_id)`
+    `CREATE INDEX IF NOT EXISTS idx_usuario_ual_rol_operativo_rol_id ON usuario_ual_rol_operativo(rol_id)`
   );
   await executor.query(
-    `CREATE INDEX IF NOT EXISTS idx_usuario_ual_rol_operativo_ual ON usuario_ual_rol_operativo(ual_id)`
+    `CREATE INDEX IF NOT EXISTS idx_usuario_ual_rol_operativo_ual_id ON usuario_ual_rol_operativo(ual_id)`
   );
 
   operationalRoleAssignmentSchemaEnsured = true;

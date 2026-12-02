@@ -2307,7 +2307,7 @@ test('phase two normalizes course keys and internal references to IDs', () => {
   const renameLegacyCourseTable = migration.indexOf('ALTER TABLE cursos RENAME TO curso');
   const normalizeLegacyPrimaryKey = migration.indexOf("conname = 'pk_cursos'");
   const addNaturalUnique = migration.indexOf(
-    'ADD CONSTRAINT uq_curso_codigo_curso UNIQUE (codigo_curso)'
+    'ADD CONSTRAINT uq_codigo_curso_curso UNIQUE (codigo_curso)'
   );
   const dropCourseForeignKeys = migration.indexOf('FOR dependency IN');
   const addSurrogatePrimaryKey = migration.indexOf('ADD CONSTRAINT pk_curso PRIMARY KEY (id)');
@@ -2338,6 +2338,35 @@ test('phase two normalizes course keys and internal references to IDs', () => {
     certification,
     /La base aún usa cursos; ejecute primero db_structure_inventarios\.sql/
   );
+});
+
+test('phase three renames existing constraints and indexes to OATI names transactionally', () => {
+  const migration = fs.readFileSync(
+    resolveRepoPath('sql-scripts/preprod/db_structure_inventarios.sql'),
+    'utf8'
+  );
+  const phaseThree = migration.slice(migration.indexOf('-- Fase 3 OATI:'));
+
+  assert.match(phaseThree, /FROM pg_constraint/);
+  assert.match(phaseThree, /WHEN 'p' THEN LEFT\('pk_'/);
+  assert.match(phaseThree, /WHEN 'f' THEN LEFT\('fk_'/);
+  assert.match(phaseThree, /WHEN 'u' THEN LEFT\('uq_'/);
+  assert.match(phaseThree, /WHEN 'c' THEN LEFT\('ck_'/);
+  assert.match(phaseThree, /FROM pg_index/);
+  assert.match(phaseThree, /WHEN key_column\.attnum = 0 THEN 'aux'/);
+  assert.match(phaseThree, /LEFT\('idx_'/);
+  assert.match(phaseThree, /ALTER TABLE %I\.%I RENAME CONSTRAINT %I TO %I/);
+  assert.match(phaseThree, /ALTER INDEX %I\.%I RENAME TO %I/);
+  assert.match(phaseThree, /Colisión de nombres OATI/);
+});
+
+test('full database resets run OATI normalization after the final seed', () => {
+  const workflow = fs.readFileSync(resolveRepoPath('.github/workflows/ci.yml'), 'utf8');
+  const finalSeed = workflow.indexOf('< "$db_seed_pruebas_ofuscado_script"');
+  const finalNormalization = workflow.indexOf('< "$db_structure_inventarios_script"', finalSeed);
+
+  assert.notEqual(finalSeed, -1);
+  assert.ok(finalNormalization > finalSeed);
 });
 
 test('inventarios genera el PDF de hoja de vida con la informacion vigente (CA05/CA06)', async () => {
