@@ -204,7 +204,20 @@
 
       <div class="card shadow-sm border-0">
         <div class="card-body">
-          <h2 class="h5 mb-3">Tablas y vistas</h2>
+          <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
+            <div>
+              <h2 class="h5 mb-1">Tablas y vistas</h2>
+              <p class="small text-muted mb-0">Descarga una instantánea JSON de la estructura, sin datos de registros, para compararla con otros ambientes.</p>
+            </div>
+            <a
+              class="btn btn-outline-success flex-shrink-0"
+              href="/milab/api/admin/esquema-bd/download"
+              download
+            >
+              <i class="bi bi-download me-1" aria-hidden="true"></i>
+              Descargar estructura (.json)
+            </a>
+          </div>
           <form method="GET" action="/milab/api/admin/esquema-bd" class="row g-2 mb-3">
             <div class="col-md-9">
               <label class="visually-hidden" for="filtroEsquema">Filtrar tablas y vistas de milab por nombre</label>
