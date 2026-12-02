@@ -452,6 +452,66 @@ test('prestamos calcula estadisticas del dashboard limitadas al laboratorio', as
   }
 });
 
+test('prestamos consulta equipos oficiales desde equipo_catalogo en ambos selectores', async () => {
+  const queries = [];
+  const equipment = {
+    id: 5,
+    codigo: 'EQ-5',
+    nombre: 'Microscopio',
+    tipo: 'oficial',
+  };
+  const loaded = loadRoute({
+    dbQuery: async (sql, params) => {
+      queries.push({ sql, params });
+      if (sql.includes('FROM ual u')) {
+        return {
+          rows: [
+            {
+              ual_id: 743,
+              laboratorio: 'Laboratorio de pruebas',
+              facultad: 'Facultad de pruebas',
+            },
+          ],
+        };
+      }
+      if (sql.includes("SELECT e.id, e.codigo, e.nombre, 'oficial'::text AS tipo")) {
+        return { rows: [equipment] };
+      }
+      return { rows: [] };
+    },
+  });
+
+  try {
+    const requestedEquipment = await loaded.route.__private.fetchRequestedPracticeEquipment(
+      'Facultad de pruebas',
+      'Laboratorio de pruebas',
+      [{ id: 5, tipo: 'oficial' }]
+    );
+    assert.deepEqual(requestedEquipment, [equipment]);
+
+    const response = await request(buildApp(loaded.route)).get('/practicas/api/recursos').query({
+      facultad: 'Facultad de pruebas',
+      laboratorio: 'Laboratorio de pruebas',
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body.equipos, [equipment]);
+
+    const officialEquipmentQueries = queries.filter(({ sql }) =>
+      sql.includes("SELECT e.id, e.codigo, e.nombre, 'oficial'::text AS tipo")
+    );
+    assert.equal(officialEquipmentQueries.length, 2);
+    assert.ok(
+      officialEquipmentQueries.every(
+        ({ sql }) => sql.includes('FROM equipo_catalogo e') && !sql.includes('FROM equipo e')
+      )
+    );
+    assert.ok(officialEquipmentQueries.every(({ sql }) => sql.includes('e.activo = TRUE')));
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('prestamos prioriza gestión de solicitudes en el panel de laboratorio', () => {
   const loaded = loadRoute();
 

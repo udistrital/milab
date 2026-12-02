@@ -11076,7 +11076,7 @@ async function fetchRequestedPracticeEquipment(facultad, laboratorio, requestedE
       ? pool.query(
           `
             SELECT e.id, e.codigo, e.nombre, 'oficial'::text AS tipo
-            FROM equipo e
+            FROM equipo_catalogo e
             WHERE e.id = ANY($1::int[])
               AND e.activo = TRUE
               AND LOWER(COALESCE(e.estado, '')) = 'disponible'
@@ -18735,7 +18735,7 @@ router.get('/practicas/api/recursos', requirePracticasAuthorized, async function
       pool.query(
         `
           SELECT e.id, e.codigo, e.nombre, 'oficial'::text AS tipo
-          FROM equipo e
+          FROM equipo_catalogo e
           WHERE e.activo = TRUE
             AND LOWER(COALESCE(e.estado, '')) = 'disponible'
             AND TRANSLATE(UPPER(BTRIM(COALESCE(e.laboratorio, ''))), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
@@ -24144,6 +24144,7 @@ router.__private = {
   resolveManagedUal,
   fetchManagedUalById,
   resolveLoanManagementScope,
+  fetchRequestedPracticeEquipment,
   buildActivationWizardSteps,
   subtractMinutesFromTimeKey,
   evaluateLoanModeConstraints,

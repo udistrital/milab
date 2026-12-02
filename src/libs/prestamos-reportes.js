@@ -323,7 +323,6 @@ async function fetchLaboratoryStatus(ualId, scope) {
         JOIN inventario i ON i.id = e.inventario_id
         WHERE i.laboratorio_ual_id = $1
           AND i.activo = TRUE
-          AND e.activo = TRUE
         GROUP BY e.estado
         ORDER BY e.estado
       `,
