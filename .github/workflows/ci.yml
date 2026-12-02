@@ -449,21 +449,9 @@ jobs:
             exit 1
           fi
 
-          coordinator_assignment_migration=/opt/milab/sql/20261021_coordinador_ual_encargado.sql
-          if [ ! -r "$coordinator_assignment_migration" ]; then
-            echo "No se encontró la migración requerida: $coordinator_assignment_migration" >&2
-            exit 1
-          fi
-
           sudo docker compose --env-file /opt/.env stop milabud
           if ! sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < /opt/milab/sql-scripts/preprod/db_structure_inventarios.sql; then
             echo 'Falló la migración canónica de inventarios; se intentará recuperar el servicio anterior.' >&2
-            sudo docker compose --env-file /opt/.env up -d milabud || true
-            exit 1
-          fi
-
-          if ! sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$coordinator_assignment_migration"; then
-            echo 'Falló la migración de coordinador_ual_encargado; se intentará recuperar el servicio anterior.' >&2
             sudo docker compose --env-file /opt/.env up -d milabud || true
             exit 1
           fi
