@@ -30,6 +30,35 @@ function defaultPoolQuery(sql) {
   if (sql.includes('current_database()')) {
     return { rows: [DATABASE_INFO] };
   }
+  if (sql.includes('jsonb_agg') && sql.includes('pg_get_viewdef')) {
+    return {
+      rows: [
+        {
+          esquema: 'milab',
+          nombre: 'usuario_ual_rol_operativo',
+          tipo: 'Tabla',
+          comentario: null,
+          columnas: [
+            {
+              posicion: 1,
+              columna: 'id',
+              tipo: 'integer',
+              permite_nulo: false,
+              valor_por_defecto: "nextval('seq')",
+              identidad: false,
+              generada: false,
+              comentario: null,
+            },
+          ],
+          restricciones: [
+            { nombre: 'pk_x', tipo: 'Clave primaria', definicion: 'PRIMARY KEY (id)' },
+          ],
+          indices: [{ nombre: 'idx_x', definicion: 'CREATE INDEX idx_x ON x (id)' }],
+          definicion_vista: null,
+        },
+      ],
+    };
+  }
   if (sql.includes('FROM pg_class c') && sql.includes('ILIKE')) {
     return {
       rows: [
@@ -258,12 +287,64 @@ test('esquema-bd returns columns, constraints and indexes for an existing table'
   }
 });
 
+test('esquema-bd downloads a structure-only JSON snapshot for admins', async () => {
+  const loaded = loadRoute();
+
+  try {
+    const app = buildApp(loaded.route, ADMIN_USER);
+    const response = await request(app).get('/download');
+
+    assert.equal(response.status, 200);
+    assert.match(response.headers['content-type'], /application\/json/);
+    assert.match(
+      response.headers['content-disposition'],
+      /^attachment; filename="milab-esquema-\d{4}-\d{2}-\d{2}\.json"$/
+    );
+    assert.equal(response.headers['cache-control'], 'no-store');
+    assert.equal(response.body.formato, 'milab-esquema');
+    assert.equal(response.body.base_datos, 'milab');
+    assert.equal(response.body.esquema, 'milab');
+    assert.equal(response.body.relaciones.length, 1);
+    assert.equal(response.body.relaciones[0].columnas[0].columna, 'id');
+    assert.equal(response.body.relaciones[0].restricciones[0].nombre, 'pk_x');
+    assert.equal(response.body.relaciones[0].indices[0].nombre, 'idx_x');
+    assert.equal('permisos' in response.body.relaciones[0], false);
+
+    const exportCall = loaded.getPoolCalls().find((call) => call.sql.includes('pg_get_viewdef'));
+    assert.ok(exportCall);
+    assert.deepEqual(exportCall.params, [['r', 'p', 'v', 'm', 'f'], 'milab']);
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('esquema-bd denies non-admin users', async () => {
   const loaded = loadRoute();
 
   try {
     const app = buildApp(loaded.route, { tipo: 'docente', roles: ['docente'], documento: '200' });
     const response = await request(app).get('/');
+
+    assert.equal(response.body.view, 'home/message_error');
+    assert.equal(
+      loaded.getPoolCalls().some((call) => call.sql.includes('pg_class')),
+      false
+    );
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('esquema-bd denies snapshot downloads to non-admin users', async () => {
+  const loaded = loadRoute();
+
+  try {
+    const app = buildApp(loaded.route, {
+      tipo: 'docente',
+      roles: ['docente'],
+      documento: '200',
+    });
+    const response = await request(app).get('/download');
 
     assert.equal(response.body.view, 'home/message_error');
     assert.equal(

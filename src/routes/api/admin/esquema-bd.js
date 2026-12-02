@@ -199,6 +199,104 @@ async function loadRelationDetail(relation) {
   };
 }
 
+async function loadSchemaSnapshot() {
+  const [baseDatos, result] = await Promise.all([
+    loadDatabaseInfo(),
+    pool.query(
+      `
+        SELECT n.nspname AS esquema,
+               c.relname AS nombre,
+               CASE c.relkind
+                 WHEN 'r' THEN 'Tabla'
+                 WHEN 'p' THEN 'Tabla particionada'
+                 WHEN 'v' THEN 'Vista'
+                 WHEN 'm' THEN 'Vista materializada'
+                 WHEN 'f' THEN 'Tabla foránea'
+               END AS tipo,
+               obj_description(c.oid, 'pg_class') AS comentario,
+               COALESCE(
+                 (
+                   SELECT jsonb_agg(
+                     jsonb_build_object(
+                       'posicion', a.attnum,
+                       'columna', a.attname,
+                       'tipo', format_type(a.atttypid, a.atttypmod),
+                       'permite_nulo', NOT a.attnotnull,
+                       'valor_por_defecto', pg_get_expr(d.adbin, d.adrelid),
+                       'identidad', a.attidentity IN ('a', 'd'),
+                       'generada', a.attgenerated <> '',
+                       'comentario', col_description(a.attrelid, a.attnum)
+                     )
+                     ORDER BY a.attnum
+                   )
+                   FROM pg_attribute a
+                   LEFT JOIN pg_attrdef d
+                     ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+                   WHERE a.attrelid = c.oid
+                     AND a.attnum > 0
+                     AND NOT a.attisdropped
+                 ),
+                 '[]'::jsonb
+               ) AS columnas,
+               COALESCE(
+                 (
+                   SELECT jsonb_agg(
+                     jsonb_build_object(
+                       'nombre', con.conname,
+                       'tipo',
+                         CASE con.contype
+                           WHEN 'p' THEN 'Clave primaria'
+                           WHEN 'u' THEN 'Único'
+                           WHEN 'f' THEN 'Clave foránea'
+                           WHEN 'c' THEN 'Check'
+                           WHEN 'x' THEN 'Exclusión'
+                           ELSE con.contype::text
+                         END,
+                       'definicion', pg_get_constraintdef(con.oid)
+                     )
+                     ORDER BY con.contype, con.conname
+                   )
+                   FROM pg_constraint con
+                   WHERE con.conrelid = c.oid
+                 ),
+                 '[]'::jsonb
+               ) AS restricciones,
+               COALESCE(
+                 (
+                   SELECT jsonb_agg(
+                     jsonb_build_object('nombre', idx.indexname, 'definicion', idx.indexdef)
+                     ORDER BY idx.indexname
+                   )
+                   FROM pg_indexes idx
+                   WHERE idx.schemaname = n.nspname
+                     AND idx.tablename = c.relname
+                 ),
+                 '[]'::jsonb
+               ) AS indices,
+               CASE
+                 WHEN c.relkind IN ('v', 'm') THEN pg_get_viewdef(c.oid, true)
+                 ELSE NULL
+               END AS definicion_vista
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relkind = ANY($1::"char"[])
+          AND n.nspname = $2
+        ORDER BY c.relname
+      `,
+      [RELATION_KINDS, DATABASE_SCHEMA]
+    ),
+  ]);
+
+  return {
+    formato: 'milab-esquema',
+    version: 1,
+    generado: new Date().toISOString(),
+    base_datos: baseDatos.base_datos,
+    esquema: DATABASE_SCHEMA,
+    relaciones: result.rows,
+  };
+}
+
 async function renderSchemaPage(
   res,
   { filtro = '', esquema = '', tabla = '', detalle = null, notFound = false } = {}
@@ -214,6 +312,31 @@ async function renderSchemaPage(
     notFound,
   });
 }
+
+router.get('/download', requireAdmin, requireAdminRoleOnly, async (req, res) => {
+  try {
+    const snapshot = await loadSchemaSnapshot();
+    const fecha = new Date().toISOString().slice(0, 10);
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="milab-esquema-${fecha}.json"`);
+    res.setHeader('Cache-Control', 'no-store');
+
+    return res.status(200).send(JSON.stringify(snapshot, null, 2));
+  } catch (error) {
+    console.error('Error exportando el esquema de la base de datos:', error);
+    return renderApplicationError(
+      res,
+      {
+        message: '¡Algo ha salido mal!',
+        message2: 'No fue posible descargar la estructura de la base de datos.',
+        limit: null,
+      },
+      req,
+      error
+    );
+  }
+});
 
 router.get('/', requireAdmin, requireAdminRoleOnly, async (req, res) => {
   try {
