@@ -247,6 +247,11 @@ function buildStaticNavigation(user) {
         createLink('Roles', '/milab/api/admin/roles', 'bi-people'),
         createLink('Catálogo de sanciones', '/milab/api/admin/sanciones', 'bi-shield-exclamation'),
         createLink('Esquema de base de datos', '/milab/api/admin/esquema-bd', 'bi-database'),
+        createLink(
+          'Ventana de mantenimiento',
+          '/milab/api/admin/ventana-mantenimiento',
+          'bi-cone-striped'
+        ),
         createLink('Festivos colombianos', '/milab/api/admin/festivos', 'bi-calendar2-week'),
         createLink('Período académico', '/milab/api/admin/periodo', 'bi-calendar3'),
       ])

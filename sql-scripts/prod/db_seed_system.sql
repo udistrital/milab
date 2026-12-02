@@ -1413,6 +1413,12 @@ FROM menu_item parent
 WHERE parent.section = 'secondary' AND parent.label = 'Configuración' AND parent.parent_id IS NULL
 ON CONFLICT DO NOTHING;
 
+INSERT INTO menu_item (section, parent_id, label, route, icon, order_index)
+SELECT 'secondary', parent.id, 'Ventana de mantenimiento', '/milab/api/admin/ventana-mantenimiento', 'bi-cone-striped', 4
+FROM menu_item parent
+WHERE parent.section = 'secondary' AND parent.label = 'Configuración' AND parent.parent_id IS NULL
+ON CONFLICT DO NOTHING;
+
 INSERT INTO categoria_sancion (nombre, descripcion)
 SELECT seed.nombre, seed.descripcion
 FROM (VALUES
@@ -1550,7 +1556,8 @@ OR (
         'Configuración',
         'Permisos y menus',
         'Roles',
-        'Catálogo de sanciones'
+        'Catálogo de sanciones',
+        'Ventana de mantenimiento'
     )
 )
 ON CONFLICT DO NOTHING;

@@ -38,6 +38,11 @@ const FORM_TEXT_LIMIT_RULES = [
   },
   {
     methods: ['POST'],
+    path: /^\/api\/admin\/ventana-mantenimiento$/,
+    fields: { message: 1000 },
+  },
+  {
+    methods: ['POST'],
     path: /^\/api\/admin\/roles\/(?:crear|[^/]+\/editar)$/,
     fields: { nombre: 40 },
   },
