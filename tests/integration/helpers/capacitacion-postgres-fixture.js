@@ -18,13 +18,28 @@ const routePath = resolveRepoPath('src/routes/api/capacitacion-gestion.js');
 const allowJsonRoles = () => (req, res, next) => next();
 
 function migrationForSchema(schema) {
-  const source = fs.readFileSync(migrationPath, 'utf8');
-  const schemaDeclaration = 'CREATE SCHEMA IF NOT EXISTS milab;';
-  const searchPathDeclaration = 'SET search_path TO milab;';
-  assert.ok(source.includes(schemaDeclaration));
-  assert.ok(source.includes(searchPathDeclaration));
+  const schemas = [
+    'core',
+    'inventarios',
+    'prestamos',
+    'capacitacion',
+    'certificados',
+    'encuentros',
+    'hojas_vida',
+    'sanciones',
+    'auditoria',
+    'milab',
+  ];
+  let source = fs.readFileSync(migrationPath, 'utf8');
+  for (const sourceSchema of schemas) {
+    source = source.replaceAll(`${sourceSchema}.`, `"${schema}".`);
+  }
+
+  const schemaDeclarations = /^CREATE SCHEMA IF NOT EXISTS [a-z_]+;\s*$/gm;
+  const searchPathDeclaration = /^SET search_path TO [^;]+;$/m;
+  assert.match(source, searchPathDeclaration);
   return source
-    .replace(schemaDeclaration, '')
+    .replace(schemaDeclarations, '')
     .replace(searchPathDeclaration, `SET search_path TO "${schema}";`);
 }
 

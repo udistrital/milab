@@ -1996,7 +1996,7 @@ test('coordinator ownership migration is unique, preserves existing owners and b
   );
   assert.match(
     sql,
-    /CREATE TABLE IF NOT EXISTS coordinador_ual_encargado \(\s+ual_id INT PRIMARY KEY REFERENCES ual/
+    /CREATE TABLE IF NOT EXISTS inventarios\.coordinador_ual_encargado \(\s+ual_id INT PRIMARY KEY REFERENCES ual/
   );
   assert.match(sql, /coordinador_documento VARCHAR\(50\) NOT NULL REFERENCES coordinador/);
   assert.match(sql, /inventario_carga_id BIGINT NOT NULL REFERENCES inventario_carga/);
@@ -2258,9 +2258,9 @@ test('inventory migration drops the compatibility view before altering its sourc
     resolveRepoPath('sql-scripts/prod/db_structure_prestamos.sql'),
     'utf8'
   );
-  const dropViewIndex = migration.indexOf('DROP VIEW IF EXISTS equipo_catalogo');
+  const dropViewIndex = migration.indexOf('DROP VIEW IF EXISTS inventarios.equipo_catalogo');
   const alterColumnIndex = migration.indexOf('ALTER COLUMN nombre_bien TYPE VARCHAR(1000)');
-  const recreateViewIndex = migration.indexOf('CREATE OR REPLACE VIEW equipo_catalogo');
+  const recreateViewIndex = migration.indexOf('CREATE OR REPLACE VIEW inventarios.equipo_catalogo');
 
   assert.notEqual(dropViewIndex, -1);
   assert.ok(dropViewIndex < alterColumnIndex);

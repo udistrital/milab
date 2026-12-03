@@ -99,7 +99,7 @@ cat > "$COMPOSE_OVERRIDE_FILE" <<YAML
 services:
   milabud:
     environment:
-      DB_SCHEMA: milab
+      DB_SEARCH_PATH: core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria,milab
     volumes:
       - ${STORAGE_DIR}:/usr/src/app/private/encuentros
 YAML
@@ -162,7 +162,7 @@ sudo docker compose up -d --build milabud
 echo '[remote] base recreada y aplicacion reconstruida.'
 sudo docker compose ps dbpostgres milabud
 sudo docker exec -i "$DB_CONTAINER" psql -U "$DB_USER" -d "$DB_NAME" -P pager=off -c 'SHOW search_path;'
-sudo docker exec -i "$APP_CONTAINER" node -e "const config=require('./src/config/config'); console.log('DB_SCHEMA=' + process.env.DB_SCHEMA); console.log('search_path=' + config.config.options);"
+sudo docker exec -i "$APP_CONTAINER" node -e "const config=require('./src/config/config'); console.log('DB_SEARCH_PATH=' + process.env.DB_SEARCH_PATH); console.log('search_path=' + config.config.options);"
 REMOTE_RESET
 
 echo "[3/6] Verificando que prestamos ya no quede sin montar"

@@ -1,4 +1,4 @@
-SET search_path TO milab;
+SET search_path TO core, inventarios, prestamos, capacitacion, certificados, encuentros, hojas_vida, sanciones, auditoria, milab;
 
 BEGIN;
 
@@ -214,7 +214,7 @@ ON CONFLICT (curso_id, equipo_id) DO UPDATE
 SET activo = TRUE,
     fecha_modificacion = CURRENT_TIMESTAMP;
 
-CREATE TABLE IF NOT EXISTS prestamo_activacion_laboratorio (
+CREATE TABLE IF NOT EXISTS prestamos.prestamo_activacion_laboratorio (
     id SERIAL PRIMARY KEY,
     ual_id INT NOT NULL,
     estado_activacion BOOLEAN NOT NULL DEFAULT FALSE,

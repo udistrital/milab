@@ -1596,7 +1596,7 @@ test('prestamos busca columnas en el esquema activo de la conexion', async () =>
     const client = {
       query: async (sql, params) => {
         queries += 1;
-        assert.match(sql, /table_schema = current_schema\(\)/);
+        assert.match(sql, /table_schema = ANY\(current_schemas\(false\)\)/);
         assert.deepEqual(params, ['prestamo_activacion_laboratorio']);
         return {
           rows:

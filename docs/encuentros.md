@@ -13,7 +13,7 @@ Encuentros forma parte de Certificación y reutiliza la sesión, roles, correo y
 
 Los scripts son idempotentes para las tablas, índices y accesos de Encuentros. No crean cuentas de MiLab a partir de participantes importados.
 
-La migración `20261023_encuentros_app_permissions.sql` es transaccional e idempotente y concede permisos al rol PostgreSQL `milab_app`; solo sirve si ese es el usuario configurado en `DB_USER` o en el secreto de Secrets Manager. La migración anterior `20261021_encuentros_permissions.sql` toma como referencia el propietario y los privilegios directos de `milab.multa`, por lo que no garantiza permisos para un usuario de aplicación distinto. Estos `GRANT` de PostgreSQL tampoco asignan roles ni accesos de MiLab: para eso se requiere `db_seed_certificacion.sql` y que la cuenta tenga un rol de gestión de Encuentros.
+La migración `20261023_encuentros_app_permissions.sql` es transaccional e idempotente y concede permisos al rol PostgreSQL `milab_app`; solo sirve si ese es el usuario configurado en `DB_USER` o en el secreto de Secrets Manager. La migración anterior `20261021_encuentros_permissions.sql` toma como referencia el propietario y los privilegios directos de `sanciones.multa`, por lo que no garantiza permisos para un usuario de aplicación distinto. Estos `GRANT` de PostgreSQL tampoco asignan roles ni accesos de MiLab: para eso se requiere `db_seed_certificacion.sql` y que la cuenta tenga un rol de gestión de Encuentros.
 
 ## Archivos y configuración de correo
 

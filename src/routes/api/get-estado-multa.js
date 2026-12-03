@@ -33,7 +33,7 @@ async function resolveMultaLookupColumns() {
         `
           SELECT column_name
           FROM information_schema.columns
-          WHERE table_schema = current_schema()
+          WHERE table_schema = ANY(current_schemas(false))
             AND table_name = 'multa'
             AND column_name IN ('cod_multado')
         `

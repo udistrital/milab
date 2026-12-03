@@ -45,7 +45,7 @@ async function resolveExistingColumn(tableName, candidateColumns) {
   const result = await pool.query(
     `SELECT column_name
      FROM information_schema.columns
-     WHERE table_schema = 'milab'
+     WHERE table_schema = 'core'
        AND table_name = $1
        AND column_name = ANY($2::text[])
      ORDER BY array_position($2::text[], column_name)

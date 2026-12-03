@@ -6,6 +6,7 @@ const request = require('supertest');
 
 const routePath = path.resolve(__dirname, '../../../src/routes/api/admin/esquema-bd.js');
 const dbPath = path.resolve(__dirname, '../../../src/libs/db.js');
+const configPath = path.resolve(__dirname, '../../../src/config/config.js');
 
 const DATABASE_INFO = {
   base_datos: 'milab',
@@ -34,7 +35,7 @@ function defaultPoolQuery(sql) {
     return {
       rows: [
         {
-          esquema: 'milab',
+          esquema: 'core',
           nombre: 'usuario_ual_rol_operativo',
           tipo: 'Tabla',
           propietario: 'milab_owner',
@@ -57,7 +58,7 @@ function defaultPoolQuery(sql) {
       rows: [
         {
           oid: '16400',
-          esquema: 'milab',
+          esquema: 'core',
           nombre: 'usuario_ual_rol_operativo',
           tipo: 'Tabla',
           propietario: 'milab_owner',
@@ -99,7 +100,7 @@ function defaultPoolQuery(sql) {
     return {
       rows: [
         {
-          nombre: 'milab.usuario_ual_rol_operativo_id_seq',
+          nombre: 'core.usuario_ual_rol_operativo_id_seq',
           uso_permitido: false,
           lectura_permitida: true,
           actualizacion_permitida: false,
@@ -110,8 +111,9 @@ function defaultPoolQuery(sql) {
   return { rows: [] };
 }
 
-function loadRoute({ poolQueryImpl } = {}) {
+function loadRoute({ poolQueryImpl, dbSchemas = ['core', 'inventarios'] } = {}) {
   const originalDb = require.cache[dbPath];
+  const originalConfig = require.cache[configPath];
   const poolCalls = [];
 
   require.cache[dbPath] = {
@@ -126,6 +128,14 @@ function loadRoute({ poolQueryImpl } = {}) {
     },
   };
 
+  require.cache[configPath] = {
+    id: configPath,
+    filename: configPath,
+    loaded: true,
+    exports: {
+      config: { dbSchemas },
+    },
+  };
   delete require.cache[routePath];
   const route = require(routePath);
 
@@ -137,6 +147,11 @@ function loadRoute({ poolQueryImpl } = {}) {
         require.cache[dbPath] = originalDb;
       } else {
         delete require.cache[dbPath];
+      }
+      if (originalConfig) {
+        require.cache[configPath] = originalConfig;
+      } else {
+        delete require.cache[configPath];
       }
       delete require.cache[routePath];
     },
@@ -164,16 +179,18 @@ test('esquema-bd lists relations for admin and escapes the filter', async () => 
       .getPoolCalls()
       .find((call) => call.sql.includes('FROM pg_class c') && call.sql.includes('ILIKE'));
     assert.ok(listCall);
-    assert.match(listCall.sql, /n\.nspname = 'milab'/);
+    assert.match(listCall.sql, /n\.nspname = ANY\(\$2::text\[\]\)/);
+    assert.deepEqual(listCall.params[1], ['core', 'inventarios']);
     assert.doesNotMatch(listCall.sql, /n\.nspname ILIKE/);
-    assert.equal(listCall.params[2], '%100\\%\\_%');
+    assert.equal(listCall.params[2], '100%_');
+    assert.equal(listCall.params[3], '%100\\%\\_%');
     assert.equal(listCall.sql.includes('100%_'), false);
   } finally {
     loaded.restore();
   }
 });
 
-test('esquema-bd does not reveal relations from schemas other than milab', async () => {
+test('esquema-bd does not reveal relations from schemas outside the configured list', async () => {
   const loaded = loadRoute();
 
   try {
@@ -191,7 +208,8 @@ test('esquema-bd does not reveal relations from schemas other than milab', async
     const listCall = loaded
       .getPoolCalls()
       .find((call) => call.sql.includes('FROM pg_class c') && call.sql.includes('ILIKE'));
-    assert.match(listCall.sql, /n\.nspname = 'milab'/);
+    assert.match(listCall.sql, /n\.nspname = ANY\(\$2::text\[\]\)/);
+    assert.deepEqual(listCall.params[1], ['core', 'inventarios']);
   } finally {
     loaded.restore();
   }
@@ -211,7 +229,7 @@ test('esquema-bd reports a missing table instead of failing', async () => {
     const app = buildApp(loaded.route, ADMIN_USER);
     const response = await request(app)
       .get('/')
-      .query({ esquema: 'milab', tabla: 'usuario_ual_rol_operativo' });
+      .query({ esquema: 'core', tabla: 'usuario_ual_rol_operativo' });
 
     assert.equal(response.status, 200);
     assert.equal(response.body.view, 'home/admin_esquema_bd');
@@ -229,7 +247,7 @@ test('esquema-bd returns columns, constraints and indexes for an existing table'
     const app = buildApp(loaded.route, ADMIN_USER);
     const response = await request(app)
       .get('/')
-      .query({ esquema: 'milab', tabla: 'usuario_ual_rol_operativo' });
+      .query({ esquema: 'core', tabla: 'usuario_ual_rol_operativo' });
 
     assert.equal(response.status, 200);
     const { detalle, notFound } = response.body.locals;
@@ -240,7 +258,7 @@ test('esquema-bd returns columns, constraints and indexes for an existing table'
     assert.equal(detalle.permisos.esquema.crear, false);
     assert.equal(detalle.permisos.tabla.insercion, false);
     assert.equal(detalle.permisos.tabla.actualizacion, false);
-    assert.equal(detalle.permisos.secuencia.nombre, 'milab.usuario_ual_rol_operativo_id_seq');
+    assert.equal(detalle.permisos.secuencia.nombre, 'core.usuario_ual_rol_operativo_id_seq');
     assert.equal(detalle.permisos.secuencia.uso_permitido, false);
     assert.equal(detalle.columnas[0].columna, 'id');
     assert.equal(detalle.restricciones[0].nombre, 'pk_x');

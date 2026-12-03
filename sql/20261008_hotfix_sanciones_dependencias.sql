@@ -4,11 +4,11 @@
 -- Ejecutar con: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f sql/20261008_hotfix_sanciones_dependencias.sql
 
 BEGIN;
-SET LOCAL search_path TO milab;
+SET LOCAL search_path TO core, inventarios, prestamos, capacitacion, certificados, encuentros, hojas_vida, sanciones, auditoria, milab;
 
 -- 1. Catálogo de categorías de sanción (antes era una lista fija en el código).
 
-CREATE TABLE IF NOT EXISTS categoria_sancion (
+CREATE TABLE IF NOT EXISTS sanciones.categoria_sancion (
     id SERIAL PRIMARY KEY,
     nombre VARCHAR(150) NOT NULL CHECK (char_length(btrim(nombre)) BETWEEN 2 AND 150),
     descripcion VARCHAR(500) NOT NULL CHECK (char_length(btrim(descripcion)) BETWEEN 2 AND 500),
@@ -18,9 +18,9 @@ CREATE TABLE IF NOT EXISTS categoria_sancion (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS categoria_sancion_nombre_unique
-    ON categoria_sancion (lower(btrim(nombre)));
+    ON sanciones.categoria_sancion (lower(btrim(nombre)));
 CREATE UNIQUE INDEX IF NOT EXISTS categoria_sancion_descripcion_unique
-    ON categoria_sancion (lower(btrim(descripcion)));
+    ON sanciones.categoria_sancion (lower(btrim(descripcion)));
 
 -- El catálogo no tiene eliminación física. Sembrar solo cuando esté vacío evita
 -- restaurar categorías renombradas o inactivadas al ejecutar de nuevo el script.
@@ -84,7 +84,7 @@ WHERE rp.rol_id = r.id
 
 -- 2. Reclamaciones de sanciones: una reclamación y una respuesta por sanción.
 
-CREATE TABLE IF NOT EXISTS reclamacion_sancion (
+CREATE TABLE IF NOT EXISTS sanciones.reclamacion_sancion (
     id SERIAL PRIMARY KEY,
     multa_id INTEGER NOT NULL UNIQUE REFERENCES multa(id) ON DELETE RESTRICT,
     responsable_documento_id VARCHAR(50) NOT NULL REFERENCES laboratorista(documento) ON DELETE RESTRICT,
@@ -104,12 +104,12 @@ CREATE TABLE IF NOT EXISTS reclamacion_sancion (
     )
 );
 CREATE INDEX IF NOT EXISTS idx_reclamacion_sancion_pendiente
-    ON reclamacion_sancion (responsable_documento_id, fecha_creacion)
+    ON sanciones.reclamacion_sancion (responsable_documento_id, fecha_creacion)
     WHERE fecha_respuesta IS NULL;
 
-COMMENT ON COLUMN milab.reclamacion_sancion.multa_id IS 'Referencia a milab.multa.id';
-COMMENT ON COLUMN milab.reclamacion_sancion.responsable_documento_id IS 'Referencia a milab.laboratorista.documento';
-COMMENT ON COLUMN milab.reclamacion_sancion.respondido_por_id IS 'Referencia a milab.laboratorista.documento';
+COMMENT ON COLUMN sanciones.reclamacion_sancion.multa_id IS 'Referencia a sanciones.multa.id';
+COMMENT ON COLUMN sanciones.reclamacion_sancion.responsable_documento_id IS 'Referencia a core.laboratorista.documento';
+COMMENT ON COLUMN sanciones.reclamacion_sancion.respondido_por_id IS 'Referencia a core.laboratorista.documento';
 
 INSERT INTO menu_item (section, label, route, icon, order_index)
 VALUES ('account', 'Mis sanciones', '/milab/api/sanciones/mis-sanciones', 'bi-shield-exclamation', 3)
@@ -144,28 +144,28 @@ DO $$
 DECLARE
     seq_name TEXT;
 BEGIN
-    IF to_regclass('milab.dependencia_facultad') IS NULL THEN
-        ALTER TABLE milab.facultad RENAME TO dependencia_facultad;
+    IF to_regclass('core.dependencia_facultad') IS NULL THEN
+        ALTER TABLE core.facultad RENAME TO dependencia_facultad;
     END IF;
 
     IF EXISTS (
         SELECT 1 FROM information_schema.columns
-        WHERE table_schema = 'milab' AND table_name = 'dependencia_facultad'
+        WHERE table_schema = 'core' AND table_name = 'dependencia_facultad'
           AND column_name = 'facultad_id'
     ) THEN
-        ALTER TABLE milab.dependencia_facultad RENAME COLUMN facultad_id TO dependencia_facultad_id;
+        ALTER TABLE core.dependencia_facultad RENAME COLUMN facultad_id TO dependencia_facultad_id;
     END IF;
 
     IF EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'milab.dependencia_facultad'::regclass AND conname = 'facultad_pkey'
+        WHERE conrelid = 'core.dependencia_facultad'::regclass AND conname = 'facultad_pkey'
     ) THEN
-        ALTER TABLE milab.dependencia_facultad RENAME CONSTRAINT facultad_pkey TO dependencia_facultad_pkey;
+        ALTER TABLE core.dependencia_facultad RENAME CONSTRAINT facultad_pkey TO dependencia_facultad_pkey;
     END IF;
 
-    seq_name := pg_get_serial_sequence('milab.dependencia_facultad', 'dependencia_facultad_id');
+    seq_name := pg_get_serial_sequence('core.dependencia_facultad', 'dependencia_facultad_id');
     IF seq_name IS NOT NULL
-       AND seq_name <> 'milab.dependencia_facultad_dependencia_facultad_id_seq' THEN
+       AND seq_name <> 'core.dependencia_facultad_dependencia_facultad_id_seq' THEN
         EXECUTE format(
             'ALTER SEQUENCE %s RENAME TO dependencia_facultad_dependencia_facultad_id_seq',
             seq_name
@@ -179,19 +179,19 @@ DO $$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'milab.dependencia_facultad'::regclass
+        WHERE conrelid = 'core.dependencia_facultad'::regclass
           AND conname = 'fk_dependencia_facultad_padre'
     ) THEN
-        ALTER TABLE milab.dependencia_facultad
+        ALTER TABLE core.dependencia_facultad
             ADD CONSTRAINT fk_dependencia_facultad_padre FOREIGN KEY (padre_id)
-            REFERENCES milab.dependencia_facultad(dependencia_facultad_id) ON DELETE RESTRICT;
+            REFERENCES core.dependencia_facultad(dependencia_facultad_id) ON DELETE RESTRICT;
     END IF;
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'milab.dependencia_facultad'::regclass
+        WHERE conrelid = 'core.dependencia_facultad'::regclass
           AND conname = 'chk_dependencia_facultad_padre_distinto'
     ) THEN
-        ALTER TABLE milab.dependencia_facultad
+        ALTER TABLE core.dependencia_facultad
             ADD CONSTRAINT chk_dependencia_facultad_padre_distinto
             CHECK (padre_id IS NULL OR padre_id <> dependencia_facultad_id);
     END IF;
@@ -211,7 +211,7 @@ BEGIN
     END IF;
 
     SELECT padre_id INTO padre_del_padre
-    FROM milab.dependencia_facultad
+    FROM core.dependencia_facultad
     WHERE dependencia_facultad_id = NEW.padre_id
     FOR SHARE;
 
@@ -221,7 +221,7 @@ BEGIN
     END IF;
 
     IF EXISTS (
-        SELECT 1 FROM milab.dependencia_facultad
+        SELECT 1 FROM core.dependencia_facultad
         WHERE padre_id = NEW.dependencia_facultad_id
     ) THEN
         RAISE EXCEPTION 'La facultad % tiene dependencias y no puede asignarse a otra facultad', NEW.dependencia_facultad_id
@@ -256,32 +256,32 @@ SELECT cf.coordinador_documento_id,
 FROM coordinador_facultad cf
 JOIN dependencia_facultad d ON d.padre_id = cf.facultad_id;
 
-COMMENT ON TABLE milab.dependencia_facultad IS 'Facultades (padre_id NULL) y sus dependencias';
-COMMENT ON VIEW milab.coordinador_facultad_alcance IS 'Asignaciones de coordinador con herencia de facultad a dependencias';
-COMMENT ON COLUMN milab.dependencia_facultad.padre_id IS 'Referencia a milab.dependencia_facultad.dependencia_facultad_id (facultad padre; NULL = facultad)';
-COMMENT ON COLUMN milab.ual.facultad_id IS 'Referencia a milab.dependencia_facultad.dependencia_facultad_id';
-COMMENT ON COLUMN milab.coordinador_facultad.facultad_id IS 'Referencia a milab.dependencia_facultad.dependencia_facultad_id';
+COMMENT ON TABLE core.dependencia_facultad IS 'Facultades (padre_id NULL) y sus dependencias';
+COMMENT ON VIEW core.coordinador_facultad_alcance IS 'Asignaciones de coordinador con herencia de facultad a dependencias';
+COMMENT ON COLUMN core.dependencia_facultad.padre_id IS 'Referencia a core.dependencia_facultad.dependencia_facultad_id (facultad padre; NULL = facultad)';
+COMMENT ON COLUMN core.ual.facultad_id IS 'Referencia a core.dependencia_facultad.dependencia_facultad_id';
+COMMENT ON COLUMN core.coordinador_facultad.facultad_id IS 'Referencia a core.dependencia_facultad.dependencia_facultad_id';
 
 DO $$
 BEGIN
-    IF to_regclass('milab.config_facultad_multas') IS NOT NULL THEN
-        COMMENT ON COLUMN milab.config_facultad_multas.facultad_id IS 'Referencia a milab.dependencia_facultad.dependencia_facultad_id';
+    IF to_regclass('sanciones.config_facultad_multas') IS NOT NULL THEN
+        COMMENT ON COLUMN sanciones.config_facultad_multas.facultad_id IS 'Referencia a core.dependencia_facultad.dependencia_facultad_id';
     END IF;
-    IF to_regclass('milab.parametro_practica_facultad') IS NOT NULL THEN
-        COMMENT ON COLUMN milab.parametro_practica_facultad.facultad_id IS 'Referencia a milab.dependencia_facultad.dependencia_facultad_id';
+    IF to_regclass('prestamos.parametro_practica_facultad') IS NOT NULL THEN
+        COMMENT ON COLUMN prestamos.parametro_practica_facultad.facultad_id IS 'Referencia a core.dependencia_facultad.dependencia_facultad_id';
     END IF;
-    IF to_regclass('milab.facultad_modulo_acceso') IS NOT NULL THEN
-        COMMENT ON COLUMN milab.facultad_modulo_acceso.facultad_id IS 'Referencia a milab.dependencia_facultad.dependencia_facultad_id';
+    IF to_regclass('core.facultad_modulo_acceso') IS NOT NULL THEN
+        COMMENT ON COLUMN core.facultad_modulo_acceso.facultad_id IS 'Referencia a core.dependencia_facultad.dependencia_facultad_id';
     END IF;
-    IF to_regclass('milab.cursos') IS NOT NULL THEN
-        COMMENT ON COLUMN milab.cursos.id_facultad IS 'Referencia a milab.dependencia_facultad.dependencia_facultad_id';
+    IF to_regclass('capacitacion.cursos') IS NOT NULL THEN
+        COMMENT ON COLUMN capacitacion.cursos.id_facultad IS 'Referencia a core.dependencia_facultad.dependencia_facultad_id';
     END IF;
 END $$;
 
 -- 4. Permisos. Si el script se ejecuta con un usuario DBA distinto al de la
 -- aplicación, los objetos nuevos quedan sin permisos para la aplicación
 -- ("permission denied for table reclamacion_sancion"). Se replican los permisos
--- que el dueño y los usuarios con acceso a milab.multa ya tienen sobre esa tabla.
+-- que el dueño y los usuarios con acceso a sanciones.multa ya tienen sobre esa tabla.
 DO $$
 DECLARE
     acceso RECORD;
@@ -291,21 +291,23 @@ BEGIN
     FOR acceso IN
         SELECT pg_get_userbyid(c.relowner) AS usuario, 'ALL' AS privilegios, TRUE AS escribe
         FROM pg_class c
-        WHERE c.oid = 'milab.multa'::regclass
+        WHERE c.oid = 'sanciones.multa'::regclass
         UNION
         SELECT pg_get_userbyid(a.grantee),
                string_agg(DISTINCT a.privilege_type, ', '),
                bool_or(a.privilege_type IN ('INSERT', 'UPDATE'))
         FROM pg_class c
         CROSS JOIN LATERAL aclexplode(c.relacl) a
-        WHERE c.oid = 'milab.multa'::regclass
+        WHERE c.oid = 'sanciones.multa'::regclass
           AND a.grantee <> 0
           AND a.grantee <> c.relowner
         GROUP BY a.grantee
     LOOP
         FOREACH objeto IN ARRAY ARRAY['categoria_sancion', 'reclamacion_sancion'] LOOP
-            EXECUTE format('GRANT %s ON TABLE milab.%I TO %I', acceso.privilegios, objeto, acceso.usuario);
-            secuencia := pg_get_serial_sequence(format('milab.%I', objeto), 'id');
+            EXECUTE format('GRANT USAGE ON SCHEMA sanciones TO %I', acceso.usuario);
+            EXECUTE format('GRANT USAGE ON SCHEMA core TO %I', acceso.usuario);
+            EXECUTE format('GRANT %s ON TABLE sanciones.%I TO %I', acceso.privilegios, objeto, acceso.usuario);
+            secuencia := pg_get_serial_sequence(format('sanciones.%I', objeto), 'id');
             IF secuencia IS NOT NULL THEN
                 EXECUTE format(
                     'GRANT %s ON SEQUENCE %s TO %I',
@@ -315,7 +317,7 @@ BEGIN
                 );
             END IF;
         END LOOP;
-        EXECUTE format('GRANT SELECT ON milab.coordinador_facultad_alcance TO %I', acceso.usuario);
+        EXECUTE format('GRANT SELECT ON core.coordinador_facultad_alcance TO %I', acceso.usuario);
     END LOOP;
 END $$;
 

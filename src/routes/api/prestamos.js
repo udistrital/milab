@@ -3364,7 +3364,7 @@ async function fetchTableColumns(tableName, client = pool) {
     `
       SELECT column_name
       FROM information_schema.columns
-      WHERE table_schema = current_schema()
+      WHERE table_schema = ANY(current_schemas(false))
         AND table_name = $1
     `,
     [normalizedTableName]

@@ -16,6 +16,9 @@ Este documento describe como instalar el esquema y la precarga base de MILab en 
 - `prod/db_structure_certificacion.sql` / `prod/db_seed_certificacion.sql`: estructura y catalogos de certificacion.
 - `preprod/db_structure_inventarios.sql` / `preprod/db_seed_inventarios.sql`: estructura y menus/permisos del modulo de inventarios.
 - `preprod/db_structure_hojas_vida.sql` / `preprod/db_seed_hojas_vida.sql`: estructura y datos base de hojas de vida.
+- [sql/20261008_hotfix_sanciones_dependencias.sql](../sql/20261008_hotfix_sanciones_dependencias.sql): actualiza categorías, reclamaciones y jerarquía de dependencias en bases existentes con los esquemas funcionales creados.
+- [sql/20261010_hotfix_monitor_schema_permissions.sql](../sql/20261010_hotfix_monitor_schema_permissions.sql): provisiona monitor y asignaciones operativas cuando faltan en una base existente.
+- [sql/20261021_encuentros_permissions.sql](../sql/20261021_encuentros_permissions.sql): concede permisos de Encuentros a los roles que ya acceden a sanciones.
 - [sql/20261021_gestor_laboratorio.sql](../sql/20261021_gestor_laboratorio.sql): inicializa el rol, su acceso administrativo y la gestión global de encuentros en bases existentes.
 - `sql/20261021_coordinador_ual_encargado.sql`: migración histórica; su creación y recuperación de asignaciones ya están incluidas en `preprod/db_structure_inventarios.sql`. No ejecutar después del DDL canónico.
 - [sql/20261023_encuentros_app_permissions.sql](../sql/20261023_encuentros_app_permissions.sql): garantiza permisos de lectura y escritura para el usuario PostgreSQL `milab_app` en las tablas de Encuentros.
@@ -161,6 +164,40 @@ asignaciones oficiales. No crea UALs nuevos.
   detenida y despliegue la versión correspondiente antes de reanudar el servicio. En una
   instalación completa, vuelva a ejecutar db_structure_inventarios.sql después de todos los
   scripts de estructura y seeds para normalizar también los objetos creados posteriormente.
+- Fase 4 OATI: se aprobó como objetivo una sola base PostgreSQL (`dbmilab`) con esquemas
+  funcionales. El inventario de la EC2 de pruebas encontró 79 tablas y 139 claves foráneas
+  en `milab`; la siguiente matriz es una propuesta inicial de propiedad funcional:
+
+  | Esquema propuesto | Tablas |
+  | --- | --- |
+  | `core` | `coordinador`, `coordinador_facultad`, `dependencia_facultad`, `laboratorista`, `laboratorista_ual`, `menu_item`, `monitor`, `perfil_docente`, `perfil_estudiante`, `periodo_academico_historial`, `rol`, `rol_permiso`, `ual`, `usuario`, `usuario_rol`, `usuario_ual_rol_operativo` |
+  | `inventarios` | `arka_conciliacion_alerta`, `arka_conciliacion_corrida`, `arka_conciliacion_detalle`, `arka_conciliacion_ual`, `coordinador_ual_encargado`, `equipo`, `inventario`, `inventario_auditoria`, `inventario_carga`, `inventario_carga_fila`, `inventario_estado_laboratorio`, `inventario_existencia`, `inventario_identificador` |
+  | `prestamos` | `asignatura`, `asignatura_practica`, `cola_solicitud`, `email_notification`, `entrega_equipo`, `esquema_practica_ual`, `facultad_modulo_acceso`, `festivo_colombia`, `horario_equipo`, `horario_sala`, `incidencia`, `parametrizacion`, `parametro_practica_facultad`, `practica`, `prestamo_activacion_laboratorio`, `prestamo_laboratorista_medalla`, `prestamo_ual_configuracion`, `reserva_practica`, `sala`, `solicitud_prestamo` |
+  | `capacitacion` | `asistencia_capacitacion`, `certificacion_usuario`, `curso`, `curso_laboratorio`, `equipo_especializado`, `inscripcion_sesion_capacitacion`, `sesion_capacitacion`, `solicitud_capacitacion` |
+  | `certificados` | `certificado_docente`, `certificado_estudiante` |
+  | `encuentros` | `encuentro_asistencia`, `encuentro_asistencia_correccion`, `encuentro_certificado`, `encuentro_certificado_version`, `encuentro_envio_certificado`, `encuentro_evento`, `encuentro_logro`, `encuentro_participante` |
+  | `hojas_vida` | `hoja_vida`, `hoja_vida_baja`, `hoja_vida_config_campos`, `hoja_vida_documento`, `hoja_vida_historial`, `mantenimiento`, `mantenimiento_config` |
+  | `sanciones` | `categoria_sancion`, `config_facultad_multas`, `multa`, `reclamacion_sancion` |
+  | `auditoria` | `log` |
+
+  La matriz se debe validar con los responsables funcionales antes de mover objetos. En la
+  clasificación actual, 75 de las 139 claves foráneas cruzan dominios: Capacitación depende
+  de Core (11), Inventarios (1) y Préstamos (2); Certificados de Core (2); Encuentros de
+  Core (12); Hojas de Vida de Inventarios (4); Inventarios de Core (14); Préstamos de Core
+  (19) e Inventarios (4); y Sanciones de Core (6). Mantener una sola base permite conservar
+  esas claves foráneas entre esquemas; separarlas en bases distintas trasladaría esa
+  integridad a la aplicación. `log` se propone como auditoría porque lo escriben varios
+  módulos.
+
+  La aplicación conserva una sola base y usa `DB_SEARCH_PATH` para resolver las consultas no
+  cualificadas (`core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria,milab`);
+  `DB_SCHEMA` se mantiene como fallback para instalaciones anteriores. Los scripts de
+  estructura y semillas ya apuntan a los esquemas funcionales y
+  `db_structure_inventarios.sql` contiene una migración transaccional desde `milab`.
+  La implementación local sigue pendiente de validación integral: hay que probarla en una
+  copia desechable, comprobar permisos, transacciones, secuencias, índices, triggers y
+  referencias, y definir el orden de migración y reversión para bases existentes. No ejecutar
+  esta transición en EC2 ni en producción antes de completar esas pruebas y la aprobación DBA.
 - El seed conserva ON CONFLICT (codigo_curso) en curso, pero inserta las relaciones por
   ID. db_structure_inventarios.sql migra en sitio los datos existentes y
   db_structure_certificacion.sql define o valida el esquema final. Aplique ambos scripts

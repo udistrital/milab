@@ -494,7 +494,10 @@ reactivarla. Las acciones de la grilla usan los iconos compartidos.
 
 Antes de desplegar esta versión, ejecuta el script único
 [`sql/20261008_hotfix_sanciones_dependencias.sql`](sql/20261008_hotfix_sanciones_dependencias.sql)
-en la base de datos de MILab, con permisos para el esquema `milab`. Incluye
+en una base donde ya existan los esquemas `core` y `sanciones`, con permisos
+para ambos. En bases existentes, primero debe completarse y aprobarse la
+transición de esquemas descrita en `sql-scripts/DBA_INSTALL.md`; esta transición
+aún no está validada para producción. Incluye
 el catálogo y las reclamaciones de sanciones y la jerarquía
 `dependencia_facultad`. Por ejemplo:
 
@@ -503,13 +506,13 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f sql/20261008_hotfix_sanciones_depende
 ```
 
 El registro de monitores no ejecuta DDL desde la aplicación, así que desplegar
-el código no requiere permisos `CREATE` sobre `milab` ni ejecutar una migración
-si `milab.monitor` ya existe y el rol de aplicación puede acceder a ella (la
+el código no requiere permisos `CREATE` sobre `core` ni ejecutar una migración
+si `core.monitor` ya existe y el rol de aplicación puede acceder a ella (la
 tabla forma parte de `sql-scripts/prod/db_structure.sql`). Si en producción falta la
 tabla o el rol no tiene permisos de tabla, un administrador de base de datos
 debe aplicar
 [`sql/20261010_hotfix_monitor_schema_permissions.sql`](sql/20261010_hotfix_monitor_schema_permissions.sql),
-que crea la tabla si hace falta y replica en ella los permisos de `milab.multa`.
+que crea la tabla si hace falta y replica en ella los permisos de `sanciones.multa`.
 
 Hasta esta versión las categorías eran una lista fija en
 `src/views/partials/multa-options.ejs`; la tabla `multa` solo guarda el texto
