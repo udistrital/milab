@@ -2333,6 +2333,8 @@ test('phase two normalizes course keys and internal references to IDs', () => {
   ]) {
     assert.match(migration, new RegExp(`ADD CONSTRAINT ${constraint}`));
   }
+  assert.match(migration, /'capacitacion\.equipo_especializado'::regclass/);
+  assert.doesNotMatch(migration, /'inventarios\.equipo_especializado'::regclass/);
   assert.equal((migration.match(/REFERENCES curso\(id\) ON DELETE CASCADE/g) || []).length, 3);
   assert.match(
     certification,

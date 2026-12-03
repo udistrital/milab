@@ -1513,7 +1513,7 @@ BEGIN
               AND confrelid = 'capacitacion.curso'::regclass
               AND conrelid IN (
                   'capacitacion.curso_laboratorio'::regclass,
-                  'inventarios.equipo_especializado'::regclass,
+                  'capacitacion.equipo_especializado'::regclass,
                   'capacitacion.solicitud_capacitacion'::regclass
               )
         LOOP
@@ -1551,7 +1551,7 @@ BEGIN
           AND confrelid = 'capacitacion.curso'::regclass
           AND conrelid IN (
               'capacitacion.curso_laboratorio'::regclass,
-              'inventarios.equipo_especializado'::regclass,
+              'capacitacion.equipo_especializado'::regclass,
               'capacitacion.solicitud_capacitacion'::regclass
           )
     LOOP
@@ -1654,7 +1654,7 @@ DECLARE
 BEGIN
     IF EXISTS (
         SELECT 1 FROM pg_attribute
-        WHERE attrelid = 'inventarios.equipo_especializado'::regclass
+        WHERE attrelid = 'capacitacion.equipo_especializado'::regclass
           AND attname = 'codigo_curso'
           AND NOT attisdropped
     ) THEN
@@ -1681,7 +1681,7 @@ BEGIN
         FOR primary_key_name IN
             SELECT conname
             FROM pg_constraint
-            WHERE conrelid = 'inventarios.equipo_especializado'::regclass
+            WHERE conrelid = 'capacitacion.equipo_especializado'::regclass
               AND contype = 'p'
         LOOP
             EXECUTE format(
@@ -1699,7 +1699,7 @@ BEGIN
 
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'inventarios.equipo_especializado'::regclass
+        WHERE conrelid = 'capacitacion.equipo_especializado'::regclass
           AND conname = 'pk_equipo_especializado'
           AND contype = 'p'
     ) THEN
@@ -1708,7 +1708,7 @@ BEGIN
     END IF;
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'inventarios.equipo_especializado'::regclass
+        WHERE conrelid = 'capacitacion.equipo_especializado'::regclass
           AND conname = 'fk_equipo_especializado_curso'
     ) THEN
         ALTER TABLE equipo_especializado
@@ -1717,7 +1717,7 @@ BEGIN
     END IF;
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'inventarios.equipo_especializado'::regclass
+        WHERE conrelid = 'capacitacion.equipo_especializado'::regclass
           AND conname = 'fk_equipo_especializado_equipo'
     ) THEN
         ALTER TABLE equipo_especializado
