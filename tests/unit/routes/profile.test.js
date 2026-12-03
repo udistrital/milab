@@ -1054,10 +1054,7 @@ test('perfil mantiene los laboratorios si aún no existe la tabla de coordinador
       assignment.details.find((detail) => detail.label === 'Coordinador(es) a cargo').value,
       'Información no disponible en este entorno'
     );
-    assert.equal(
-      executed.filter(({ sql }) => sql.includes('FROM laboratorista_ual lu')).length,
-      2
-    );
+    assert.equal(executed.filter(({ sql }) => sql.includes('FROM laboratorista_ual lu')).length, 2);
   } finally {
     loaded.restore();
   }
@@ -1128,7 +1125,9 @@ test('perfil muestra coordinaciones activas y dependencias cubiertas para el coo
       { label: 'Facultad', value: 'Facultad Tecnológica' },
       { label: 'Dependencia', value: 'Facultad de Ingeniería' },
     ]);
-    const assignmentQuery = executed.find(({ sql }) => sql.includes('FROM coordinador_facultad cf'));
+    const assignmentQuery = executed.find(({ sql }) =>
+      sql.includes('FROM coordinador_facultad cf')
+    );
     assert.deepEqual(assignmentQuery.params, ['DOC-COORD']);
     assert.match(assignmentQuery.sql, /cf\.activo = TRUE/);
   } finally {
