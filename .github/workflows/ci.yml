@@ -184,7 +184,6 @@ jobs:
           cat > "$temp_file" <<'YAML'
           services:
             milabud:
-              environment:
               volumes:
                 - /opt/milab-data/encuentros:/usr/src/app/private/encuentros
           YAML
