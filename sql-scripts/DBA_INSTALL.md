@@ -192,9 +192,9 @@ asignaciones oficiales. No crea UALs nuevos.
 
   La aplicación conserva una sola base y usa `DB_SEARCH_PATH` para resolver las consultas no
   cualificadas (`core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria`).
-  El fallback antiguo `DB_SCHEMA` se retiró del código en este cierre; la publicación y el
-  despliegue de esa versión deben verificarse antes de considerar retirada esa compatibilidad
-  en todos los ambientes. La aplicación usa los esquemas funcionales por defecto y los scripts
+  El fallback antiguo `DB_SCHEMA` se retiró del código en el commit `3bd2e9d` y se desplegó y
+  verificó en el ambiente de pruebas con el run #1390. La retirada en producción requiere un
+  despliegue separado aprobado. La aplicación usa los esquemas funcionales por defecto y los scripts
   de estructura y semillas apuntan a esos esquemas; `db_structure_inventarios.sql` migra los
   objetos existentes desde `milab` y, al final de la secuencia completa, elimina el esquema
   vacío con `DROP SCHEMA ... RESTRICT`. Como otros scripts de instalación lo crean para
@@ -241,9 +241,12 @@ asignaciones oficiales. No crea UALs nuevos.
   registrada. La prueba HTTP pública redirigió a `/milab/`; los flujos funcionales autenticados
   por módulo siguen requiriendo validación de usuario. La matriz de propiedad funcional de las
   79 tablas y 139 FKs aún debe ser validada por los responsables de dominio para cerrar formalmente
-  la fase 4. La retirada del fallback `DB_SCHEMA` y la aserción de ausencia del esquema están
-  en el árbol local y requieren publicar y desplegar esta versión. Estas evidencias corresponden
-  a pruebas; no certifican un despliegue en producción.
+  la fase 4. El run [#1390](https://github.com/udistrital/milab/actions/runs/47150022845), para el
+  commit `3bd2e9d`, completó análisis, pruebas y despliegue incremental en pruebas. La verificación
+  posterior confirmó ambos contenedores en ejecución y, usando el pool de la aplicación,
+  `dbmilab|core`, el esquema `milab` ausente y 79 tablas funcionales; la auditoría directa registró
+  139 FKs (75 entre esquemas), cero FKs sin validar y cero índices inválidos. Estas evidencias
+  corresponden a pruebas; no certifican un despliegue en producción.
 - El seed conserva ON CONFLICT (codigo_curso) en curso, pero inserta las relaciones por
   ID. db_structure_inventarios.sql migra en sitio los datos existentes y
   db_structure_certificacion.sql define o valida el esquema final. Aplique ambos scripts
