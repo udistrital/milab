@@ -5,7 +5,7 @@
 <%- include('../../../partials/header'); -%>
 <% } %>
 
-<main class="container app-page-shell" data-testid="dashboard-hojas-vida">
+<div class="dashboard-hv-content dashboard-pys" data-testid="dashboard-hojas-vida">
   <% if (!esFragmento) { %>
   <section class="app-page-header">
     <div class="d-flex align-items-center gap-2 mb-2">
@@ -28,25 +28,15 @@
     <div class="alert alert-danger" role="alert"><%= errorMessage %></div>
   <% } %>
 
-  <section class="card app-table-panel text-light mb-4">
+  <section class="card app-table-panel">
     <div class="card-header">
       <h5 class="mb-0">Filtros</h5>
     </div>
     <div class="card-body">
       <form id="hvdb-filtros" class="row g-3 align-items-end">
+        <input type="hidden" name="facultad_id" value="<%= typeof scopeFacultadId !== 'undefined' ? scopeFacultadId : '' %>" data-testid="hvdb-facultad" />
+        <input type="hidden" name="ual_id" value="<%= typeof scopeUalId !== 'undefined' ? scopeUalId : '' %>" data-testid="hvdb-dependencia" />
         <div class="col-md-3">
-          <label for="hvdb-facultad" class="form-label">Facultad</label>
-          <select class="form-select" id="hvdb-facultad" name="facultad_id" data-testid="hvdb-facultad">
-            <option value="">Todas las facultades de mi alcance</option>
-          </select>
-        </div>
-        <div class="col-md-3">
-          <label for="hvdb-laboratorio" class="form-label">Dependencia</label>
-          <select class="form-select" id="hvdb-laboratorio" name="ual_id" data-testid="hvdb-dependencia">
-            <option value="">Todas las dependencias de mi alcance</option>
-          </select>
-        </div>
-        <div class="col-md-2">
           <label for="hvdb-tipo" class="form-label">Tipo</label>
           <select class="form-select" id="hvdb-tipo" name="tipo_mantenimiento">
             <option value="">Todos</option>
@@ -55,7 +45,7 @@
             <% }); %>
           </select>
         </div>
-        <div class="col-md-2">
+        <div class="col-md-3">
           <label for="hvdb-estado" class="form-label">Estado</label>
           <select class="form-select" id="hvdb-estado" name="estado">
             <option value="">Todos</option>
@@ -64,15 +54,15 @@
             <% }); %>
           </select>
         </div>
-        <div class="col-md-2">
+        <div class="col-md-3">
           <label for="hvdb-desde" class="form-label">Desde</label>
           <input type="date" class="form-control" id="hvdb-desde" name="fecha_desde" />
         </div>
-        <div class="col-md-2">
+        <div class="col-md-3">
           <label for="hvdb-hasta" class="form-label">Hasta</label>
           <input type="date" class="form-control" id="hvdb-hasta" name="fecha_hasta" />
         </div>
-        <div class="col-md-10 d-flex gap-2">
+        <div class="col-md-12 d-flex gap-2">
           <button type="submit" class="btn btn-perso" data-submit-lock="true">
             <i class="bi bi-search"></i>
             <span>Actualizar dashboard</span>
@@ -95,7 +85,7 @@
     <span id="hvdb-error-msg">No fue posible generar el dashboard.</span>
   </div>
 
-  <section id="hvdb-kpis" class="dashboard-pys-cards mb-4 d-none">
+  <section id="hvdb-kpis" class="dashboard-pys-cards d-none">
     <article class="dashboard-pys-card pys-tone-info">
       <span class="dashboard-pys-card-label"><i class="bi bi-journal-medical" aria-hidden="true"></i> Equipos con hoja de vida</span>
       <strong class="dashboard-pys-card-value" data-testid="hvdb-kpi-equipos">0</strong>
@@ -191,17 +181,14 @@
       </div>
     </article>
   </section>
-</main>
+</div>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script nonce="<%= cspNonce %>">
   (function () {
     var ENDPOINT = '/milab/api/hojas-vida/dashboard';
-    var FILTER_OPTIONS_ENDPOINT = '/milab/api/hojas-vida/dashboard/opciones';
     var formEl = document.getElementById('hvdb-filtros');
     var resetBtn = document.getElementById('hvdb-reset');
-    var facultadEl = document.getElementById('hvdb-facultad');
-    var dependenciaEl = document.getElementById('hvdb-laboratorio');
     var loadingEl = document.getElementById('hvdb-loading');
     var errorEl = document.getElementById('hvdb-error');
     var errorMsgEl = document.getElementById('hvdb-error-msg');
@@ -249,54 +236,6 @@
         gradient.addColorStop(1, hexToRgba(color, 0.02));
         return gradient;
       };
-    }
-
-    function actualizarDependencias() {
-      var facultadId = facultadEl.value;
-      Array.prototype.forEach.call(dependenciaEl.options, function (option, index) {
-        if (index === 0) return;
-        var coincide = !facultadId || option.getAttribute('data-facultad-id') === facultadId;
-        option.hidden = !coincide;
-        option.disabled = !coincide;
-      });
-      var seleccionada = dependenciaEl.options[dependenciaEl.selectedIndex];
-      if (seleccionada && seleccionada.disabled) dependenciaEl.value = '';
-    }
-
-    function cargarOpcionesFiltros() {
-      return fetch(FILTER_OPTIONS_ENDPOINT, {
-        method: 'GET',
-        credentials: 'same-origin',
-        headers: { Accept: 'application/json' },
-      })
-        .then(function (res) {
-          return res.json().then(function (body) {
-            return { ok: res.ok && body && body.ok === true, body: body };
-          });
-        })
-        .then(function (result) {
-          if (!result.ok) {
-            throw new Error(
-              (result.body && result.body.message) ||
-                'No fue posible cargar las facultades y dependencias de tu alcance.'
-            );
-          }
-          var data = result.body.data || {};
-          (data.faculties || []).forEach(function (faculty) {
-            var option = document.createElement('option');
-            option.value = String(faculty.id);
-            option.textContent = faculty.nombre;
-            facultadEl.appendChild(option);
-          });
-          (data.dependencies || []).forEach(function (dependency) {
-            var option = document.createElement('option');
-            option.value = String(dependency.id);
-            option.textContent = dependency.nombre;
-            option.setAttribute('data-facultad-id', String(dependency.facultad_id));
-            dependenciaEl.appendChild(option);
-          });
-          actualizarDependencias();
-        });
     }
 
     var ESTADO_COLORES = {
@@ -737,33 +676,15 @@
       cargar();
     });
 
-    facultadEl.addEventListener('change', actualizarDependencias);
-    dependenciaEl.addEventListener('change', function () {
-      var seleccionada = dependenciaEl.options[dependenciaEl.selectedIndex];
-      var facultadId = seleccionada && seleccionada.getAttribute('data-facultad-id');
-      if (facultadId) {
-        facultadEl.value = facultadId;
-        actualizarDependencias();
-        dependenciaEl.value = seleccionada.value;
-      }
-    });
-
     if (resetBtn) {
       resetBtn.addEventListener('click', function () {
         setTimeout(function () {
-          actualizarDependencias();
           cargar();
         }, 0);
       });
     }
 
-    cargarOpcionesFiltros()
-      .then(cargar)
-      .catch(function (error) {
-        loadingEl.classList.add('d-none');
-        errorMsgEl.textContent = error.message || 'No se pudieron cargar los filtros de alcance.';
-        errorEl.classList.remove('d-none');
-      });
+    cargar();
   })();
 </script>
 

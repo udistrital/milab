@@ -2606,6 +2606,7 @@
   }
 
   function executePanelScripts(panel) {
+    const pageNonce = '<%= cspNonce %>';
     const scripts = panel.querySelectorAll('script');
     scripts.forEach((oldScript) => {
       const newScript = document.createElement('script');
@@ -2614,7 +2615,7 @@
       } else {
         newScript.textContent = oldScript.textContent;
       }
-      if (oldScript.nonce) newScript.nonce = oldScript.nonce;
+      if (pageNonce) newScript.nonce = pageNonce;
       oldScript.parentNode.replaceChild(newScript, oldScript);
     });
   }

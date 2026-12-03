@@ -2678,6 +2678,8 @@ router.get('/hojas-vida', requireDashboardAccess, (req, res) => {
     successMessage: null,
     errorMessage: null,
     fragment: true,
+    scopeFacultadId: req.query.facultad_id || '',
+    scopeUalId: req.query.ual_id || '',
   });
 });
 
@@ -3158,6 +3160,14 @@ router.get('/', requireDashboardAccess, requirePlatformMonitoringAccess, async (
       inventoryUrlParams.set('ual_id', String(scope.selectedUalId));
     }
     const inventoryDashboardUrl = `/milab/api/dashboard/inventarios?${inventoryUrlParams.toString()}`;
+    const hvUrlParams = new URLSearchParams({ fragment: '1' });
+    if (scope.selectedFacultyId) {
+      hvUrlParams.set('facultad_id', String(scope.selectedFacultyId));
+    }
+    if (scope.selectedUalId) {
+      hvUrlParams.set('ual_id', String(scope.selectedUalId));
+    }
+    const hvDashboardUrl = `/milab/api/dashboard/hojas-vida?${hvUrlParams.toString()}`;
 
     const availableChartIds = canViewPlatformMonitoring ? getAvailableChartIds(dashboardRole) : [];
     const selectedChart = availableChartIds.includes(requestedChart)
@@ -3355,7 +3365,7 @@ router.get('/', requireDashboardAccess, requirePlatformMonitoringAccess, async (
       selectedFacultyId: scope.selectedFacultyId,
       selectedUalId: scope.selectedUalId,
       inventoryDashboardUrl,
-      hvDashboardUrl: '/milab/api/dashboard/hojas-vida?fragment=1',
+      hvDashboardUrl,
       dashboardWarnings,
       canViewInventoryDashboard: !laboratoristaScopeUnavailable,
     };
