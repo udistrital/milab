@@ -215,6 +215,28 @@ test('esquema-bd does not reveal relations from schemas outside the configured l
   }
 });
 
+test('esquema-bd does not fall back to the retired milab schema', async () => {
+  const loaded = loadRoute({ dbSchemas: [] });
+
+  try {
+    const app = buildApp(loaded.route, ADMIN_USER);
+    const response = await request(app).get('/').query({ esquema: 'milab', tabla: 'legacy_table' });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.locals.notFound, true);
+    assert.equal(
+      loaded.getPoolCalls().some((call) => call.sql.includes('AND c.relname = $2')),
+      false
+    );
+    const listCall = loaded
+      .getPoolCalls()
+      .find((call) => call.sql.includes('FROM pg_class c') && call.sql.includes('ILIKE'));
+    assert.deepEqual(listCall.params[1], []);
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('esquema-bd reports a missing table instead of failing', async () => {
   const loaded = loadRoute({
     poolQueryImpl: (sql, params) => {

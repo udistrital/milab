@@ -4,7 +4,7 @@ const path = require('node:path');
 
 const configPath = path.resolve(__dirname, '../../src/config/config.js');
 
-function loadConfigWithDatabasePath(databasePath, legacySchema = 'milab') {
+function loadConfigWithDatabasePath(databasePath, legacySchema) {
   const previousDatabasePath = process.env.DB_SEARCH_PATH;
   const previousLegacySchema = process.env.DB_SCHEMA;
   const previousConfigModule = require.cache[configPath];
@@ -14,8 +14,8 @@ function loadConfigWithDatabasePath(databasePath, legacySchema = 'milab') {
   } else {
     process.env.DB_SEARCH_PATH = databasePath;
   }
-  if (legacySchema === null) {
-    process.env.DB_SCHEMA = '';
+  if (legacySchema === undefined) {
+    delete process.env.DB_SCHEMA;
   } else {
     process.env.DB_SCHEMA = legacySchema;
   }
@@ -51,15 +51,25 @@ test('database search path is trimmed and deduplicated', () => {
   assert.equal(config.options, '-c search_path=core,inventarios');
 });
 
-test('legacy DB_SCHEMA remains a fallback when DB_SEARCH_PATH is absent', () => {
+test('retired DB_SCHEMA is ignored when DB_SEARCH_PATH is absent', () => {
   const config = loadConfigWithDatabasePath(undefined, 'milab');
 
-  assert.deepEqual(config.dbSchemas, ['milab']);
-  assert.equal(config.options, '-c search_path=milab');
+  assert.deepEqual(config.dbSchemas, [
+    'core',
+    'inventarios',
+    'prestamos',
+    'capacitacion',
+    'certificados',
+    'encuentros',
+    'hojas_vida',
+    'sanciones',
+    'auditoria',
+  ]);
+  assert.doesNotMatch(config.options, /milab/);
 });
 
 test('default database search path excludes the retired milab schema', () => {
-  const config = loadConfigWithDatabasePath(undefined, null);
+  const config = loadConfigWithDatabasePath(undefined);
 
   assert.deepEqual(config.dbSchemas, [
     'core',

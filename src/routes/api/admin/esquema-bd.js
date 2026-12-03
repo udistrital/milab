@@ -19,7 +19,7 @@ const ACCESS_DENIED_OVERRIDES = {
 };
 
 const requireAdmin = requireRoles('admin', ACCESS_DENIED_OVERRIDES);
-const DATABASE_SCHEMAS = new Set(config.dbSchemas?.length ? config.dbSchemas : ['milab']);
+const DATABASE_SCHEMAS = new Set(config.dbSchemas);
 
 // requireRoles concede solo lectura a coordinador_general; esta vista es exclusiva del admin.
 function requireAdminRoleOnly(req, res, next) {

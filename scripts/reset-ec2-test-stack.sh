@@ -156,6 +156,7 @@ sudo docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$D
 sudo docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" < "$PREPROD_SQL_DIR/db_seed_inventarios.sql"
 sudo docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" < "$PREPROD_SQL_DIR/db_seed_hojas_vida.sql"
 sudo docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" < "$PREPROD_SQL_DIR/db_seed_pruebas_ofuscado.sql"
+sudo docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" < "$PREPROD_SQL_DIR/db_structure_inventarios.sql"
 
 sudo docker compose up -d --build milabud
 

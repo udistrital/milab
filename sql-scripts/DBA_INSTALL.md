@@ -180,8 +180,9 @@ asignaciones oficiales. No crea UALs nuevos.
   | `sanciones` | `categoria_sancion`, `config_facultad_multas`, `multa`, `reclamacion_sancion` |
   | `auditoria` | `log` |
 
-  La matriz se debe validar con los responsables funcionales antes de mover objetos. En la
-  clasificación actual, 75 de las 139 claves foráneas cruzan dominios: Capacitación depende
+  La matriz de propiedad sigue siendo propuesta y debe validarse con los responsables
+  funcionales para cerrar formalmente la fase 4. En la clasificación actual, 75 de las 139
+  claves foráneas cruzan dominios: Capacitación depende
   de Core (11), Inventarios (1) y Préstamos (2); Certificados de Core (2); Encuentros de
   Core (12); Hojas de Vida de Inventarios (4); Inventarios de Core (14); Préstamos de Core
   (19) e Inventarios (4); y Sanciones de Core (6). Mantener una sola base permite conservar
@@ -191,10 +192,13 @@ asignaciones oficiales. No crea UALs nuevos.
 
   La aplicación conserva una sola base y usa `DB_SEARCH_PATH` para resolver las consultas no
   cualificadas (`core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria`).
-  `DB_SCHEMA` se conserva como fallback explícito para despliegues antiguos; el cambio de esta
-  fase elimina `milab` del valor por defecto del search path de la aplicación. Los scripts de estructura
-  y semillas apuntan a los esquemas funcionales y `db_structure_inventarios.sql` migra los
-  objetos existentes desde `milab`.
+  El fallback antiguo `DB_SCHEMA` se retiró del código en este cierre; la publicación y el
+  despliegue de esa versión deben verificarse antes de considerar retirada esa compatibilidad
+  en todos los ambientes. La aplicación usa los esquemas funcionales por defecto y los scripts
+  de estructura y semillas apuntan a esos esquemas; `db_structure_inventarios.sql` migra los
+  objetos existentes desde `milab` y, al final de la secuencia completa, elimina el esquema
+  vacío con `DROP SCHEMA ... RESTRICT`. Como otros scripts de instalación lo crean para
+  compatibilidad, vuelva a aplicar `db_structure_inventarios.sql` después de todas las semillas.
 
   La fase 4 fue desplegada en el ambiente de pruebas. Los runs [#1385](https://github.com/udistrital/milab/actions/runs/47129121769)
   (recreación limpia y despliegue) y [#1386](https://github.com/udistrital/milab/actions/runs/47131181124)
@@ -220,9 +224,26 @@ asignaciones oficiales. No crea UALs nuevos.
 
   Para revertir, no ejecutar renombres inversos manualmente: detener la aplicación, restaurar
   el respaldo en una base aislada, validar sus conteos e integridad y volver a apuntar la
-  aplicación a esa base con la versión anterior. Mantener el respaldo hasta cerrar el periodo
-  de observación aprobado por DBA. No eliminar todavía el esquema vacío `milab`; su retiro
-  físico requiere completar ese periodo y una aprobación explícita.
+  aplicación a esa base con la versión anterior. Mantener el respaldo según la política aprobada
+  por DBA.
+
+  **Verificación de cierre en EC2 de pruebas (2026-12-03):** los runs [#1388](https://github.com/udistrital/milab/actions/runs/47137352170)
+  (migración incremental) y [#1389](https://github.com/udistrital/milab/actions/runs/47138571963)
+  (recreación limpia) finalizaron correctamente. La aplicación consultó `dbmilab` desde `core`
+  con `DB_SEARCH_PATH` limitado a los nueve esquemas funcionales. Se verificaron los nueve
+  esquemas, cero objetos en `milab`, cero FKs sin validar y cero índices inválidos/no listos.
+  El respaldo custom se listó y restauró en una base aislada; coincidieron los conteos de las
+  79 tablas y se repitieron correctamente las verificaciones de integridad. La base temporal
+  de restauración fue eliminada. El respaldo se conserva fuera del repositorio en
+  `/opt/milab-backups/phase5/milab_dbmilab_20261203_1031.dump` con permisos `0600`.
+
+  El esquema vacío `milab` fue retirado físicamente de la EC2 de pruebas tras la aprobación
+  registrada. La prueba HTTP pública redirigió a `/milab/`; los flujos funcionales autenticados
+  por módulo siguen requiriendo validación de usuario. La matriz de propiedad funcional de las
+  79 tablas y 139 FKs aún debe ser validada por los responsables de dominio para cerrar formalmente
+  la fase 4. La retirada del fallback `DB_SCHEMA` y la aserción de ausencia del esquema están
+  en el árbol local y requieren publicar y desplegar esta versión. Estas evidencias corresponden
+  a pruebas; no certifican un despliegue en producción.
 - El seed conserva ON CONFLICT (codigo_curso) en curso, pero inserta las relaciones por
   ID. db_structure_inventarios.sql migra en sitio los datos existentes y
   db_structure_certificacion.sql define o valida el esquema final. Aplique ambos scripts

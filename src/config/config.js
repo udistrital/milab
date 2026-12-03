@@ -17,7 +17,6 @@ const dbSchemas = [
   ...new Set(
     (
       process.env.DB_SEARCH_PATH ||
-      process.env.DB_SCHEMA ||
       'core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria'
     )
       .split(',')
@@ -27,7 +26,7 @@ const dbSchemas = [
 ];
 
 if (dbSchemas.length === 0) {
-  throw new Error('DB_SEARCH_PATH or DB_SCHEMA must include at least one PostgreSQL schema.');
+  throw new Error('DB_SEARCH_PATH must include at least one PostgreSQL schema.');
 }
 
 const config = {

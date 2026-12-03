@@ -16,7 +16,7 @@ MILab es la aplicación web para la gestión de paz y salvos en laboratorios de 
 - **Sanciones SGA:** la consulta masiva procesa hasta 50 documentos o códigos y muestra su progreso. Los conceptos ajenos al catálogo de sanciones de laboratorio no se contabilizan como multas; los administradores pueden consultar otras multas SGA por separado.
 - **Gestores de laboratorio:** se pueden enrolar, editar e impersonar gestores con alcance universitario, sin asignaciones a UAL.
 - **Tour guiado:** incluye guiones para inventarios, hojas de vida, capacitaciones, encuentros, configuración y los flujos recientes de sanciones.
-- **Esquema de base de datos:** la consulta administrativa se limita al esquema `milab`.
+- **Esquema de base de datos:** la consulta administrativa se limita a los esquemas funcionales habilitados en `DB_SEARCH_PATH`.
 
 ## Cambios de la versión 3.0.11
 
