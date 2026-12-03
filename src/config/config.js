@@ -13,6 +13,18 @@ const dbSecretEnabled =
   rawDbSecretEnabled === ''
     ? dbSecretEnabledDefault
     : ['1', 'true', 'yes', 'on'].includes(rawDbSecretEnabled);
+const dbSchemas = [
+  ...new Set(
+    (process.env.DB_SEARCH_PATH || process.env.DB_SCHEMA || 'milab')
+      .split(',')
+      .map((schema) => schema.trim())
+      .filter(Boolean)
+  ),
+];
+
+if (dbSchemas.length === 0) {
+  throw new Error('DB_SEARCH_PATH or DB_SCHEMA must include at least one PostgreSQL schema.');
+}
 
 const config = {
   env: process.env.NODE_ENV,
@@ -22,7 +34,8 @@ const config = {
   dbName: process.env.DB_NAME,
   dbHost: process.env.DB_HOST,
   dbPort: process.env.DB_PORT,
-  options: `-c search_path=${process.env.DB_SCHEMA}`,
+  dbSchemas,
+  options: `-c search_path=${dbSchemas.join(',')}`,
   dbSecretEnabled,
   dbSecretIdEnvVar: process.env.DB_SECRET_ID_ENV_VAR || 'DB_AWS_SECRET_ID',
   dbSecretRegionEnvVar: process.env.DB_SECRET_REGION_ENV_VAR || 'AWS_REGION',

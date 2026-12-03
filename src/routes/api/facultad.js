@@ -105,7 +105,8 @@ async function fetchUalsByFacultyId(facultadId) {
     const coordinatorAssignment = includeUalAssignments
       ? `(SELECT json_build_object(
            'documento', c.documento, 'nombre', c.nombre, 'correo', c.correo,
-           'activo', c.activo, 'fecha_asignacion', e.fecha_asignacion, 'carga_id', e.carga_id
+           'activo', c.activo, 'fecha_asignacion', e.fecha_asignacion,
+           'carga_id', e.inventario_carga_id
          )
          FROM coordinador_ual_encargado e
          JOIN coordinador c ON c.documento = e.coordinador_documento
@@ -557,7 +558,7 @@ router.post('/ual/add', async (req, res) => {
 
     if (
       error?.code === '23505' &&
-      String(error?.constraint || '').includes('idx_ual_codigo_abreviacion_unique')
+      String(error?.constraint || '').includes('idx_ual_codigo_abreviacion')
     ) {
       return res.render('home/message_error', {
         message: 'Código abreviado duplicado',
@@ -816,7 +817,7 @@ router.post('/ual/editar', async (req, res) => {
 
     if (
       error?.code === '23505' &&
-      String(error?.constraint || '').includes('idx_ual_codigo_abreviacion_unique')
+      String(error?.constraint || '').includes('idx_ual_codigo_abreviacion')
     ) {
       return res.render('home/message_error', {
         message: 'Código abreviado duplicado',

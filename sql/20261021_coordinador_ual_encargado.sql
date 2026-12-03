@@ -1,4 +1,4 @@
-SET search_path TO milab;
+SET search_path TO core, inventarios, prestamos, capacitacion, certificados, encuentros, hojas_vida, sanciones, auditoria, milab;
 
 BEGIN;
 

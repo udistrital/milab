@@ -121,13 +121,13 @@
           <table class="table table-bordered table-striped app-table-compact js-data-grid" data-grid-page-length="20" data-grid-scroll-x="true">
             <thead class="text-light">
               <tr>
-                <th>Codigo</th>
+                <th>Código</th>
                 <th>Nombre</th>
-                <th>Categoria</th>
+                <th>Categoría</th>
                 <th>Laboratorio</th>
-                <th>Ubicacion</th>
-                <th>Prestamo</th>
-                <th data-grid-filter="false" data-grid-orderable="false">Accion</th>
+                <th>Ubicación</th>
+                <th>Préstamo</th>
+                <th data-grid-filter="false" data-grid-orderable="false">Acción</th>
               </tr>
             </thead>
             <tbody>
@@ -177,7 +177,7 @@
   <div class="modal-dialog modal-lg">
     <div class="modal-content">
       <div class="modal-header">
-        <h5 class="modal-title" id="solicitudModalLabel">Crear solicitud de prestamo</h5>
+        <h5 class="modal-title" id="solicitudModalLabel">Crear solicitud de préstamo</h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
       </div>
       <div class="modal-body">
@@ -338,21 +338,21 @@
           </fieldset>
 
           <div class="mb-3">
-            <label for="solicitudCategoria" class="form-label">Categoria de practica *</label>
+            <label for="solicitudCategoria" class="form-label">Categoría de práctica *</label>
             <select class="form-select" id="solicitudCategoria" name="categoria_practica" required>
-              <option value="">Selecciona una categoria</option>
-              <option value="academica">Academica</option>
-              <option value="extension">Extension</option>
-              <option value="investigacion">Investigacion</option>
+              <option value="">Selecciona una categoría</option>
+              <option value="academica">Académica</option>
+              <option value="extension">Extensión</option>
+              <option value="investigacion">Investigación</option>
               <option value="otra">Otra</option>
             </select>
-            <div class="invalid-feedback">Selecciona una categoria valida.</div>
+            <div class="invalid-feedback">Selecciona una categoría válida.</div>
           </div>
 
           <div class="mb-3">
-            <label for="solicitudJustificacion" class="form-label">Justificacion academica *</label>
+            <label for="solicitudJustificacion" class="form-label">Justificación académica *</label>
             <textarea class="form-control" id="solicitudJustificacion" name="justificacion" maxlength="2000" rows="3" minlength="10" required></textarea>
-            <div class="invalid-feedback">La justificacion es obligatoria y debe tener al menos 10 caracteres.</div>
+            <div class="invalid-feedback">La justificación es obligatoria y debe tener al menos 10 caracteres.</div>
           </div>
 
           <% if (isGroupedExternalRequest) { %>
@@ -389,7 +389,7 @@
                 <div class="d-flex align-items-center mb-2">
                   <i class="bi bi-file-earmark-pdf text-danger fs-4 me-2"></i>
                   <div>
-                    <h6 class="mb-0">Reglamento de Prestamos</h6>
+                    <h6 class="mb-0">Reglamento de préstamos</h6>
                     <a
                       href="/milab/prestamos/api/reglamento/descargar?ual_id=<%= encodeURIComponent(ualId) %>"
                       target="_blank"
@@ -403,7 +403,7 @@
                 <div class="form-check mt-2">
                   <input class="form-check-input" type="checkbox" id="solicitudAceptarReglamento" required>
                   <label class="form-check-label small" for="solicitudAceptarReglamento">
-                    He leido y acepto los terminos y condiciones del reglamento de prestamos de laboratorio.
+                    He leído y acepto los términos y condiciones del reglamento de préstamos de laboratorio.
                     Entiendo que el incumplimiento puede acarrear sanciones.
                   </label>
                 </div>
@@ -460,7 +460,7 @@
                   ></canvas>
                 </div>
                 <div class="d-flex justify-content-between mt-2">
-                  <small class="text-muted">Firma con el cursor, lapiz o dedo.</small>
+                  <small class="text-muted">Firma con el cursor, lápiz o dedo.</small>
                   <button type="button" class="btn btn-sm btn-outline-secondary" id="btnLimpiarFirmaSolicitud">
                     Limpiar dibujo
                   </button>
@@ -1492,7 +1492,7 @@
       try {
         isSubmittingLoanRequest = true;
         updateSubmitAvailability();
-        window.MiLabSubmitLock.lock(submitButton, 'Enviando solicitud de prestamo...');
+        window.MiLabSubmitLock.lock(submitButton, 'Enviando solicitud de préstamo...');
         var isClassRequest = tipoPrestamoInput && tipoPrestamoInput.value === 'clase';
         var isGroupedMode = isClassRequest || isDeferredScheduleGroupRequest;
         var response = await fetch('/milab/prestamos/solicitudes/crear', {

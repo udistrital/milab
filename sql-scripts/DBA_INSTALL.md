@@ -16,8 +16,11 @@ Este documento describe como instalar el esquema y la precarga base de MILab en 
 - `prod/db_structure_certificacion.sql` / `prod/db_seed_certificacion.sql`: estructura y catalogos de certificacion.
 - `preprod/db_structure_inventarios.sql` / `preprod/db_seed_inventarios.sql`: estructura y menus/permisos del modulo de inventarios.
 - `preprod/db_structure_hojas_vida.sql` / `preprod/db_seed_hojas_vida.sql`: estructura y datos base de hojas de vida.
+- [sql/20261008_hotfix_sanciones_dependencias.sql](../sql/20261008_hotfix_sanciones_dependencias.sql): actualiza categorías, reclamaciones y jerarquía de dependencias en bases existentes con los esquemas funcionales creados.
+- [sql/20261010_hotfix_monitor_schema_permissions.sql](../sql/20261010_hotfix_monitor_schema_permissions.sql): provisiona monitor y asignaciones operativas cuando faltan en una base existente.
+- [sql/20261021_encuentros_permissions.sql](../sql/20261021_encuentros_permissions.sql): concede permisos de Encuentros a los roles que ya acceden a sanciones.
 - [sql/20261021_gestor_laboratorio.sql](../sql/20261021_gestor_laboratorio.sql): inicializa el rol, su acceso administrativo y la gestión global de encuentros en bases existentes.
-- [sql/20261021_coordinador_ual_encargado.sql](../sql/20261021_coordinador_ual_encargado.sql): crea o recupera la relación entre coordinadores encargados y UAL en bases existentes.
+- `sql/20261021_coordinador_ual_encargado.sql`: migración histórica; su creación y recuperación de asignaciones ya están incluidas en `preprod/db_structure_inventarios.sql`. No ejecutar después del DDL canónico.
 - [sql/20261023_encuentros_app_permissions.sql](../sql/20261023_encuentros_app_permissions.sql): garantiza permisos de lectura y escritura para el usuario PostgreSQL `milab_app` en las tablas de Encuentros.
 - `preprod/db_seed_pruebas_ofuscado.sql`: datos de prueba derivados del libro ofuscado; se ejecuta solo al reconstruir el ambiente de pruebas, nunca en producción.
 - scripts/generate_ofuscado_seed.py: regenera el seed anterior desde el libro ofuscado y el catalogo del sistema.
@@ -30,14 +33,15 @@ Ejecutar en este orden:
 1. `prod/db_structure.sql`
 2. `prod/db_structure_prestamos.sql`
 3. `prod/db_structure_certificacion.sql`
-4. `prod/db_seed_system.sql`
-5. `prod/db_seed_prestamos.sql`
-6. `prod/db_seed_certificacion.sql`
-7. `preprod/db_structure_inventarios.sql`
-8. `preprod/db_structure_hojas_vida.sql`
+4. `preprod/db_structure_inventarios.sql`
+5. `preprod/db_structure_hojas_vida.sql`
+6. `prod/db_seed_system.sql`
+7. `prod/db_seed_prestamos.sql`
+8. `prod/db_seed_certificacion.sql`
 9. `preprod/db_seed_inventarios.sql`
 10. `preprod/db_seed_hojas_vida.sql`
 11. `preprod/db_seed_pruebas_ofuscado.sql` (solo al reconstruir el ambiente de pruebas)
+12. `preprod/db_structure_inventarios.sql` (normalización final OATI después de todos los DDL y seeds)
 
 ## Comandos recomendados (psql)
 
@@ -46,22 +50,20 @@ Reemplazar variables de conexion segun el ambiente.
 1. Estructura base y permisos:
 
 psql -h <host> -p <port> -U <user> -d <db> -f prod/db_structure.sql
+psql -h <host> -p <port> -U <user> -d <db> -f prod/db_structure_prestamos.sql
+psql -h <host> -p <port> -U <user> -d <db> -f prod/db_structure_certificacion.sql
+psql -h <host> -p <port> -U <user> -d <db> -f preprod/db_structure_inventarios.sql
+psql -h <host> -p <port> -U <user> -d <db> -f preprod/db_structure_hojas_vida.sql
 
 2. Catalogos y RBAC:
 
 psql -h <host> -p <port> -U <user> -d <db> -f prod/db_seed_system.sql
-
-3. Modulos:
-
-psql -h <host> -p <port> -U <user> -d <db> -f prod/db_structure_prestamos.sql
-psql -h <host> -p <port> -U <user> -d <db> -f prod/db_structure_certificacion.sql
 psql -h <host> -p <port> -U <user> -d <db> -f prod/db_seed_prestamos.sql
 psql -h <host> -p <port> -U <user> -d <db> -f prod/db_seed_certificacion.sql
-psql -h <host> -p <port> -U <user> -d <db> -f preprod/db_structure_inventarios.sql
-psql -h <host> -p <port> -U <user> -d <db> -f preprod/db_structure_hojas_vida.sql
 psql -h <host> -p <port> -U <user> -d <db> -f preprod/db_seed_inventarios.sql
 psql -h <host> -p <port> -U <user> -d <db> -f preprod/db_seed_hojas_vida.sql
 psql -v ON_ERROR_STOP=1 -h <host> -p <port> -U <user> -d <db> -f preprod/db_seed_pruebas_ofuscado.sql
+psql -v ON_ERROR_STOP=1 -h <host> -p <port> -U <user> -d <db> -f preprod/db_structure_inventarios.sql
 ```
 
 Para actualizar una base existente con el rol Gestor de laboratorio y habilitar su gestión
@@ -78,11 +80,11 @@ el rol a cuentas. Si el usuario de conexión de la aplicación no tiene permisos
 `rol`, `menu_item` y `rol_permiso`, debe aplicarse la migración con una cuenta DBA.
 
 Si el monitoreo muestra `relation "coordinador_ual_encargado" does not exist`, detener la
-aplicación y aplicar la migración idempotente que crea la tabla y recupera las asignaciones
-desde las cargas aprobadas. La estructura de inventarios debe existir previamente:
+aplicación y volver a aplicar el DDL canónico de inventarios, que crea la tabla y recupera las
+asignaciones desde las cargas aprobadas:
 
 ```sh
-psql -v ON_ERROR_STOP=1 -h <host> -p <port> -U <user> -d <db> -f sql/20261021_coordinador_ual_encargado.sql
+psql -v ON_ERROR_STOP=1 -h <host> -p <port> -U <user> -d <db> -f preprod/db_structure_inventarios.sql
 ```
 
 Si el usuario de conexión de la aplicación no puede crear o actualizar eventos de Encuentros,
@@ -105,7 +107,8 @@ para registrar esos datos.
 El submenú de Festivos colombianos y su permiso exclusivo para el rol `admin` se declaran en
 `preprod/db_seed_inventarios.sql`. La configuración permite importar festivos nacionales de
 Colombia desde Nager.Date (`https://date.nager.at/api/v3/PublicHolidays/{año}/CO`) y agregar o
-eliminar fechas manualmente.
+desactivar fechas manualmente. Las fechas desactivadas se conservan para historial y no se usan
+en la validación de horarios.
 
 El módulo **Configuración → Período académico** consulta `periodo_academico/A` en el servicio
 OATI definido por `OATI_SERVICE_NAME` (por ejemplo, `academica_pruebas` en pruebas). El historial
@@ -141,7 +144,70 @@ asignaciones oficiales. No crea UALs nuevos.
 - Respete el orden indicado: cada seed se ejecuta despues de su estructura y el seed
   de inventarios necesita los roles y menus base creados por db_seed_system.sql.
 - db_structure_inventarios.sql migra los campos descriptivos antiguos de equipo a
-  inventario y crea equipo_catalogo. Debe ejecutarse antes de db_seed_certificacion.sql.
+  inventario y crea equipo_catalogo. Debe ejecutarse antes de los seeds de Certificacion
+  e Inventarios.
+- Para una instalacion nueva, conserve el orden de ejecucion anterior. En una base existente
+  que aun tenga cursos y relaciones por codigo, detenga la aplicacion y ejecute primero
+  preprod/db_structure_inventarios.sql; despues ejecute prod/db_structure_certificacion.sql.
+  Ejecute ambos seeds y despliegue la aplicacion nueva antes de reanudar el servicio. El DDL
+  de Certificacion aborta explicitamente si detecta la estructura antigua sin migrar.
+- En la fase OATI, db_structure_inventarios.sql agrega y completa metadatos estándar donde
+  faltan, conserva fecha_ultima_modificacion de config_facultad_multas como equivalente
+  existente y mantiene fecha_modificacion en las entidades modificables mediante triggers.
+- La fase 2 usa curso.id como clave primaria, conserva codigo_curso como clave única y
+  renombra cursos a curso. Las relaciones internas usan curso_id; curso_laboratorio usa
+  ual_id y equipo_especializado usa equipo_id. Las solicitudes conservan codigo_curso
+  como snapshot histórico, además de su FK curso_id.
+- La fase 3 normaliza en sitio los nombres de restricciones e índices con prefijos pk_, fk_,
+  uq_, ck_ e idx_. No cambia sus definiciones; detecta colisiones antes de renombrar y usa
+  nombres temporales para permitir cambios sin conflictos. Ejecútela con la aplicación
+  detenida y despliegue la versión correspondiente antes de reanudar el servicio. En una
+  instalación completa, vuelva a ejecutar db_structure_inventarios.sql después de todos los
+  scripts de estructura y seeds para normalizar también los objetos creados posteriormente.
+- Fase 4 OATI: se aprobó como objetivo una sola base PostgreSQL (`dbmilab`) con esquemas
+  funcionales. El inventario de la EC2 de pruebas encontró 79 tablas y 139 claves foráneas
+  en `milab`; la siguiente matriz es una propuesta inicial de propiedad funcional:
+
+  | Esquema propuesto | Tablas |
+  | --- | --- |
+  | `core` | `coordinador`, `coordinador_facultad`, `dependencia_facultad`, `laboratorista`, `laboratorista_ual`, `menu_item`, `monitor`, `perfil_docente`, `perfil_estudiante`, `periodo_academico_historial`, `rol`, `rol_permiso`, `ual`, `usuario`, `usuario_rol`, `usuario_ual_rol_operativo` |
+  | `inventarios` | `arka_conciliacion_alerta`, `arka_conciliacion_corrida`, `arka_conciliacion_detalle`, `arka_conciliacion_ual`, `coordinador_ual_encargado`, `equipo`, `inventario`, `inventario_auditoria`, `inventario_carga`, `inventario_carga_fila`, `inventario_estado_laboratorio`, `inventario_existencia`, `inventario_identificador` |
+  | `prestamos` | `asignatura`, `asignatura_practica`, `cola_solicitud`, `email_notification`, `entrega_equipo`, `esquema_practica_ual`, `facultad_modulo_acceso`, `festivo_colombia`, `horario_equipo`, `horario_sala`, `incidencia`, `parametrizacion`, `parametro_practica_facultad`, `practica`, `prestamo_activacion_laboratorio`, `prestamo_laboratorista_medalla`, `prestamo_ual_configuracion`, `reserva_practica`, `sala`, `solicitud_prestamo` |
+  | `capacitacion` | `asistencia_capacitacion`, `certificacion_usuario`, `curso`, `curso_laboratorio`, `equipo_especializado`, `inscripcion_sesion_capacitacion`, `sesion_capacitacion`, `solicitud_capacitacion` |
+  | `certificados` | `certificado_docente`, `certificado_estudiante` |
+  | `encuentros` | `encuentro_asistencia`, `encuentro_asistencia_correccion`, `encuentro_certificado`, `encuentro_certificado_version`, `encuentro_envio_certificado`, `encuentro_evento`, `encuentro_logro`, `encuentro_participante` |
+  | `hojas_vida` | `hoja_vida`, `hoja_vida_baja`, `hoja_vida_config_campos`, `hoja_vida_documento`, `hoja_vida_historial`, `mantenimiento`, `mantenimiento_config` |
+  | `sanciones` | `categoria_sancion`, `config_facultad_multas`, `multa`, `reclamacion_sancion` |
+  | `auditoria` | `log` |
+
+  La matriz se debe validar con los responsables funcionales antes de mover objetos. En la
+  clasificación actual, 75 de las 139 claves foráneas cruzan dominios: Capacitación depende
+  de Core (11), Inventarios (1) y Préstamos (2); Certificados de Core (2); Encuentros de
+  Core (12); Hojas de Vida de Inventarios (4); Inventarios de Core (14); Préstamos de Core
+  (19) e Inventarios (4); y Sanciones de Core (6). Mantener una sola base permite conservar
+  esas claves foráneas entre esquemas; separarlas en bases distintas trasladaría esa
+  integridad a la aplicación. `log` se propone como auditoría porque lo escriben varios
+  módulos.
+
+  La aplicación conserva una sola base y usa `DB_SEARCH_PATH` para resolver las consultas no
+  cualificadas (`core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria,milab`);
+  `DB_SCHEMA` se mantiene como fallback para instalaciones anteriores. Los scripts de
+  estructura y semillas ya apuntan a los esquemas funcionales y
+  `db_structure_inventarios.sql` contiene una migración transaccional desde `milab`.
+  La implementación local sigue pendiente de validación integral: hay que probarla en una
+  copia desechable, comprobar permisos, transacciones, secuencias, índices, triggers y
+  referencias, y definir el orden de migración y reversión para bases existentes. No ejecutar
+  esta transición en EC2 ni en producción antes de completar esas pruebas y la aprobación DBA.
+- El seed conserva ON CONFLICT (codigo_curso) en curso, pero inserta las relaciones por
+  ID. db_structure_inventarios.sql migra en sitio los datos existentes y
+  db_structure_certificacion.sql define o valida el esquema final. Aplique ambos scripts
+  en el orden correspondiente al tipo de despliegue descrito arriba.
+- En las tablas de Inventarios, las referencias a inventario_carga se llaman
+  inventario_carga_id; en Conciliaciones ARKA, las referencias a la corrida se llaman
+  arka_conciliacion_corrida_id. El script renombra esas columnas en sitio y la aplicación
+  conserva los nombres anteriores sólo en las respuestas públicas que ya los exponen.
+- db_seed_inventarios.sql amplía valor_compra y costo a NUMERIC(20,7); ejecútelo después de
+  db_structure_hojas_vida.sql, conforme al orden indicado.
 - db_seed_inventarios.sql se ejecuta despues de db_seed_certificacion.sql porque
   crea relaciones de equipo especializado para los cursos de prueba.
 - En una base existente, aplique `sql/20261021_gestor_laboratorio.sql` antes de
@@ -149,8 +215,10 @@ asignaciones oficiales. No crea UALs nuevos.
   opcion administrativa desde `db_seed_system.sql`.
 - equipo conserva su id y solo los datos operativos; consultas descriptivas deben usar
   la vista equipo_catalogo, que proyecta la informacion canonica de inventario.
-- En una base existente, detenga la aplicacion antes de ejecutar db_structure_inventarios.sql;
-  el script conserva los ids y migrará los equipos sin vínculo a registros tipo legado.
+- En una base existente, detenga la aplicacion antes de ejecutar la migracion y despliegue la
+  versión de aplicación correspondiente antes de reanudarla; la fase 2 cambia nombres de
+  columnas en sitio y no contempla coexistencia entre versiones. El script conserva los ids y
+  migrará los equipos sin vínculo a registros tipo legado.
 - Este mismo script crea coordinador_ual_encargado, requerido por inventarios, facultades,
   coordinadores registrados y dashboard. Recupera el encargado de la primera carga aprobada
   de cada UAL (fecha de resolucion e ID), conserva relaciones existentes y dirige las cargas
@@ -167,9 +235,9 @@ asignaciones oficiales. No crea UALs nuevos.
 - El worker procesa las corridas en segundo plano y programa la conciliacion mensual el dia 1
   a las 02:00, hora de Bogota. El proceso puede deshabilitarse con
   `ARKA_RECONCILIATION_ENABLED=false`.
-- En bases existentes donde esa tabla aún no exista, la migración
-  `sql/20261021_coordinador_ual_encargado.sql` permite crearla sin volver a ejecutar toda
-  la migración de inventarios.
+- La creación de coordinador_ual_encargado y la recuperación de encargados desde cargas
+  aprobadas están incluidas en db_structure_inventarios.sql. No ejecute después la migración
+  histórica sql/20261021_coordinador_ual_encargado.sql: usa la columna carga_id antigua.
 - Los scripts son idempotentes en la mayoria de operaciones, pero no sustituyen una
   migracion formal si hay cambios mayores.
 - Si no se permite CREATE EXTENSION pgcrypto, ejecutar la extension como superusuario

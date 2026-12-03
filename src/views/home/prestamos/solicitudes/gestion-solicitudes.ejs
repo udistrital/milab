@@ -5,8 +5,8 @@
 
 <main class="container app-page-shell">
   <section class="app-page-header">
-    <h1 class="app-page-title">Gestion de solicitudes</h1>
-    <p class="app-page-subtitle">Consulta y gestion de solicitudes pendientes de prestamo segun los permisos operativos de tu perfil.</p>
+    <h1 class="app-page-title">Gestión de solicitudes</h1>
+    <p class="app-page-subtitle">Consulta y gestión de solicitudes pendientes de préstamo según los permisos operativos de tu perfil.</p>
   </section>
 
   <div id="gestionSolicitudesAlerts">
@@ -33,7 +33,7 @@
     <div class="card-body">
       <% if (!canApproveLoanRequests && !canRejectLoanRequests) { %>
         <div class="alert alert-info">
-          Tu perfil tiene acceso de consulta sobre las solicitudes, pero no permisos para aprobar, rechazar o reasignar por ultima hora.
+          Tu perfil tiene acceso de consulta sobre las solicitudes, pero no permisos para aprobar, rechazar o reasignar por última hora.
         </div>
       <% } %>
       <form id="gestionSolicitudesFilters" class="row g-3 align-items-end mb-4">
@@ -364,9 +364,9 @@
             id="rechazoSolicitudMotivo"
             rows="4"
             maxlength="1000"
-            placeholder="Describe por que la solicitud no puede ser aprobada."
+            placeholder="Describe por qué la solicitud no puede ser aprobada."
           ></textarea>
-          <div class="form-text">Si lo dejas vacio, el sistema registrara un motivo generico.</div>
+          <div class="form-text">Si lo dejas vacío, el sistema registrará un motivo genérico.</div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>

@@ -23,23 +23,23 @@ BEGIN
         'encuentro_envio_certificado',
         'encuentro_logro'
     ] LOOP
-        IF to_regclass(format('%I.%I', 'milab', tabla)) IS NULL THEN
-            RAISE EXCEPTION 'No existe milab.%; aplique primero db_structure_certificacion.sql', tabla;
+        IF to_regclass(format('%I.%I', 'encuentros', tabla)) IS NULL THEN
+            RAISE EXCEPTION 'No existe encuentros.%; aplique primero db_structure_certificacion.sql', tabla;
         END IF;
 
         EXECUTE format(
             'GRANT USAGE ON SCHEMA %I TO %I',
-            'milab',
+            'encuentros',
             'milab_app'
         );
         EXECUTE format(
             'GRANT SELECT, INSERT, UPDATE ON TABLE %I.%I TO %I',
-            'milab',
+            'encuentros',
             tabla,
             'milab_app'
         );
 
-        secuencia := pg_get_serial_sequence(format('%I.%I', 'milab', tabla), 'id');
+        secuencia := pg_get_serial_sequence(format('%I.%I', 'encuentros', tabla), 'id');
         IF secuencia IS NOT NULL THEN
             EXECUTE format(
                 'GRANT USAGE, SELECT ON SEQUENCE %s TO %I',

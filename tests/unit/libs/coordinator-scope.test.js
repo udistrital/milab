@@ -14,7 +14,7 @@ function buildClient({ facultyRows = [], ualRows = [], usuarioRows = [] } = {}) 
     async query(sql, params = []) {
       queries.push({ sql, params });
       if (sql.includes('to_regclass')) {
-        return { rows: [{ tabla: 'milab.usuario_ual_rol_operativo' }] };
+        return { rows: [{ tabla: 'core.usuario_ual_rol_operativo' }] };
       }
       if (sql.includes('coordinador_facultad_alcance')) {
         return { rows: facultyRows };

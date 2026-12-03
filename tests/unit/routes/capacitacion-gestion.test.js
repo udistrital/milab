@@ -100,9 +100,9 @@ test('a duplicate pending request returns a conflict without inserting another r
     query: async (sql) => {
       queries.push(sql);
       if (sql.includes('FROM multa')) return { rows: [{ total: 0 }] };
-      if (sql.includes('FROM cursos')) {
+      if (sql.includes('FROM curso')) {
         return {
-          rows: [{ codigo_curso: 'COURSE-1', nombre_curso: 'Curso uno', id_facultad: 2 }],
+          rows: [{ id: 1, codigo_curso: 'COURSE-1', nombre_curso: 'Curso uno', id_facultad: 2 }],
         };
       }
       if (sql.includes('FROM solicitud_capacitacion')) return { rows: [{ ok: 1 }] };
@@ -339,6 +339,69 @@ test('a laboratorista cannot mark attendance for a session outside their UAL sco
   }
 });
 
+test('marking attendance infers the enrollment partial unique index', async () => {
+  const calls = [];
+  const loaded = loadRoute({
+    query: async (sql, params) => {
+      calls.push({ sql, params });
+      if (sql.includes('FROM sesion_capacitacion s')) {
+        return {
+          rows: [
+            {
+              id: 8,
+              codigo_curso: 'COURSE-1',
+              nombre_curso_snapshot: 'Curso uno',
+              estado: 'programada',
+              ual_id: 4,
+              facultad_id: 2,
+            },
+          ],
+        };
+      }
+      if (sql.includes('FROM inscripcion_sesion_capacitacion')) return { rows: [] };
+      if (sql.includes('FROM usuario WHERE documento')) {
+        return { rows: [{ id: 55, tipo: 'Estudiante' }] };
+      }
+      if (sql.includes('INSERT INTO inscripcion_sesion_capacitacion')) {
+        return { rows: [{ id: 99 }] };
+      }
+      if (sql.includes('INSERT INTO asistencia_capacitacion')) {
+        return {
+          rows: [
+            {
+              id: 100,
+              sesion_capacitacion_id: 8,
+              usuario_documento: 'student-1',
+              asistio: true,
+              metodo: 'qr_documento',
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    },
+    scope: { isAdmin: true, ualIds: [], facultyIds: [] },
+    user: { tipo: 'admin', roles: ['admin'], documento: 'admin-1' },
+  });
+
+  try {
+    const response = await request(loaded.app)
+      .post('/gestion/asistencia/marcar')
+      .send({ sesion_id: 8, usuario_documento: 'student-1' });
+
+    assert.equal(response.status, 200);
+    const enrollmentInsert = calls.find(({ sql }) =>
+      sql.includes('INSERT INTO inscripcion_sesion_capacitacion')
+    );
+    assert.match(
+      enrollmentInsert.sql,
+      /ON CONFLICT \(sesion_capacitacion_id, usuario_documento\)\s+WHERE estado IN \('inscrito', 'cupo_excedido', 'cupo_excedido_lista_espera'\) AND activo = TRUE/
+    );
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('JSON and CSV reports constrain laboratorista rows to their assigned scope', async () => {
   for (const endpoint of ['/gestion/reporte', '/gestion/reporte.csv', '/gestion/reporte.json']) {
     const queries = [];
@@ -470,9 +533,9 @@ test('a laboratorista cannot schedule a course in an unassigned UAL', async () =
   const loaded = loadRoute({
     query: async (sql, params) => {
       queries.push({ sql, params });
-      if (sql.includes('FROM cursos')) {
+      if (sql.includes('FROM curso')) {
         return {
-          rows: [{ codigo_curso: 'COURSE-1', nombre_curso: 'Curso uno', id_facultad: 2 }],
+          rows: [{ id: 1, codigo_curso: 'COURSE-1', nombre_curso: 'Curso uno', id_facultad: 2 }],
         };
       }
       if (sql.includes('FROM ual')) {

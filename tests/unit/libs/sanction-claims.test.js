@@ -198,7 +198,7 @@ test('migration and fresh schema enforce one claim, text boundaries and complete
   );
   const table = (sql) =>
     sql
-      .match(/CREATE TABLE (?:IF NOT EXISTS )?reclamacion_sancion \([\s\S]*?\n\);/)[0]
+      .match(/CREATE TABLE (?:IF NOT EXISTS )?sanciones\.reclamacion_sancion \([\s\S]*?\n\);/)[0]
       .replace('IF NOT EXISTS ', '');
   assert.equal(table(migration), table(structure));
   assert.match(migration, /multa_id INTEGER NOT NULL UNIQUE/);

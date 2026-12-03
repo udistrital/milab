@@ -12,6 +12,7 @@ const pool = require('../../libs/db');
 const { buildAppUrl } = require('../../libs/app-url');
 const { sendEmailNotification } = require('../../libs/email-notifications');
 const { logger } = require('../../libs/logger');
+const { REPORT_PALETTE, drawReportPageChrome } = require('../../libs/reportes-pdf-layout');
 const { requireJsonRoles, requireRoles, requireUser } = require('../middlewares/auth');
 const { enrichErrorPayloadForAdmin } = require('../middlewares/error-handler');
 const {
@@ -164,6 +165,10 @@ function handleServerError(req, res, error, message) {
           migration_faltante: true,
           message: 'Falta aplicar la migración del submódulo Encuentros.',
           script_requerido: 'sql-scripts/prod/db_structure_certificacion.sql',
+          scripts_requeridos: [
+            'sql-scripts/prod/db_structure_certificacion.sql',
+            'sql-scripts/preprod/db_structure_inventarios.sql',
+          ],
         },
         error
       )
@@ -212,12 +217,14 @@ function resolveStoredPath(relativePath) {
   return absolutePath;
 }
 
-async function saveUpload(file, subdirectory, extension) {
-  const relativePath = path.join(subdirectory, `${crypto.randomUUID()}.${extension}`);
-  const absolutePath = resolveStoredPath(relativePath);
-  await fs.mkdir(path.dirname(absolutePath), { recursive: true });
-  await fs.writeFile(absolutePath, file.buffer, { flag: 'wx', mode: 0o600 });
-  return relativePath;
+async function readDatabaseOrStoredFile(databaseFile, relativePath) {
+  if (Buffer.isBuffer(databaseFile) && databaseFile.length) return databaseFile;
+  if (!relativePath) {
+    const error = new Error('El archivo almacenado no está disponible.');
+    error.code = 'ENOENT';
+    throw error;
+  }
+  return fs.readFile(resolveStoredPath(relativePath));
 }
 
 async function removeStoredFile(relativePath) {
@@ -314,6 +321,7 @@ async function createCertificate(eventId, participantId, req, { allowFallbackPdf
             e.lugar,
             e.organizador,
             e.plantilla_pdf_path,
+            e.plantilla_pdf_data,
             e.plantilla_config
           FROM encuentro_participante p
           JOIN encuentro_evento e ON e.id = p.evento_id
@@ -377,7 +385,10 @@ async function createCertificate(eventId, participantId, req, { allowFallbackPdf
       const verificationUrl = buildAppUrl(`/encuentros/verificar/${verificationToken}`);
       let pdfBuffer;
       try {
-        const templateBuffer = await fs.readFile(resolveStoredPath(participant.plantilla_pdf_path));
+        const templateBuffer = await readDatabaseOrStoredFile(
+          participant.plantilla_pdf_data,
+          participant.plantilla_pdf_path
+        );
         pdfBuffer = await generateCertificatePdf({
           templateBuffer,
           templateConfig: config,
@@ -528,7 +539,10 @@ async function buildFallbackCertificatePdf({ values, verificationUrl }) {
   return completion;
 }
 
-async function ensureCertificateFile(certificate, { allowFallbackPdf = false } = {}) {
+async function ensureCertificateFile(
+  certificate,
+  { allowFallbackPdf = false, loadTemplateData = async () => null } = {}
+) {
   const resolveCandidatePath = (relativePath) => {
     if (!relativePath || typeof relativePath !== 'string') return null;
     try {
@@ -557,7 +571,10 @@ async function ensureCertificateFile(certificate, { allowFallbackPdf = false } =
     }
     let templateBuffer = null;
     try {
-      templateBuffer = await fs.readFile(resolveStoredPath(certificate.plantilla_pdf_path));
+      const templateData =
+        certificate.plantilla_pdf_data ||
+        (!certificate.plantilla_pdf_path ? await loadTemplateData() : null);
+      templateBuffer = await readDatabaseOrStoredFile(templateData, certificate.plantilla_pdf_path);
     } catch (error) {
       if (error.code === 'ENOENT') {
         const templateMissing = new Error(
@@ -854,7 +871,8 @@ async function fetchEventDetail(eventId) {
     `
       SELECT
         e.id, e.nombre, e.descripcion, e.fecha, e.hora_inicio, e.hora_fin,
-        e.lugar, e.organizador, e.banner_path, e.plantilla_config, e.estado, e.fecha_creacion,
+        e.lugar, e.organizador, e.plantilla_config, e.estado, e.fecha_creacion,
+        (e.banner_data IS NOT NULL OR e.banner_path IS NOT NULL) AS tiene_banner,
         COUNT(DISTINCT p.id)::int AS total_participantes,
         COUNT(DISTINCT p.id) FILTER (WHERE a.entrada_en IS NOT NULL)::int AS entradas,
         COUNT(DISTINCT p.id) FILTER (WHERE a.salida_en IS NOT NULL)::int AS salidas,
@@ -1097,28 +1115,12 @@ function renderEventReportPdf({ event, faculties, participants = [] }) {
       margin: 42,
       info: { Title: `Informe de encuentro - ${event.nombre}`, Author: 'MiLab' },
     });
-    const universityLogoPath = path.join(
-      __dirname,
-      '../../public/img/Logo_Escudo_Acreditacion_Horizontal.png'
-    );
-    const milabLogoPath = path.join(__dirname, '../../public/img/milab_logo.png');
     const chunks = [];
     pdf.on('data', (chunk) => chunks.push(chunk));
     pdf.on('end', () => resolve(Buffer.concat(chunks)));
     pdf.on('error', reject);
 
-    const palette = {
-      primary: '#172A47',
-      accent: '#DF1B1B',
-      highlight: '#FFBF00',
-      text: '#211D1C',
-      muted: '#62584D',
-      border: '#E7DCC7',
-      surface: '#FFF9EB',
-      surfaceAlt: '#FAF6ED',
-      track: '#EFE5D3',
-      white: '#FFFFFF',
-    };
+    const palette = REPORT_PALETTE;
     const contentWidth = pdf.page.width - pdf.page.margins.left - pdf.page.margins.right;
     const getFooterY = () => pdf.page.height - pdf.page.margins.bottom - 10;
     const bottomLimit = () => getFooterY() - 22;
@@ -1135,84 +1137,7 @@ function renderEventReportPdf({ event, faculties, participants = [] }) {
     };
 
     let pageNumber = 1;
-    const drawPageChrome = () => {
-      const topY = 18;
-      const headerHeight = 72;
-      const footerY = getFooterY();
-      pdf
-        .save()
-        .fillColor(palette.white)
-        .rect(pdf.page.margins.left, topY, contentWidth, headerHeight)
-        .fill()
-        .restore();
-      pdf.image(universityLogoPath, pdf.page.margins.left, topY + 5, {
-        fit: [220, 58],
-        align: 'left',
-        valign: 'center',
-      });
-      pdf.image(milabLogoPath, pdf.page.width - pdf.page.margins.right - 126, topY + 2, {
-        fit: [126, 68],
-        align: 'right',
-        valign: 'center',
-      });
-      pdf
-        .font('Helvetica-Bold')
-        .fontSize(8)
-        .fillColor(palette.primary)
-        .text('COORDINACIÓN GENERAL\nDE LABORATORIOS', pdf.page.margins.left + 188, topY + 25, {
-          width: 192,
-          align: 'center',
-          lineGap: 2,
-        });
-      const headerBottom = topY + headerHeight + 2;
-      pdf
-        .save()
-        .fillColor(palette.primary)
-        .rect(pdf.page.margins.left, headerBottom, contentWidth, 1.5)
-        .fill()
-        .restore();
-      pdf
-        .save()
-        .fillColor(palette.accent)
-        .rect(pdf.page.margins.left, headerBottom, contentWidth * 0.12, 3)
-        .fill()
-        .fillColor(palette.highlight)
-        .rect(pdf.page.margins.left + contentWidth * 0.12, headerBottom, contentWidth * 0.08, 3)
-        .fill()
-        .restore();
-      pdf
-        .save()
-        .fillColor(palette.primary)
-        .rect(pdf.page.margins.left, footerY - 8, contentWidth, 1)
-        .fill()
-        .fillColor(palette.accent)
-        .rect(pdf.page.margins.left, footerY - 9, 22, 2)
-        .fill()
-        .fillColor(palette.highlight)
-        .rect(pdf.page.margins.left + 22, footerY - 9, 18, 2)
-        .fill()
-        .restore();
-      pdf
-        .font('Helvetica')
-        .fontSize(8)
-        .fillColor(palette.muted)
-        .text(`Página ${pageNumber}`, pdf.page.width - pdf.page.margins.right - 60, footerY, {
-          width: 60,
-          align: 'right',
-          lineBreak: false,
-          ellipsis: true,
-        });
-      pdf
-        .font('Helvetica')
-        .fontSize(7.3)
-        .fillColor(palette.muted)
-        .text(
-          'Reporte generado por MiLab. Uso interno institucional.',
-          pdf.page.margins.left,
-          footerY,
-          { width: contentWidth - 64, lineBreak: false, ellipsis: true }
-        );
-    };
+    const drawPageChrome = () => drawReportPageChrome(pdf, pageNumber);
     const addPageWithChrome = () => {
       pdf.addPage();
       pageNumber += 1;
@@ -2087,7 +2012,8 @@ router.get('/api/eventos', requireManager, async (req, res) => {
       `
         SELECT
           e.id, e.nombre, e.fecha, e.hora_inicio, e.hora_fin,
-          e.lugar, e.organizador, e.estado, e.banner_path,
+          e.lugar, e.organizador, e.estado,
+          (e.banner_data IS NOT NULL OR e.banner_path IS NOT NULL) AS tiene_banner,
           COUNT(p.id)::int AS participantes
         FROM encuentro_evento e
         LEFT JOIN encuentro_participante p
@@ -2167,16 +2093,7 @@ router.post(
         .json({ ok: false, message: 'La plantilla no es un PDF válido o está protegida.' });
     }
 
-    let pdfPath;
-    let bannerPath;
     try {
-      pdfPath = await saveUpload(pdf, 'templates', 'pdf');
-      if (banner)
-        bannerPath = await saveUpload(
-          banner,
-          'banners',
-          hasFileSignature(banner, 'png') ? 'png' : 'jpg'
-        );
       const event = eventValidation.evento;
       const result = await withTransaction(async (client) => {
         const inserted = await client.query(
@@ -2184,11 +2101,13 @@ router.post(
             INSERT INTO encuentro_evento (
               nombre, descripcion, fecha, hora_inicio, hora_fin, lugar, organizador,
               banner_path, plantilla_pdf_path, plantilla_pdf_nombre, plantilla_config,
-              estado, creado_por_usuario_id, modificado_por_usuario_id
+              estado, creado_por_usuario_id, modificado_por_usuario_id,
+              banner_data, plantilla_pdf_data
             )
             VALUES ($1, NULLIF($2, ''), $3::date, $4::time, $5::time, $6, $7,
                     $8, $9, $10, $11::jsonb,
-                    CASE WHEN $12::boolean THEN 'finalizado' ELSE 'programado' END, $13, $13)
+                    CASE WHEN $12::boolean THEN 'finalizado' ELSE 'programado' END, $13, $13,
+                    $14, $15)
             RETURNING id
           `,
           [
@@ -2199,12 +2118,14 @@ router.post(
             event.hora_fin,
             event.lugar,
             event.organizador,
-            bannerPath || null,
-            pdfPath,
+            null,
+            null,
             path.basename(pdf.originalname).slice(0, 255),
             JSON.stringify(config),
             historical,
             getSessionUserId(req),
+            banner?.buffer || null,
+            pdf.buffer,
           ]
         );
         await writeAudit(
@@ -2222,8 +2143,6 @@ router.post(
         message: historical ? 'Evento histórico creado.' : 'Evento creado.',
       });
     } catch (error) {
-      if (pdfPath) await removeStoredFile(pdfPath);
-      if (bannerPath) await removeStoredFile(bannerPath);
       return handleServerError(req, res, error, 'No fue posible crear el evento.');
     }
   }
@@ -2245,12 +2164,18 @@ router.put(
     const files = req.files || {};
     const fileError = validateUploadedEventFiles(files);
     if (fileError) return res.status(400).json({ ok: false, message: fileError });
-    let newPdfPath;
-    let newBannerPath;
+    let newPdfBuffer = null;
+    let newBannerBuffer = null;
 
     try {
       const existingResult = await pool.query(
-        `SELECT * FROM encuentro_evento WHERE id = $1 AND activo = TRUE`,
+        `
+          SELECT
+            estado, nombre, descripcion, fecha, hora_inicio, hora_fin,
+            lugar, organizador, plantilla_config
+          FROM encuentro_evento
+          WHERE id = $1 AND activo = TRUE
+        `,
         [eventId]
       );
       const existing = existingResult.rows[0];
@@ -2292,14 +2217,9 @@ router.put(
             .status(400)
             .json({ ok: false, message: 'La plantilla no es un PDF válido o está protegida.' });
         }
-        newPdfPath = await saveUpload(pdf, 'templates', 'pdf');
+        newPdfBuffer = pdf.buffer;
       }
-      if (banner)
-        newBannerPath = await saveUpload(
-          banner,
-          'banners',
-          hasFileSignature(banner, 'png') ? 'png' : 'jpg'
-        );
+      if (banner) newBannerBuffer = banner.buffer;
       const event = eventValidation.evento;
       await withTransaction(async (client) => {
         await client.query(
@@ -2312,8 +2232,10 @@ router.put(
                 hora_fin = $6::time,
                 lugar = $7,
                 organizador = $8,
-                banner_path = COALESCE($9, banner_path),
-                plantilla_pdf_path = COALESCE($10, plantilla_pdf_path),
+                banner_path = CASE WHEN $9::bytea IS NOT NULL THEN NULL ELSE banner_path END,
+                banner_data = COALESCE($9::bytea, banner_data),
+                plantilla_pdf_path = CASE WHEN $10::bytea IS NOT NULL THEN NULL ELSE plantilla_pdf_path END,
+                plantilla_pdf_data = COALESCE($10::bytea, plantilla_pdf_data),
                 plantilla_pdf_nombre = COALESCE($11, plantilla_pdf_nombre),
                 plantilla_config = $12::jsonb,
                 modificado_por_usuario_id = $13,
@@ -2329,8 +2251,8 @@ router.put(
             event.hora_fin,
             event.lugar,
             event.organizador,
-            newBannerPath || null,
-            newPdfPath || null,
+            newBannerBuffer,
+            newPdfBuffer,
             pdf ? path.basename(pdf.originalname).slice(0, 255) : null,
             JSON.stringify(config),
             getSessionUserId(req),
@@ -2340,8 +2262,6 @@ router.put(
       });
       return res.json({ ok: true, message: 'Evento actualizado.' });
     } catch (error) {
-      if (newPdfPath) await removeStoredFile(newPdfPath);
-      if (newBannerPath) await removeStoredFile(newBannerPath);
       return handleServerError(req, res, error, 'No fue posible editar el evento.');
     }
   }
@@ -2574,15 +2494,21 @@ router.get('/api/eventos/:eventId/banner', requireManager, async (req, res) => {
     return res.status(400).json({ ok: false, message: 'Identificador de evento inválido.' });
   try {
     const result = await pool.query(
-      'SELECT banner_path FROM encuentro_evento WHERE id = $1 AND activo = TRUE',
+      'SELECT banner_data, banner_path FROM encuentro_evento WHERE id = $1 AND activo = TRUE',
       [eventId]
     );
-    if (!result.rows[0]?.banner_path)
+    if (!result.rows[0])
       return res.status(404).json({ ok: false, message: 'El banner no existe.' });
-    const filePath = resolveStoredPath(result.rows[0].banner_path);
-    await fs.access(filePath);
-    res.type(path.extname(filePath) === '.png' ? 'png' : 'jpeg');
-    return res.sendFile(filePath);
+    const { banner_data: bannerData, banner_path: bannerPath } = result.rows[0];
+    const bannerBuffer = await readDatabaseOrStoredFile(bannerData, bannerPath);
+    const isPng = Buffer.isBuffer(bannerData) && hasFileSignature({ buffer: bannerData }, 'png');
+    const isJpeg = Buffer.isBuffer(bannerData) && hasFileSignature({ buffer: bannerData }, 'jpeg');
+    if (Buffer.isBuffer(bannerData) && !isPng && !isJpeg) {
+      throw new Error('El banner almacenado en la base de datos no tiene un formato válido.');
+    }
+    const extension = isPng ? 'png' : isJpeg ? 'jpeg' : path.extname(bannerPath).slice(1);
+    res.type(extension.toLowerCase() === 'png' ? 'png' : 'jpeg');
+    return res.send(bannerBuffer);
   } catch (error) {
     if (error.code === 'ENOENT')
       return res.status(404).json({ ok: false, message: 'El banner no está disponible.' });
@@ -2596,16 +2522,18 @@ router.get('/api/eventos/:eventId/plantilla-pdf', requireManager, async (req, re
     return res.status(400).json({ ok: false, message: 'Identificador de evento inválido.' });
   try {
     const result = await pool.query(
-      'SELECT plantilla_pdf_path, plantilla_pdf_nombre FROM encuentro_evento WHERE id = $1 AND activo = TRUE',
+      'SELECT plantilla_pdf_data, plantilla_pdf_path FROM encuentro_evento WHERE id = $1 AND activo = TRUE',
       [eventId]
     );
     if (!result.rows[0])
       return res.status(404).json({ ok: false, message: 'El evento no existe.' });
-    const filePath = resolveStoredPath(result.rows[0].plantilla_pdf_path);
-    await fs.access(filePath);
+    const templateBuffer = await readDatabaseOrStoredFile(
+      result.rows[0].plantilla_pdf_data,
+      result.rows[0].plantilla_pdf_path
+    );
     res.type('application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="plantilla-evento-${eventId}.pdf"`);
-    return res.sendFile(filePath);
+    return res.send(templateBuffer);
   } catch (error) {
     if (error.code === 'ENOENT')
       return res.status(404).json({ ok: false, message: 'La plantilla PDF no está disponible.' });
@@ -2653,16 +2581,9 @@ router.patch(
       }
     }
 
-    let newPdfPath;
-    let newBannerPath;
+    const newPdfBuffer = pdf?.buffer || null;
+    const newBannerBuffer = banner?.buffer || null;
     try {
-      if (pdf) newPdfPath = await saveUpload(pdf, 'templates', 'pdf');
-      if (banner)
-        newBannerPath = await saveUpload(
-          banner,
-          'banners',
-          hasFileSignature(banner, 'png') ? 'png' : 'jpg'
-        );
       const result = await withTransaction(async (client) => {
         const existing = await client.query(
           'SELECT id, estado FROM encuentro_evento WHERE id = $1 AND activo = TRUE FOR UPDATE',
@@ -2676,27 +2597,29 @@ router.patch(
         await client.query(
           `
             UPDATE encuentro_evento
-            SET plantilla_pdf_path = COALESCE($2, plantilla_pdf_path),
+            SET plantilla_pdf_path = CASE WHEN $2::bytea IS NOT NULL THEN NULL ELSE plantilla_pdf_path END,
+                plantilla_pdf_data = COALESCE($2::bytea, plantilla_pdf_data),
                 plantilla_pdf_nombre = COALESCE($3, plantilla_pdf_nombre),
                 plantilla_config = $4::jsonb,
                 modificado_por_usuario_id = $5,
                 fecha_modificacion = CURRENT_TIMESTAMP,
-                banner_path = COALESCE($6, banner_path)
+                banner_path = CASE WHEN $6::bytea IS NOT NULL THEN NULL ELSE banner_path END,
+                banner_data = COALESCE($6::bytea, banner_data)
             WHERE id = $1 AND activo = TRUE
           `,
           [
             eventId,
-            newPdfPath || null,
+            newPdfBuffer,
             pdf ? path.basename(pdf.originalname).slice(0, 255) : null,
             JSON.stringify(config),
             getSessionUserId(req),
-            newBannerPath || null,
+            newBannerBuffer,
           ]
         );
         await writeAudit(
           client,
           req,
-          newBannerPath
+          newBannerBuffer
             ? 'plantilla de certificado y banner modificados'
             : 'plantilla de certificado modificada',
           eventId
@@ -2704,13 +2627,9 @@ router.patch(
         return { updated: true };
       });
       if (result.error === 'not_found') {
-        if (newPdfPath) await removeStoredFile(newPdfPath);
-        if (newBannerPath) await removeStoredFile(newBannerPath);
         return res.status(404).json({ ok: false, message: 'El evento no existe.' });
       }
       if (result.error === 'not_started') {
-        if (newPdfPath) await removeStoredFile(newPdfPath);
-        if (newBannerPath) await removeStoredFile(newBannerPath);
         return res.status(409).json({
           ok: false,
           message: 'La plantilla solo puede modificarse después de iniciar el evento.',
@@ -2718,13 +2637,11 @@ router.patch(
       }
       return res.json({
         ok: true,
-        message: newBannerPath
+        message: newBannerBuffer
           ? 'La plantilla y el banner se actualizaron. Los certificados emitidos no cambian.'
           : 'La plantilla de certificados se actualizó. Los certificados emitidos no cambian.',
       });
     } catch (error) {
-      if (newPdfPath) await removeStoredFile(newPdfPath);
-      if (newBannerPath) await removeStoredFile(newBannerPath);
       return handleServerError(req, res, error, 'No fue posible actualizar la plantilla.');
     }
   }
@@ -3880,6 +3797,7 @@ router.get(
         SELECT
           c.archivo_actual,
           c.codigo,
+          c.evento_id,
           c.token_verificacion,
           c.fecha_creacion AS certificado_creado_en,
           c.datos_snapshot,
@@ -3922,6 +3840,13 @@ router.get(
           .json({ ok: false, message: 'El certificado no existe o no tienes acceso.' });
       const filePath = await ensureCertificateFile(result.rows[0], {
         allowFallbackPdf: !isManager || Boolean(result.rows[0].es_propietario),
+        loadTemplateData: async () => {
+          const templateResult = await pool.query(
+            'SELECT plantilla_pdf_data FROM encuentro_evento WHERE id = $1',
+            [result.rows[0].evento_id]
+          );
+          return templateResult.rows[0]?.plantilla_pdf_data || null;
+        },
       });
       return res.download(filePath, `certificado-${result.rows[0].codigo}.pdf`);
     } catch (error) {

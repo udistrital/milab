@@ -9,6 +9,7 @@ const { createSessionHarness, createUser } = require('../../integration/helpers/
 
 const routePath = resolveRepoPath('src/routes/api/generate_cert_docente_lab.js');
 const dbPath = resolveRepoPath('src/libs/db.js');
+const auditPath = resolveRepoPath('src/libs/paz-y-salvo-audit.js');
 const oatiClientPath = resolveRepoPath('src/libs/oati-client.js');
 const appUrlPath = resolveRepoPath('src/libs/app-url.js');
 const generatePathPath = resolveRepoPath('src/libs/generate-path.js');
@@ -75,7 +76,7 @@ function loadTeacherCertificateApp({
       [userIdentityPath, { ensurePerfilDocente: async () => 77 }],
       [authPath, { requireRoles: () => (req, res, next) => next() }],
     ],
-    purgePaths: [routePath],
+    purgePaths: [routePath, auditPath],
   });
 
   return {
@@ -171,6 +172,7 @@ test('generate_cert_docente_lab persists before sending the certificate email', 
     const certificateInsert = loaded.queryCalls.find(({ sql }) =>
       sql.includes('INSERT INTO certificado_docente')
     );
+    const auditInsert = loaded.queryCalls.find(({ sql }) => sql.includes('INSERT INTO log'));
 
     assert.equal(response.status, 200);
     assert.equal(response.body.view, 'home/message_success');
@@ -181,6 +183,9 @@ test('generate_cert_docente_lab persists before sending the certificate email', 
     assert.ok(certificateInsert);
     assert.equal(certificateInsert.params[0], 77);
     assert.equal(certificateInsert.params[3], 'docente-test@udistrital.edu.co');
+    assert.ok(auditInsert);
+    assert.equal(auditInsert.params[1], '100');
+    assert.equal(auditInsert.params[2], 'Emitir certificado de paz y salvo docente');
   } finally {
     loaded.restore();
   }

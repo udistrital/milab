@@ -3,7 +3,7 @@
 <main class="container app-page-shell">
   <section class="app-page-header">
     <h1 class="app-page-title">Mis solicitudes</h1>
-    <p class="app-page-subtitle">Consulta el estado de tus solicitudes de prestamo de equipos.</p>
+    <p class="app-page-subtitle">Consulta el estado de tus solicitudes de préstamo de equipos.</p>
   </section>
 
   <% const weeklyUsage = locals.weeklyUsage || null; %>
@@ -63,7 +63,7 @@
       <% if (ultimaHoraSolicitudes.length > 0) { %>
         <div class="alert alert-warning">
           <i class="bi bi-clock-history"></i>
-          Tienes <strong><%= ultimaHoraSolicitudes.length %></strong> prestamo(s) de ultima hora pendiente(s) de firma.
+          Tienes <strong><%= ultimaHoraSolicitudes.length %></strong> préstamo(s) de última hora pendiente(s) de firma.
         </div>
         <div class="row g-3 mb-3">
           <% ultimaHoraSolicitudes.forEach(function(item) { %>
@@ -75,7 +75,7 @@
                       <h5 class="mb-1"><%= item.equipo_nombre || 'Equipo' %></h5>
                       <div class="small text-light-emphasis"><%= item.equipo_codigo || '-' %></div>
                     </div>
-                    <span class="badge bg-warning text-dark">Ultima hora - firma</span>
+                    <span class="badge bg-warning text-dark">Última hora - firma</span>
                   </div>
 
                   <div class="small text-light-emphasis mb-1">Facultad</div>
@@ -304,7 +304,7 @@
   <div class="modal-dialog modal-lg">
     <div class="modal-content">
       <div class="modal-header">
-        <h5 class="modal-title" id="ultimaHoraFirmaModalLabel">Firma - Prestamo de ultima hora</h5>
+        <h5 class="modal-title" id="ultimaHoraFirmaModalLabel">Firma - Préstamo de última hora</h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
       </div>
       <div class="modal-body">
@@ -321,7 +321,7 @@
           <div class="d-flex align-items-center mb-2">
             <i class="bi bi-file-earmark-pdf text-danger fs-4 me-2"></i>
             <div>
-              <h6 class="mb-0">Reglamento de Prestamos</h6>
+              <h6 class="mb-0">Reglamento de préstamos</h6>
               <a
                 href="/milab/prestamos/api/reglamento/descargar"
                 id="ultimaHoraReglamentoLink"
@@ -336,7 +336,7 @@
           <div class="form-check mt-2">
             <input class="form-check-input" type="checkbox" id="ultimaHoraAceptarReglamento" required>
             <label class="form-check-label small" for="ultimaHoraAceptarReglamento">
-              He leido y acepto los terminos y condiciones del reglamento de prestamos de laboratorio.
+              He leído y acepto los términos y condiciones del reglamento de préstamos de laboratorio.
             </label>
           </div>
         </div>
@@ -347,7 +347,7 @@
             <canvas id="ultimaHoraFirmaCanvas" style="width: 100%; height: 100%;"></canvas>
           </div>
           <div class="d-flex justify-content-between mt-2">
-            <small class="text-muted">Firma con el cursor, lapiz o dedo.</small>
+            <small class="text-muted">Firma con el cursor, lápiz o dedo.</small>
             <button type="button" class="btn btn-sm btn-outline-secondary" id="btnLimpiarFirmaUltimaHora">Limpiar</button>
           </div>
           <div class="invalid-feedback d-block" id="ultimaHoraFirmaError" style="display: none;">
@@ -516,7 +516,7 @@
       hideSignatureError();
 
       try {
-        window.MiLabSubmitLock.lock(submitButton, 'Enviando solicitud de ultima hora...');
+        window.MiLabSubmitLock.lock(submitButton, 'Enviando solicitud de última hora...');
         var response = await fetch(
           '/milab/prestamos/mis-solicitudes/ultima-hora/' + encodeURIComponent(colaId) + '/aceptar',
           {

@@ -1,6 +1,7 @@
 const express = require('express');
 
 const pool = require('../../../libs/db');
+const { config } = require('../../../config/config');
 const {
   getUserRoles,
   normalizeRoleListForMatch,
@@ -18,7 +19,7 @@ const ACCESS_DENIED_OVERRIDES = {
 };
 
 const requireAdmin = requireRoles('admin', ACCESS_DENIED_OVERRIDES);
-const DATABASE_SCHEMA = 'milab';
+const DATABASE_SCHEMAS = new Set(config.dbSchemas?.length ? config.dbSchemas : ['milab']);
 
 // requireRoles concede solo lectura a coordinador_general; esta vista es exclusiva del admin.
 function requireAdminRoleOnly(req, res, next) {
@@ -67,17 +68,17 @@ async function listRelations(filtro) {
       FROM pg_class c
       JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE c.relkind = ANY($1::"char"[])
-        AND n.nspname = 'milab'
-        AND ($2 = '' OR c.relname ILIKE $3)
+        AND n.nspname = ANY($2::text[])
+        AND ($3 = '' OR c.relname ILIKE $4)
       ORDER BY c.relname
     `,
-    [RELATION_KINDS, filtro, pattern]
+    [RELATION_KINDS, [...DATABASE_SCHEMAS], filtro, pattern]
   );
   return result.rows;
 }
 
 async function findRelation(esquema, nombre) {
-  if (esquema !== DATABASE_SCHEMA) return null;
+  if (!DATABASE_SCHEMAS.has(esquema)) return null;
 
   const result = await pool.query(
     `
@@ -105,7 +106,6 @@ async function findRelation(esquema, nombre) {
       FROM pg_class c
       JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = $1
-        AND n.nspname = 'milab'
         AND c.relname = $2
         AND c.relkind = ANY($3::"char"[])
     `,

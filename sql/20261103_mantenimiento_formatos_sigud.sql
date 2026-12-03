@@ -1,4 +1,4 @@
-ALTER TABLE milab.mantenimiento
+ALTER TABLE hojas_vida.mantenimiento
   ADD COLUMN IF NOT EXISTS formato_registro VARCHAR(20),
   ADD COLUMN IF NOT EXISTS descripcion_falla TEXT,
   ADD COLUMN IF NOT EXISTS responsable_verificar VARCHAR(150),
@@ -20,10 +20,10 @@ ALTER TABLE milab.mantenimiento
   ADD COLUMN IF NOT EXISTS firma_verificacion VARCHAR(150),
   ADD COLUMN IF NOT EXISTS observaciones_generales TEXT;
 
-ALTER TABLE milab.mantenimiento
+ALTER TABLE hojas_vida.mantenimiento
   DROP CONSTRAINT IF EXISTS ck_formato_registro_mantenimiento;
 
-ALTER TABLE milab.mantenimiento
+ALTER TABLE hojas_vida.mantenimiento
   ADD CONSTRAINT ck_formato_registro_mantenimiento
   CHECK (
     formato_registro IS NULL

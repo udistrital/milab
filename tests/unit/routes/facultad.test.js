@@ -139,6 +139,32 @@ test('facultad parses form body for UAL edit requests', async () => {
   }
 });
 
+test('facultad maps the normalized unique UAL index to the duplicate-code message', async () => {
+  const loaded = loadRoute((sql) => {
+    if (sql.startsWith('INSERT INTO ual')) {
+      const error = new Error('duplicate key');
+      error.code = '23505';
+      error.constraint = 'idx_ual_codigo_abreviacion';
+      throw error;
+    }
+    return null;
+  });
+
+  try {
+    const response = await request(buildApp(loaded.route)).post('/ual/add').type('form').send({
+      facultad_id: '1',
+      nombre: 'Laboratorio de Física',
+      codigo_abreviacion: 'LAB_FISICA',
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.locals.message, 'Código abreviado duplicado');
+    assert.equal(response.body.locals.message2, 'Ya existe una UAL con ese código abreviado.');
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('facultad editing a UAL between dependencias copies its direct coordinators atomically', async () => {
   const loaded = loadRoute((sql) => {
     if (sql.includes('SELECT ual.nombre AS ual_nombre')) {

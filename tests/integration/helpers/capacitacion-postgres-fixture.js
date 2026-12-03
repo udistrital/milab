@@ -18,13 +18,28 @@ const routePath = resolveRepoPath('src/routes/api/capacitacion-gestion.js');
 const allowJsonRoles = () => (req, res, next) => next();
 
 function migrationForSchema(schema) {
-  const source = fs.readFileSync(migrationPath, 'utf8');
-  const schemaDeclaration = 'CREATE SCHEMA IF NOT EXISTS milab;';
-  const searchPathDeclaration = 'SET search_path TO milab;';
-  assert.ok(source.includes(schemaDeclaration));
-  assert.ok(source.includes(searchPathDeclaration));
+  const schemas = [
+    'core',
+    'inventarios',
+    'prestamos',
+    'capacitacion',
+    'certificados',
+    'encuentros',
+    'hojas_vida',
+    'sanciones',
+    'auditoria',
+    'milab',
+  ];
+  let source = fs.readFileSync(migrationPath, 'utf8');
+  for (const sourceSchema of schemas) {
+    source = source.replaceAll(`${sourceSchema}.`, `"${schema}".`);
+  }
+
+  const schemaDeclarations = /^CREATE SCHEMA IF NOT EXISTS [a-z_]+;\s*$/gm;
+  const searchPathDeclaration = /^SET search_path TO [^;]+;$/m;
+  assert.match(source, searchPathDeclaration);
   return source
-    .replace(schemaDeclaration, '')
+    .replace(schemaDeclarations, '')
     .replace(searchPathDeclaration, `SET search_path TO "${schema}";`);
 }
 
@@ -128,7 +143,7 @@ async function createPostgresFixture(
       INSERT INTO usuario (id, documento, tipo)
       SELECT n, 'student-' || (n - 54), 'estudiante'
         FROM generate_series(55, 60) AS n;
-      INSERT INTO cursos (codigo_curso, id_facultad, nombre_curso, url_edx)
+      INSERT INTO curso (codigo_curso, id_facultad, nombre_curso, url_edx)
       VALUES
         ('COURSE-1', 1, 'Curso uno', 'https://edx.test/course-1'),
         ('COURSE-2', 2, 'Curso dos', 'https://edx.test/course-2');

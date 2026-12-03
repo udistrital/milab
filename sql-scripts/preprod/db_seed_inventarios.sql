@@ -1,6 +1,12 @@
-SET search_path TO milab;
+SET search_path TO core, inventarios, prestamos, capacitacion, certificados, encuentros, hojas_vida, sanciones, auditoria, milab;
 
 BEGIN;
+
+ALTER TABLE hoja_vida
+    ALTER COLUMN valor_compra TYPE NUMERIC(20, 7);
+
+ALTER TABLE mantenimiento
+    ALTER COLUMN costo TYPE NUMERIC(20, 7);
 
 INSERT INTO menu_item (section, label, icon, order_index, activo)
 SELECT 'secondary', 'Configuración', 'bi-gear', 5, TRUE
@@ -187,15 +193,15 @@ DO UPDATE SET can_view = TRUE,
               fecha_modificacion = CURRENT_TIMESTAMP;
 
 INSERT INTO equipo_especializado (
-    codigo_curso,
-    id_equipo,
+    curso_id,
+    equipo_id,
     activo
 )
 SELECT
-    cursos.codigo_curso,
+    curso.id,
     equipo.id,
     TRUE
-FROM cursos
+FROM curso
 CROSS JOIN LATERAL (
     SELECT id
     FROM equipo_catalogo
@@ -203,12 +209,12 @@ CROSS JOIN LATERAL (
     ORDER BY id
     LIMIT 1
 ) AS equipo
-WHERE cursos.codigo_curso LIKE 'MOCK-COURSE-%'
-ON CONFLICT (codigo_curso, id_equipo) DO UPDATE
+WHERE curso.codigo_curso LIKE 'MOCK-COURSE-%'
+ON CONFLICT (curso_id, equipo_id) DO UPDATE
 SET activo = TRUE,
     fecha_modificacion = CURRENT_TIMESTAMP;
 
-CREATE TABLE IF NOT EXISTS prestamo_activacion_laboratorio (
+CREATE TABLE IF NOT EXISTS prestamos.prestamo_activacion_laboratorio (
     id SERIAL PRIMARY KEY,
     ual_id INT NOT NULL,
     estado_activacion BOOLEAN NOT NULL DEFAULT FALSE,
@@ -220,14 +226,14 @@ CREATE TABLE IF NOT EXISTS prestamo_activacion_laboratorio (
     activo BOOLEAN NOT NULL DEFAULT TRUE,
     fecha_creacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     fecha_modificacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT uq_prestamo_activacion_laboratorio_ual UNIQUE (ual_id),
+    CONSTRAINT uq_ual_id_prestamo_activacion_laboratorio UNIQUE (ual_id),
     CONSTRAINT fk_prestamo_activacion_laboratorio_ual FOREIGN KEY (ual_id) REFERENCES ual(ual_id) ON DELETE CASCADE,
     CONSTRAINT fk_prestamo_activacion_laboratorio_usuario FOREIGN KEY (activado_por_id) REFERENCES usuario(id) ON DELETE SET NULL,
-    CONSTRAINT ck_prestamo_activacion_laboratorio_checklist_json CHECK (jsonb_typeof(checklist_json) = 'array'),
-    CONSTRAINT ck_prestamo_activacion_laboratorio_configuracion_json CHECK (jsonb_typeof(configuracion_json) = 'object')
+    CONSTRAINT ck_checklist_json_prestamo_activacion_laboratorio CHECK (jsonb_typeof(checklist_json) = 'array'),
+    CONSTRAINT ck_configuracion_json_prestamo_activacion_laboratorio CHECK (jsonb_typeof(configuracion_json) = 'object')
 );
 
-CREATE INDEX IF NOT EXISTS idx_prestamo_activacion_laboratorio_estado
+CREATE INDEX IF NOT EXISTS idx_prestamo_activacion_laboratorio_estado_activacion
   ON prestamo_activacion_laboratorio(estado_activacion);
 
 ALTER TABLE horario_sala
@@ -244,10 +250,10 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1
     FROM pg_constraint
-    WHERE conname = 'ck_horario_sala_origen_carga'
+    WHERE conname IN ('ck_horario_sala_origen_carga', 'ck_origen_carga_horario_sala')
   ) THEN
     ALTER TABLE horario_sala
-      ADD CONSTRAINT ck_horario_sala_origen_carga
+      ADD CONSTRAINT ck_origen_carga_horario_sala
       CHECK (origen_carga IN ('manual', 'excel'));
   END IF;
 END $$;

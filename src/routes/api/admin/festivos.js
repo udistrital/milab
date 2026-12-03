@@ -65,6 +65,7 @@ async function loadHolidays(year) {
       FROM festivo_colombia
       WHERE fecha >= $1::date
         AND fecha < ($1::date + INTERVAL '1 year')
+        AND activo = TRUE
       ORDER BY fecha ASC
     `,
     [`${year}-01-01`]
@@ -153,11 +154,14 @@ router.post('/importar', async (req, res) => {
     client = await pool.connect();
     await client.query('BEGIN');
     const dates = holidays.map((holiday) => holiday.date);
-    const removedResult = await client.query(
+    const deactivatedResult = await client.query(
       `
-        DELETE FROM festivo_colombia
+        UPDATE festivo_colombia
+        SET activo = FALSE,
+            fecha_modificacion = CURRENT_TIMESTAMP
         WHERE fecha >= $1::date
           AND fecha < ($1::date + INTERVAL '1 year')
+          AND activo = TRUE
           AND fuente = 'Nager.Date'
           AND NOT (fecha = ANY($2::date[]))
       `,
@@ -172,6 +176,7 @@ router.post('/importar', async (req, res) => {
           ON CONFLICT (fecha) DO UPDATE
           SET nombre = EXCLUDED.nombre,
               fuente = EXCLUDED.fuente,
+              activo = TRUE,
               fecha_modificacion = CURRENT_TIMESTAMP
           WHERE festivo_colombia.fuente <> 'manual'
           RETURNING fecha
@@ -184,14 +189,14 @@ router.post('/importar', async (req, res) => {
       client,
       req,
       'Importar festivos colombianos',
-      `${year} - ${importedCount} festivo(s) sincronizado(s), ${removedResult.rowCount} obsoleto(s) eliminado(s) desde Nager.Date`
+      `${year} - ${importedCount} festivo(s) sincronizado(s), ${deactivatedResult.rowCount} obsoleto(s) desactivado(s) desde Nager.Date`
     );
     await client.query('COMMIT');
     return redirectToYear(
       res,
       year,
       'success',
-      `Se sincronizaron ${importedCount} festivo(s) nacionales y se eliminaron ${removedResult.rowCount} registro(s) obsoleto(s). Los ajustes manuales se conservaron.`
+      `Se sincronizaron ${importedCount} festivo(s) nacionales y se desactivaron ${deactivatedResult.rowCount} registro(s) obsoleto(s). Los ajustes manuales se conservaron.`
     );
   } catch (error) {
     if (client) {
@@ -237,6 +242,7 @@ router.post('/crear', async (req, res) => {
         ON CONFLICT (fecha) DO UPDATE
         SET nombre = EXCLUDED.nombre,
             fuente = 'manual',
+            activo = TRUE,
             fecha_modificacion = CURRENT_TIMESTAMP
       `,
       [date, name]
@@ -271,8 +277,11 @@ router.post('/eliminar', async (req, res) => {
     client = await pool.connect();
     await client.query('BEGIN');
     const result = await client.query(
-      `DELETE FROM festivo_colombia
+      `UPDATE festivo_colombia
+       SET activo = FALSE,
+           fecha_modificacion = CURRENT_TIMESTAMP
        WHERE fecha = $1::date
+         AND activo = TRUE
        RETURNING TO_CHAR(fecha, 'YYYY-MM-DD') AS fecha, nombre`,
       [date]
     );
@@ -287,7 +296,7 @@ router.post('/eliminar', async (req, res) => {
       `${result.rows[0].fecha} - ${result.rows[0].nombre}`
     );
     await client.query('COMMIT');
-    return redirectToYear(res, year, 'success', 'Festivo eliminado correctamente.');
+    return redirectToYear(res, year, 'success', 'Festivo desactivado correctamente.');
   } catch (error) {
     if (client) {
       try {

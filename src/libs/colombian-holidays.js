@@ -22,6 +22,7 @@ async function findColombianHoliday(date, client = pool) {
       SELECT TO_CHAR(fecha, 'YYYY-MM-DD') AS fecha, nombre
       FROM festivo_colombia
       WHERE fecha = $1::date
+        AND activo = TRUE
       LIMIT 1
     `,
     [date]
@@ -40,6 +41,7 @@ async function fetchColombianHolidaysBetween(startDate, endDate, client = pool) 
       SELECT TO_CHAR(fecha, 'YYYY-MM-DD') AS fecha, nombre
       FROM festivo_colombia
       WHERE fecha BETWEEN $1::date AND $2::date
+        AND activo = TRUE
       ORDER BY fecha
     `,
     [startDate, endDate]
@@ -53,6 +55,7 @@ async function fetchColombianHolidays(client = pool) {
     `
       SELECT TO_CHAR(fecha, 'YYYY-MM-DD') AS fecha, nombre
       FROM festivo_colombia
+      WHERE activo = TRUE
       ORDER BY fecha
     `
   );

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="es" data-bs-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <title>Mantenimiento | MiLab</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/milab/public/img/favicon-32x32.png" />
+  <link rel="shortcut icon" href="/milab/public/img/favicon-32x32.png" />
+  <style nonce="<%= cspNonce %>">
+    :root {
+      color-scheme: light;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1.5rem;
+      font-family: 'Manrope', 'Segoe UI', system-ui, -apple-system, sans-serif;
+      color: #1f2933;
+      background: linear-gradient(135deg, #f4f7fb 0%, #e7edf6 100%);
+    }
+    .maintenance-card {
+      width: 100%;
+      max-width: 34rem;
+      background: #ffffff;
+      border-radius: 1rem;
+      box-shadow: 0 1.25rem 3rem rgba(15, 34, 66, 0.12);
+      padding: 2.5rem 2rem;
+      text-align: center;
+    }
+    .maintenance-logo {
+      height: 4rem;
+      width: auto;
+      margin-bottom: 1.5rem;
+    }
+    .maintenance-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 4rem;
+      height: 4rem;
+      margin-bottom: 1rem;
+      border-radius: 50%;
+      background: #fff4e5;
+      font-size: 1.9rem;
+      line-height: 1;
+    }
+    h1 {
+      margin: 0 0 0.75rem;
+      font-size: 1.4rem;
+      font-weight: 700;
+    }
+    p {
+      margin: 0;
+      font-size: 1rem;
+      line-height: 1.6;
+      color: #4b5563;
+      white-space: pre-line;
+    }
+    .maintenance-note {
+      margin-top: 1.5rem;
+      font-size: 0.85rem;
+      color: #8a94a6;
+    }
+  </style>
+</head>
+<body>
+  <main class="maintenance-card" role="alert">
+    <img
+      class="maintenance-logo"
+      src="/milab/public/img/milab_logo.png"
+      alt="MiLab"
+      onerror="this.style.display='none'"
+    />
+    <div class="maintenance-icon" aria-hidden="true">🛠️</div>
+    <h1>Servicio en mantenimiento</h1>
+    <p><%= maintenanceMessage %></p>
+    <p class="maintenance-note">Vuelve a intentarlo en unos minutos.</p>
+  </main>
+</body>
+</html>

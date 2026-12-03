@@ -138,7 +138,7 @@ async function getLatestReport(coordinatorDocument, ualId) {
         resumen.total_no_coincidentes
       FROM arka_conciliacion_ual resumen
       JOIN arka_conciliacion_corrida corrida
-        ON corrida.id = resumen.corrida_id
+        ON corrida.id = resumen.arka_conciliacion_corrida_id
        AND corrida.estado = 'completado'
       WHERE corrida.coordinador_documento = $1
         AND resumen.ual_id = $2
@@ -180,7 +180,7 @@ async function getLatestReport(coordinatorDocument, ualId) {
       FROM arka_conciliacion_detalle detalle
       LEFT JOIN ual laboratorio
         ON laboratorio.ual_id = detalle.ual_id
-      WHERE detalle.corrida_id = $1
+      WHERE detalle.arka_conciliacion_corrida_id = $1
         AND (
           detalle.indice_arka IS NOT NULL
           OR (detalle.estado = 'solo_milab' AND detalle.ual_id = $2)

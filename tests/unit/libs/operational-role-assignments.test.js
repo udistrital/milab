@@ -26,22 +26,27 @@ test('ensureOperationalRoleAssignmentsSchema creates table and indexes once per 
   await ensureOperationalRoleAssignmentsSchema(executor);
   const callCountAfterFirstRun = executor.calls.length;
   await ensureOperationalRoleAssignmentsSchema(executor);
+  const ddl = executor.calls.map(({ sql }) => sql).join('\n');
 
   assert.equal(callCountAfterFirstRun, 5);
   assert.equal(executor.calls.length, 5);
+  assert.match(ddl, /CONSTRAINT uq_usuario_id_rol_id_ual_id_usuario_ual_rol_operativo UNIQUE/);
+  assert.match(ddl, /idx_usuario_ual_rol_operativo_usuario_id/);
+  assert.match(ddl, /idx_usuario_ual_rol_operativo_rol_id/);
+  assert.match(ddl, /idx_usuario_ual_rol_operativo_ual_id/);
 });
 
 test('ensureOperationalRoleAssignmentsSchema skips DDL when the table is already provisioned', async () => {
   const modulePath = require.resolve('../../../src/libs/operational-role-assignments');
   delete require.cache[modulePath];
   const { ensureOperationalRoleAssignmentsSchema: ensureFresh } = require(modulePath);
-  const executor = createExecutor([{ rows: [{ tabla: 'milab.usuario_ual_rol_operativo' }] }]);
+  const executor = createExecutor([{ rows: [{ tabla: 'core.usuario_ual_rol_operativo' }] }]);
 
   await ensureFresh(executor);
   await ensureFresh(executor);
 
   assert.equal(executor.calls.length, 1);
-  assert.match(executor.calls[0].sql, /to_regclass\('milab\.usuario_ual_rol_operativo'\)/);
+  assert.match(executor.calls[0].sql, /to_regclass\('core\.usuario_ual_rol_operativo'\)/);
   assert.equal(
     executor.calls.some((call) => /CREATE\s+(TABLE|INDEX)/i.test(call.sql)),
     false

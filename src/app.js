@@ -61,6 +61,7 @@ require('./routes/middlewares/microsoft');
 const { installConsoleBridge, installProcessHandlers, logger } = require('./libs/logger');
 const { requestLogger } = require('./routes/middlewares/request-logger');
 const { navigationMiddleware } = require('./routes/middlewares/navigation');
+const { maintenanceModeMiddleware } = require('./routes/middlewares/maintenance-mode');
 const { validateFormTextLengths } = require('./routes/middlewares/form-text-limits');
 const {
   createApplicationErrorHandler,
@@ -307,6 +308,8 @@ app.use((req, res, next) => {
 });
 app.use(createSessionLifetimeMiddleware(sessionPolicy));
 app.use(csrfTokenMiddleware);
+// Bloquea el acceso mientras la ventana de mantenimiento esté activa (los administradores pasan).
+app.use(maintenanceModeMiddleware);
 app.use(
   '/milab/auth/session',
   (req, res, next) => {

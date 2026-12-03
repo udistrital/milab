@@ -2567,7 +2567,7 @@ function createPracticeReservationDatabase({
           ],
         };
       }
-      if (sql.includes('FROM equipo e')) {
+      if (sql.includes('FROM equipo_catalogo e')) {
         return {
           rows: (params[0] || []).map((id) => ({
             id: Number(id),

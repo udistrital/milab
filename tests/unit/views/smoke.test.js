@@ -463,8 +463,43 @@ test('prestamos practicas configuracion view renders with minimal configuration 
     })
   );
 
-  assert.match(html, /Configuracion De Practicas/i);
-  assert.match(html, /Esquema Dinamico Del Laboratorio/i);
+  assert.match(html, /Configuración de prácticas/i);
+  assert.match(html, /Esquema dinámico del laboratorio/i);
+});
+
+test('prestamos practicas configuracion safely embeds dynamic schema values in its script', async () => {
+  const injectedMarkup = '</script><b>contenido controlado</b>';
+  const html = await renderView(
+    'src/views/home/prestamos/practicas/configuracion.ejs',
+    buildBaseViewLocals({
+      selectedFacultyName: 'Facultad 10',
+      selectedLaboratoryName: 'Lab 11',
+      selectedFacultyId: 10,
+      selectedUalId: 11,
+      successMessage: null,
+      errorMessage: null,
+      academicPractices: [],
+      dynamicPracticeSchema: {
+        campos_adicionales: [
+          {
+            key: 'campo',
+            nombre: injectedMarkup,
+            tipo: 'select',
+            obligatorio: false,
+            ayuda: injectedMarkup,
+            placeholder: injectedMarkup,
+            valores: [injectedMarkup],
+          },
+        ],
+      },
+      facultades: [{ facultad_id: 10, nombre: 'Facultad 10' }],
+      laboratorios: [{ ual_id: 11, nombre: 'Lab 11' }],
+      config: {},
+    })
+  );
+
+  assert.equal(html.includes(injectedMarkup), false);
+  assert.ok(html.includes('\\u003c/script>'));
 });
 
 test('capacitacion management view renders scoped report filters and JSON export wiring', async () => {
@@ -1204,6 +1239,45 @@ test('hojas-vida reportes views render filters and data panels', async () => {
   assert.match(utilizacion, /data-testid="reportes-utilizacion"/);
   assert.match(utilizacion, /id="ru-filtros"/);
   assert.match(utilizacion, /reportes\/mantenimientos/);
+});
+
+test('prestamos reports page renders scoped PDF report forms', async () => {
+  const html = await renderView(
+    'src/views/home/prestamos/reportes/index.ejs',
+    buildBaseViewLocals({
+      successMessage: null,
+      errorMessage: null,
+      filters: { fecha_inicio: '2025-03-01', fecha_fin: '2025-03-31' },
+      activityFilters: { fecha_inicio: '2025-03-01', fecha_fin: '2025-03-31' },
+      canDownloadStaffReport: true,
+      canSelectStaffActor: false,
+      canViewLaboratoryStatus: true,
+      reportActors: [{ documento: '12345', nombre: 'Laboratorista Prueba' }],
+      reportLaboratories: [{ ual_id: 7, nombre: 'Laboratorio A', facultad: 'Facultad A' }],
+      stats: {
+        equipos: 0,
+        solicitudes_activas: 0,
+        solicitudes_pendientes: 0,
+        practicas_activas: 0,
+        incidencias_abiertas: 0,
+        salas_activas: 0,
+      },
+      solicitudesPorEstado: [],
+      practicasPorEstado: [],
+      incidenciasPorEstado: [],
+      solicitudesPorMes: [],
+      practicasPorMes: [],
+      equiposTop: [],
+      salasTop: [],
+    })
+  );
+
+  assert.match(html, /\/milab\/prestamos\/reportes\/laboratorista\.pdf/);
+  assert.match(html, /\/milab\/prestamos\/reportes\/laboratorio\.pdf/);
+  assert.match(html, /name="todo_historico"/);
+  assert.match(html, /Laboratorista Prueba/);
+  assert.match(html, /Laboratorio A/);
+  assert.doesNotMatch(html, /Exportar .* CSV/);
 });
 
 test('hojas-vida dashboard view renders filters, KPIs and charts', async () => {

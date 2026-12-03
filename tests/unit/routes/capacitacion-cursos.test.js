@@ -214,10 +214,11 @@ test('course creation commits the course and unique laboratory associations', as
       calls.push({ sql, params });
       const validation = courseValidationResult(sql, params);
       if (validation) return validation;
-      if (sql.includes('INSERT INTO cursos')) {
+      if (sql.includes('INSERT INTO curso')) {
         return {
           rows: [
             {
+              id: 1,
               codigo_curso: 'COURSE-1',
               id_facultad: 3,
               nombre_curso: 'Introducción a equipos',
@@ -266,7 +267,10 @@ test('course creation and editing reject laboratories from another dependence be
         if (sql.includes('FROM ual')) {
           return { rows: [{ ual_id: 11, facultad_id: 99, activo: true }] };
         }
-        if (sql.includes('SELECT codigo_curso FROM cursos')) {
+        if (sql.includes('SELECT id, codigo_curso FROM curso')) {
+          return { rows: [{ id: 1, codigo_curso: 'COURSE-1' }] };
+        }
+        if (sql.includes('SELECT codigo_curso FROM curso')) {
           return { rows: [{ codigo_curso: 'COURSE-1' }] };
         }
         return { rows: [] };
@@ -285,7 +289,7 @@ test('course creation and editing reject laboratories from another dependence be
       assert.ok(calls.includes('ROLLBACK'));
       assert.equal(
         calls.some((sql) =>
-          /^(INSERT INTO cursos|UPDATE cursos|DELETE FROM curso_laboratorio)/.test(sql)
+          /^(INSERT INTO curso|UPDATE curso|DELETE FROM curso_laboratorio)/.test(sql)
         ),
         false
       );
@@ -300,15 +304,16 @@ test('course editing replaces laboratory associations and commits the full chang
   const client = {
     async query(sql, params) {
       calls.push({ sql, params });
-      if (sql.includes('SELECT codigo_curso FROM cursos')) {
-        return { rows: [{ codigo_curso: 'COURSE-1' }] };
+      if (sql.includes('SELECT id, codigo_curso FROM curso')) {
+        return { rows: [{ id: 1, codigo_curso: 'COURSE-1' }] };
       }
       const validation = courseValidationResult(sql, params);
       if (validation) return validation;
-      if (sql.includes('UPDATE cursos')) {
+      if (sql.includes('UPDATE curso')) {
         return {
           rows: [
             {
+              id: 1,
               codigo_curso: 'COURSE-1',
               id_facultad: 3,
               nombre_curso: 'Curso actualizado',
@@ -338,8 +343,7 @@ test('course editing replaces laboratory associations and commits the full chang
     assert.ok(calls.some(({ sql }) => sql === 'BEGIN'));
     assert.ok(
       calls.some(
-        ({ sql, params }) =>
-          sql.includes('DELETE FROM curso_laboratorio') && params[0] === 'COURSE-1'
+        ({ sql, params }) => sql.includes('DELETE FROM curso_laboratorio') && params[0] === 1
       )
     );
     assert.equal(
@@ -357,13 +361,13 @@ test('course editing rolls back when a new laboratory association fails', async 
   const client = {
     async query(sql, params) {
       calls.push(sql);
-      if (sql.includes('SELECT codigo_curso FROM cursos')) {
-        return { rows: [{ codigo_curso: 'COURSE-1' }] };
+      if (sql.includes('SELECT id, codigo_curso FROM curso')) {
+        return { rows: [{ id: 1, codigo_curso: 'COURSE-1' }] };
       }
       const validation = courseValidationResult(sql, params);
       if (validation) return validation;
-      if (sql.includes('UPDATE cursos')) {
-        return { rows: [{ codigo_curso: 'COURSE-1' }] };
+      if (sql.includes('UPDATE curso')) {
+        return { rows: [{ id: 1, codigo_curso: 'COURSE-1' }] };
       }
       if (sql.includes('INSERT INTO curso_laboratorio')) {
         const error = new Error('invalid laboratory');
@@ -383,6 +387,7 @@ test('course editing rolls back when a new laboratory association fails', async 
       .send(validCourse({ codigo_curso_original: 'COURSE-1' }));
 
     assert.equal(response.status, 400);
+    assert.equal(response.body.message, 'Uno o más laboratorios seleccionados no existen.');
     assert.ok(calls.includes('ROLLBACK'));
     assert.equal(calls.includes('COMMIT'), false);
   } finally {
@@ -390,37 +395,45 @@ test('course editing rolls back when a new laboratory association fails', async 
   }
 });
 
-test('course creation maps duplicate course identifiers and rolls back', async () => {
-  const calls = [];
-  let released = false;
-  const client = {
-    async query(sql, params) {
-      calls.push(sql);
-      const validation = courseValidationResult(sql, params);
-      if (validation) return validation;
-      if (sql.includes('INSERT INTO cursos')) {
-        const error = new Error('duplicate key');
-        error.code = '23505';
-        error.constraint = 'pk_cursos';
-        throw error;
-      }
-      return { rows: [] };
-    },
-    release() {
-      released = true;
-    },
-  };
-  const loaded = loadRoute({ connect: async () => client });
+test('course creation maps both legacy and normalized duplicate keys and rolls back', async () => {
+  for (const constraint of [
+    'pk_curso',
+    'uq_codigo_curso_curso',
+    'uq_curso_codigo_curso',
+    'pk_cursos',
+    'uq_cursos_codigo_curso',
+  ]) {
+    const calls = [];
+    let released = false;
+    const client = {
+      async query(sql, params) {
+        calls.push(sql);
+        const validation = courseValidationResult(sql, params);
+        if (validation) return validation;
+        if (sql.includes('INSERT INTO curso')) {
+          const error = new Error('duplicate key');
+          error.code = '23505';
+          error.constraint = constraint;
+          throw error;
+        }
+        return { rows: [] };
+      },
+      release() {
+        released = true;
+      },
+    };
+    const loaded = loadRoute({ connect: async () => client });
 
-  try {
-    const response = await request(loaded.app).post('/nuevo').send(validCourse());
+    try {
+      const response = await request(loaded.app).post('/nuevo').send(validCourse());
 
-    assert.equal(response.status, 409);
-    assert.match(response.body.message, /duplicado/i);
-    assert.ok(calls.includes('ROLLBACK'));
-    assert.equal(released, true);
-  } finally {
-    loaded.restore();
+      assert.equal(response.status, 409);
+      assert.match(response.body.message, /duplicado/i);
+      assert.ok(calls.includes('ROLLBACK'));
+      assert.equal(released, true);
+    } finally {
+      loaded.restore();
+    }
   }
 });
 
@@ -429,7 +442,7 @@ test('course status changes persist the requested active flag', async () => {
   const loaded = loadRoute({
     query: async (sql, params) => {
       calls.push({ sql, params });
-      if (sql.includes('SELECT codigo_curso, nombre_curso, activo FROM cursos')) {
+      if (sql.includes('SELECT codigo_curso, nombre_curso, activo FROM curso')) {
         return { rows: [{ codigo_curso: 'COURSE-1', nombre_curso: 'Curso uno', activo: true }] };
       }
       return { rows: [] };
@@ -443,7 +456,7 @@ test('course status changes persist the requested active flag', async () => {
 
     assert.equal(response.status, 200);
     assert.equal(response.body.activo, false);
-    assert.deepEqual(calls.find(({ sql }) => sql.includes('UPDATE cursos')).params, [
+    assert.deepEqual(calls.find(({ sql }) => sql.includes('UPDATE curso')).params, [
       false,
       'COURSE-1',
     ]);
@@ -455,7 +468,7 @@ test('course status changes persist the requested active flag', async () => {
 test('course listing reports a missing capacitacion schema as a service error', async () => {
   const loaded = loadRoute({
     query: async () => {
-      const error = new Error('relation cursos does not exist');
+      const error = new Error('relation curso does not exist');
       error.code = '42P01';
       throw error;
     },

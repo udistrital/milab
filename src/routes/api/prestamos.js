@@ -25,6 +25,17 @@ const { getAcademicServicePath, requestOati } = require('../../libs/oati-client'
 const { fetchOperationalRoleScopeByUser } = require('../../libs/operational-role-assignments');
 const { APP_PERMISSIONS, hasPermission } = require('../../libs/permissions');
 const { getPrestamosModuleAccess } = require('../../libs/prestamos-module-access');
+const {
+  fetchLaboratoryStatus,
+  fetchReportActor,
+  fetchReportableLabActors,
+  fetchReportableLaboratories,
+  fetchStaffActivity,
+} = require('../../libs/prestamos-reportes');
+const {
+  renderLaboratoryStatusPdf,
+  renderStaffActivityPdf,
+} = require('../../libs/prestamos-reportes-pdf');
 const { getPrimaryRole, normalizeRoles } = require('../../libs/roles');
 const { normalizeIdentifier } = require('../../libs/inventario-import');
 const {
@@ -3353,7 +3364,7 @@ async function fetchTableColumns(tableName, client = pool) {
     `
       SELECT column_name
       FROM information_schema.columns
-      WHERE table_schema = current_schema()
+      WHERE table_schema = ANY(current_schemas(false))
         AND table_name = $1
     `,
     [normalizedTableName]
@@ -3574,7 +3585,7 @@ async function ensureAcademicPracticeSchema(client = pool) {
       fecha_creacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
       fecha_modificacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
       CONSTRAINT pk_asignatura PRIMARY KEY (id),
-      CONSTRAINT uq_asignatura_codigo UNIQUE (codigo)
+      CONSTRAINT uq_codigo_asignatura UNIQUE (codigo)
     )
   `);
   await client.query(`CREATE INDEX IF NOT EXISTS idx_asignatura_codigo ON asignatura(codigo)`);
@@ -3590,14 +3601,14 @@ async function ensureAcademicPracticeSchema(client = pool) {
       fecha_creacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
       fecha_modificacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
       CONSTRAINT pk_esquema_practica_ual PRIMARY KEY (id),
-      CONSTRAINT uq_esquema_practica_ual_ual UNIQUE (ual_id),
+      CONSTRAINT uq_ual_id_esquema_practica_ual UNIQUE (ual_id),
       CONSTRAINT fk_esquema_practica_ual_ual FOREIGN KEY (ual_id) REFERENCES ual(ual_id) ON DELETE CASCADE,
       CONSTRAINT fk_esquema_practica_ual_usuario FOREIGN KEY (creado_por_id) REFERENCES usuario(id) ON DELETE SET NULL,
-      CONSTRAINT ck_esquema_practica_ual_schema_json CHECK (jsonb_typeof(schema_json) = 'object')
+      CONSTRAINT ck_schema_json_esquema_practica_ual CHECK (jsonb_typeof(schema_json) = 'object')
     )
   `);
   await client.query(
-    `CREATE INDEX IF NOT EXISTS idx_esquema_practica_ual_ual ON esquema_practica_ual(ual_id)`
+    `CREATE INDEX IF NOT EXISTS idx_esquema_practica_ual_ual_id ON esquema_practica_ual(ual_id)`
   );
 
   await client.query(`
@@ -3616,13 +3627,15 @@ async function ensureAcademicPracticeSchema(client = pool) {
       CONSTRAINT pk_practica PRIMARY KEY (id),
       CONSTRAINT fk_practica_ual FOREIGN KEY (ual_id) REFERENCES ual(ual_id) ON DELETE CASCADE,
       CONSTRAINT fk_practica_usuario FOREIGN KEY (creado_por_id) REFERENCES usuario(id) ON DELETE SET NULL,
-      CONSTRAINT ck_practica_estado CHECK (estado IN ('borrador', 'activa', 'inactiva')),
-      CONSTRAINT ck_practica_configuracion_json CHECK (jsonb_typeof(configuracion_json) = 'object')
+      CONSTRAINT ck_estado_practica CHECK (estado IN ('borrador', 'activa', 'inactiva')),
+      CONSTRAINT ck_configuracion_json_practica CHECK (jsonb_typeof(configuracion_json) = 'object')
     )
   `);
-  await client.query(`CREATE INDEX IF NOT EXISTS idx_practica_ual ON practica(ual_id)`);
+  await client.query(`CREATE INDEX IF NOT EXISTS idx_practica_ual_id ON practica(ual_id)`);
   await client.query(`CREATE INDEX IF NOT EXISTS idx_practica_estado ON practica(estado)`);
-  await client.query(`CREATE INDEX IF NOT EXISTS idx_practica_tipo ON practica(tipo_practica)`);
+  await client.query(
+    `CREATE INDEX IF NOT EXISTS idx_practica_tipo_practica ON practica(tipo_practica)`
+  );
 
   await client.query(`
     CREATE TABLE IF NOT EXISTS asignatura_practica (
@@ -3633,16 +3646,16 @@ async function ensureAcademicPracticeSchema(client = pool) {
       fecha_creacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
       fecha_modificacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
       CONSTRAINT pk_asignatura_practica PRIMARY KEY (id),
-      CONSTRAINT uq_asignatura_practica UNIQUE (asignatura_id, practica_id),
+      CONSTRAINT uq_asignatura_id_practica_id_asignatura_practica UNIQUE (asignatura_id, practica_id),
       CONSTRAINT fk_asignatura_practica_asignatura FOREIGN KEY (asignatura_id) REFERENCES asignatura(id) ON DELETE CASCADE,
       CONSTRAINT fk_asignatura_practica_practica FOREIGN KEY (practica_id) REFERENCES practica(id) ON DELETE CASCADE
     )
   `);
   await client.query(
-    `CREATE INDEX IF NOT EXISTS idx_asignatura_practica_asignatura ON asignatura_practica(asignatura_id)`
+    `CREATE INDEX IF NOT EXISTS idx_asignatura_practica_asignatura_id ON asignatura_practica(asignatura_id)`
   );
   await client.query(
-    `CREATE INDEX IF NOT EXISTS idx_asignatura_practica_practica ON asignatura_practica(practica_id)`
+    `CREATE INDEX IF NOT EXISTS idx_asignatura_practica_practica_id ON asignatura_practica(practica_id)`
   );
 
   academicPracticeSchemaEnsured = true;
@@ -4440,7 +4453,7 @@ function parseCapacitacionEntregaPayload(raw, cursosEquipo = []) {
 async function validarCursosExistenActivos(client, cursosArray) {
   const codigos = cursosArray.map((c) => c.codigo_curso);
   const rs = await client.query(
-    `SELECT codigo_curso, nombre_curso, id_facultad FROM cursos WHERE codigo_curso = ANY($1::text[]) AND activo = TRUE`,
+    `SELECT codigo_curso, nombre_curso, id_facultad FROM curso WHERE codigo_curso = ANY($1::text[]) AND activo = TRUE`,
     [codigos]
   );
   const mapa = new Map();
@@ -6347,10 +6360,16 @@ function resolveLoanDbErrorMessage(error, fallbackMessage) {
 
   if (error?.code === '23514') {
     const constraint = String(error?.constraint || '').toLowerCase();
-    if (constraint.includes('chk_reserva_practica_rango')) {
+    if (
+      constraint.includes('ck_fecha_inicio_fecha_fin_reserva_practica') ||
+      constraint.includes('chk_reserva_practica_rango')
+    ) {
       return 'La franja horaria no es valida (la hora de inicio debe ser menor a la hora de fin).';
     }
-    if (constraint.includes('chk_reserva_practica_modalidad')) {
+    if (
+      constraint.includes('ck_modalidad_libre_reserva_practica') ||
+      constraint.includes('chk_reserva_practica_modalidad')
+    ) {
       return 'La modalidad de practica libre no es valida. Verifica la configuracion de horarios de salas.';
     }
     return 'Los datos de la solicitud no cumplen las reglas del sistema.';
@@ -7324,7 +7343,7 @@ async function fetchCursosActivosParaEquipoForm(normalizedItem) {
     const result = await pool.query(
       `
         SELECT c.codigo_curso, c.nombre_curso, c.id_facultad, f.nombre AS facultad_nombre
-        FROM cursos c
+        FROM curso c
         JOIN dependencia_facultad f ON f.dependencia_facultad_id = c.id_facultad
         ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
         ORDER BY f.nombre ASC, c.nombre_curso ASC
@@ -7345,10 +7364,10 @@ async function fetchCapacitacionAsociadaEquipo(idEquipo) {
       return { requiere_capacitacion: false, codigo_curso_asociado: '' };
     const result = await pool.query(
       `
-        SELECT e.codigo_curso, c.nombre_curso
+        SELECT c.codigo_curso, c.nombre_curso
         FROM equipo_especializado e
-        LEFT JOIN cursos c ON c.codigo_curso = e.codigo_curso
-        WHERE e.id_equipo = $1 AND e.activo = TRUE
+        JOIN curso c ON c.id = e.curso_id
+        WHERE e.equipo_id = $1 AND e.activo = TRUE
         LIMIT 1
       `,
       [id]
@@ -7368,20 +7387,27 @@ async function replaceEquipoCapacitacionAsociada(client, idEquipo, payload) {
   if (!client || !idEquipo) return null;
   const id = Number(idEquipo);
   if (!Number.isInteger(id) || id <= 0) return null;
-  await client.query('DELETE FROM equipo_especializado WHERE id_equipo = $1', [id]);
+  await client.query('DELETE FROM equipo_especializado WHERE equipo_id = $1', [id]);
   const requiere = Boolean(payload?.requiere_capacitacion);
   const codigoCurso = sanitizeText(payload?.codigo_curso_asociado);
   if (requiere && codigoCurso) {
-    await client.query(
+    const result = await client.query(
       `
-        INSERT INTO equipo_especializado (codigo_curso, id_equipo, activo, fecha_creacion, fecha_modificacion)
-        VALUES ($1, $2, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-        ON CONFLICT (codigo_curso, id_equipo) DO UPDATE
+        INSERT INTO equipo_especializado (
+          curso_id, equipo_id, activo, fecha_creacion, fecha_modificacion
+        )
+        SELECT c.id, $2, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+        FROM curso c
+        WHERE c.codigo_curso = $1
+        ON CONFLICT (curso_id, equipo_id) DO UPDATE
           SET activo = EXCLUDED.activo,
               fecha_modificacion = CURRENT_TIMESTAMP
       `,
       [codigoCurso, id]
     );
+    if (result.rowCount !== 1) {
+      throw new Error(`El curso "${codigoCurso}" no existe.`);
+    }
   }
   return { requiere_capacitacion: requiere, codigo_curso_asociado: codigoCurso };
 }
@@ -7483,6 +7509,45 @@ function resolveReportDateRange(query = {}) {
     isValid: fechaInicio <= fechaFin,
     defaultFechaInicio,
     defaultFechaFin,
+  };
+}
+
+function isValidCalendarDateOnly(value) {
+  if (!isValidDateOnly(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function resolveStaffActivityReportRange(query = {}) {
+  const defaultFechaFin = getCurrentDateKey();
+  const defaultFechaInicio = `${defaultFechaFin.slice(0, 7)}-01`;
+  if (toBoolean(query.todo_historico)) {
+    return {
+      fechaInicio: null,
+      fechaFin: null,
+      isValid: true,
+      todoHistorico: true,
+      defaultFechaInicio,
+      defaultFechaFin,
+      label: 'Todo el histórico',
+    };
+  }
+
+  const fechaInicio = sanitizeDateOnly(query.actividad_desde) || defaultFechaInicio;
+  const fechaFin = sanitizeDateOnly(query.actividad_hasta) || defaultFechaFin;
+  const isValid =
+    isValidCalendarDateOnly(fechaInicio) &&
+    isValidCalendarDateOnly(fechaFin) &&
+    fechaInicio <= fechaFin;
+
+  return {
+    fechaInicio,
+    fechaFin,
+    isValid,
+    todoHistorico: false,
+    defaultFechaInicio,
+    defaultFechaFin,
+    label: isValid ? `${fechaInicio} a ${fechaFin}` : '',
   };
 }
 
@@ -11026,7 +11091,7 @@ async function fetchRequestedPracticeEquipment(facultad, laboratorio, requestedE
       ? pool.query(
           `
             SELECT e.id, e.codigo, e.nombre, 'oficial'::text AS tipo
-            FROM equipo e
+            FROM equipo_catalogo e
             WHERE e.id = ANY($1::int[])
               AND e.activo = TRUE
               AND LOWER(COALESCE(e.estado, '')) = 'disponible'
@@ -18685,7 +18750,7 @@ router.get('/practicas/api/recursos', requirePracticasAuthorized, async function
       pool.query(
         `
           SELECT e.id, e.codigo, e.nombre, 'oficial'::text AS tipo
-          FROM equipo e
+          FROM equipo_catalogo e
           WHERE e.activo = TRUE
             AND LOWER(COALESCE(e.estado, '')) = 'disponible'
             AND TRANSLATE(UPPER(BTRIM(COALESCE(e.laboratorio, ''))), 'ÁÉÍÓÚÜÑ', 'AEIOUUN') =
@@ -23781,13 +23846,197 @@ router.post('/coordinador/firma', requireCoordinatorSignatureAuthorized, async f
   }
 });
 
+function buildReportPagePermissions(req) {
+  const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+  return {
+    canDownloadStaffReport:
+      roles.includes('admin') || roles.includes('coordinador') || roles.includes('laboratorista'),
+    canSelectStaffActor: roles.includes('admin') || roles.includes('coordinador'),
+    canViewLaboratoryStatus: roles.includes('admin') || roles.includes('coordinador'),
+  };
+}
+
+async function fetchReportPageOptions(req, scope) {
+  const permissions = buildReportPagePermissions(req);
+  const authDocument = sanitizeText(
+    req.session?.user?.documento_real || req.session?.user?.documento
+  );
+  const [reportActors, reportLaboratories] = await Promise.all([
+    permissions.canDownloadStaffReport
+      ? fetchReportableLabActors({
+          roles: req.session?.user?.roles || req.session?.user?.tipo,
+          authDocument,
+          scope,
+        })
+      : [],
+    permissions.canViewLaboratoryStatus ? fetchReportableLaboratories(scope) : [],
+  ]);
+  const activityRange = resolveStaffActivityReportRange(req.query);
+
+  return {
+    ...permissions,
+    reportActors,
+    reportLaboratories,
+    activityFilters: {
+      fecha_inicio: activityRange.fechaInicio || activityRange.defaultFechaInicio,
+      fecha_fin: activityRange.fechaFin || activityRange.defaultFechaFin,
+    },
+  };
+}
+
+router.get('/reportes/laboratorista.pdf', requireReportesAuthorized, async function (req, res) {
+  try {
+    const scope = await resolveLoanManagementScope(req);
+    const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+    const range = resolveStaffActivityReportRange(req.query);
+    if (!range.isValid) {
+      return res.status(400).send('El rango de fechas del reporte no es válido.');
+    }
+
+    const actor = await fetchReportActor({
+      roles,
+      authDocument: sanitizeText(req.session?.user?.documento_real || req.session?.user?.documento),
+      requestedDocument: sanitizeText(req.query.laboratorista_documento),
+      scope,
+    });
+    if (!actor) {
+      return res.status(403).send('No tienes acceso al reporte de este laboratorista.');
+    }
+
+    const activities = await fetchStaffActivity(
+      actor,
+      range,
+      scope,
+      roles.includes('coordinador') && !roles.includes('admin'),
+      PRESTAMOS_AUDIT_ACTIONS
+    );
+    const pdf = await renderStaffActivityPdf({
+      actorName: actor.nombre,
+      actorDocument: actor.documento,
+      rangeLabel: range.label,
+      activities,
+    });
+    const filenameRange = range.todoHistorico
+      ? 'historico'
+      : `${range.fechaInicio}_${range.fechaFin}`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="reporte-gestion-laboratorista-${filenameRange}.pdf"`
+    );
+    return res.send(pdf);
+  } catch (error) {
+    console.error('Error generando reporte de gestión del laboratorista MiLab:', error);
+    return res
+      .status(500)
+      .send(
+        resolveLoanDbErrorMessage(error, 'No fue posible generar el reporte del laboratorista.')
+      );
+  }
+});
+
+router.get('/reportes/laboratorio.pdf', requireReportesAuthorized, async function (req, res) {
+  try {
+    const scope = await resolveLoanManagementScope(req);
+    const roles = normalizeRoles(req.session?.user?.roles || req.session?.user?.tipo);
+    if (!roles.includes('admin') && !roles.includes('coordinador')) {
+      return res.status(403).send('No tienes acceso al reporte de estado del laboratorio.');
+    }
+
+    const ualId = Number(req.query.ual_id);
+    if (!Number.isInteger(ualId) || ualId <= 0) {
+      return res.status(400).send('Selecciona un laboratorio válido.');
+    }
+    const report = await fetchLaboratoryStatus(ualId, scope);
+    if (!report) {
+      return res.status(404).send('El laboratorio no existe o está fuera de tu alcance.');
+    }
+
+    const quantityColumns = [
+      { label: 'Estado', width: 1.8 },
+      { label: 'Cantidad', width: 0.7 },
+    ];
+    const countRows = (rows) => rows.map((row) => [row.estado, String(row.cantidad)]);
+    const pdf = await renderLaboratoryStatusPdf({
+      laboratory: report.laboratory,
+      generatedAt: new Date().toLocaleString('es-CO', { timeZone: 'America/Bogota' }),
+      sections: [
+        {
+          title: 'Aprobación del inventario',
+          columns: [
+            { label: 'Tipo de inventario', width: 1.5 },
+            { label: 'Estado', width: 1.2 },
+            { label: 'Declaración sin inventario', width: 1.3 },
+          ],
+          rows: report.inventoryStatus.map((row) => [
+            row.tipo_inventario,
+            row.estado,
+            row.sin_inventario ? 'Sí' : 'No',
+          ]),
+        },
+        {
+          title: 'Elementos de inventario',
+          columns: [
+            { label: 'Tipo', width: 1.5 },
+            { label: 'Estado de aprobación', width: 1.2 },
+            { label: 'Cantidad', width: 0.7 },
+          ],
+          rows: report.inventoryItems.map((row) => [
+            row.tipo_inventario,
+            row.estado_aprobacion,
+            String(row.cantidad),
+          ]),
+        },
+        {
+          title: 'Estado de los equipos',
+          columns: quantityColumns,
+          rows: countRows(report.equipmentStatus),
+        },
+        {
+          title: 'Solicitudes y préstamos',
+          columns: quantityColumns,
+          rows: countRows(report.loanStatus),
+        },
+        {
+          title: 'Mantenimientos',
+          columns: quantityColumns,
+          rows: countRows(report.maintenanceStatus),
+        },
+        {
+          title: 'Paz y salvos / sanciones',
+          columns: quantityColumns,
+          rows: countRows(report.pazYSalvoStatus),
+        },
+        {
+          title: 'Cargas de inventario',
+          columns: quantityColumns,
+          rows: countRows(report.inventoryLoads),
+        },
+      ],
+    });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="reporte-estado-laboratorio-${ualId}.pdf"`
+    );
+    return res.send(pdf);
+  } catch (error) {
+    console.error('Error generando reporte de estado del laboratorio MiLab:', error);
+    return res
+      .status(500)
+      .send(resolveLoanDbErrorMessage(error, 'No fue posible generar el reporte del laboratorio.'));
+  }
+});
+
 router.get('/reportes', requireReportesAuthorized, async function (req, res) {
   try {
     const scope = await resolveLoanManagementScope(req);
     const range = resolveReportDateRange(req.query);
+    const reportOptions = await fetchReportPageOptions(req, scope);
 
     if (!range.isValid) {
       return res.render('home/prestamos/reportes/index', {
+        ...reportOptions,
         filters: {
           fecha_inicio: range.defaultFechaInicio,
           fecha_fin: range.defaultFechaFin,
@@ -23818,12 +24067,20 @@ router.get('/reportes', requireReportesAuthorized, async function (req, res) {
 
     return res.render('home/prestamos/reportes/index', {
       ...reportData,
+      ...reportOptions,
       successMessage: sanitizeText(req.query.success),
       errorMessage: sanitizeText(req.query.error),
     });
   } catch (error) {
     console.error('Error cargando reportes de prestamos MiLab:', error);
     return res.render('home/prestamos/reportes/index', {
+      ...buildReportPagePermissions(req),
+      reportActors: [],
+      reportLaboratories: [],
+      activityFilters: {
+        fecha_inicio: `${getCurrentDateKey().slice(0, 7)}-01`,
+        fecha_fin: getCurrentDateKey(),
+      },
       filters: {
         fecha_inicio: getShiftedDateKey(-5),
         fecha_fin: getCurrentDateKey(),
@@ -23902,6 +24159,7 @@ router.__private = {
   resolveManagedUal,
   fetchManagedUalById,
   resolveLoanManagementScope,
+  fetchRequestedPracticeEquipment,
   buildActivationWizardSteps,
   subtractMinutesFromTimeKey,
   evaluateLoanModeConstraints,
@@ -23933,6 +24191,7 @@ router.__private = {
   validateSalaPayload,
   fetchDashboardStatsForLaboratory,
   insertSalaSchedule,
+  resolveStaffActivityReportRange,
 };
 
 module.exports = router;

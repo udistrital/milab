@@ -1,7 +1,7 @@
 <%
   const estado = sanction.sga_deuda_estado ? String(sanction.sga_deuda_estado) : '';
-  const bloqueado = Boolean(sanction.sga_deuda_id) && estado !== '3';
-  const saldado = Boolean(sanction.sga_deuda_id) && estado === '3';
+  const bloqueado = Boolean(sanction.sga_deuda_id) && estado !== '4';
+  const saldado = Boolean(sanction.sga_deuda_id) && estado === '4';
   const puedeBloquear = Boolean(sanction.canBloquearRecibo);
   const puedeDesbloquear = Boolean(sanction.canDesbloquearRecibo);
   const seleccionable = puedeBloquear || puedeDesbloquear;

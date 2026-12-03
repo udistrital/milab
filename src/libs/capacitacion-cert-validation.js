@@ -63,8 +63,8 @@ async function getCursosActivosDeEquipo(pool, idEquipo) {
     `
       SELECT c.codigo_curso, c.nombre_curso, c.url_edx
       FROM equipo_especializado ee
-      JOIN cursos c ON c.codigo_curso = ee.codigo_curso
-      WHERE ee.id_equipo = $1
+      JOIN curso c ON c.id = ee.curso_id
+      WHERE ee.equipo_id = $1
         AND ee.activo = TRUE
         AND c.activo = TRUE
       ORDER BY c.nombre_curso ASC, c.codigo_curso ASC
