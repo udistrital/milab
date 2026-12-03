@@ -929,3 +929,209 @@ for (const roles of [['estudiante'], ['docente'], ['admin']]) {
     }
   });
 }
+
+test('perfil muestra laboratorios activos y su facultad/dependencia para el laboratorista', async () => {
+  const executed = [];
+  const loaded = loadRoute({
+    poolQueryImpl: async (sql, params) => {
+      executed.push({ sql, params });
+      if (sql.includes('FROM laboratorista\n')) {
+        return {
+          rows: [
+            {
+              documento: 'DOC-LAB',
+              nombre: 'Laboratorista Prueba',
+              correo: CORREO,
+            },
+          ],
+        };
+      }
+      if (sql.includes('FROM laboratorista_ual lu')) {
+        return {
+          rows: [
+            {
+              ual_id: 12,
+              nombre_laboratorio: 'Laboratorio de Química',
+              codigo_abreviacion: 'LAB-QUI',
+              facultad_nombre: 'Facultad Tecnológica',
+              dependencia_nombre: 'Ingeniería',
+              coordinadores_nombre: 'Coordinadora A, Coordinador B',
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    },
+  });
+
+  try {
+    const app = buildApp(loaded.route, {
+      user: {
+        id: 25,
+        documento: 'AUTH-LAB',
+        documento_real: 'AUTH-LAB',
+        correo: CORREO,
+        roles: ['laboratorista'],
+        tipo: 'laboratorista',
+      },
+    });
+    const response = await request(app).get('/');
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.locals.roleProfiles[0].assignments.title, 'Laboratorios asignados');
+    assert.deepEqual(response.body.locals.roleProfiles[0].assignments.items[0], {
+      name: 'Laboratorio de Química',
+      details: [
+        { label: 'Facultad', value: 'Facultad Tecnológica' },
+        { label: 'Dependencia', value: 'Ingeniería' },
+        { label: 'Código', value: 'LAB-QUI' },
+        { label: 'Coordinador(es) a cargo', value: 'Coordinadora A, Coordinador B' },
+      ],
+    });
+    const assignmentQuery = executed.find(({ sql }) => sql.includes('FROM laboratorista_ual lu'));
+    assert.deepEqual(assignmentQuery.params, ['DOC-LAB']);
+    assert.match(assignmentQuery.sql, /lu\.activo = TRUE/);
+    assert.match(assignmentQuery.sql, /u\.activo = TRUE/);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('perfil mantiene los laboratorios si aún no existe la tabla de coordinadores encargados', async () => {
+  const executed = [];
+  const loaded = loadRoute({
+    poolQueryImpl: async (sql, params) => {
+      executed.push({ sql, params });
+      if (sql.includes('FROM laboratorista\n')) {
+        return {
+          rows: [
+            {
+              documento: 'DOC-LAB',
+              nombre: 'Laboratorista Prueba',
+              correo: CORREO,
+            },
+          ],
+        };
+      }
+      if (sql.includes('FROM laboratorista_ual lu') && sql.includes('coordinador_ual_encargado')) {
+        const error = new Error('relation "coordinador_ual_encargado" does not exist');
+        error.code = '42P01';
+        throw error;
+      }
+      if (sql.includes('FROM laboratorista_ual lu')) {
+        return {
+          rows: [
+            {
+              ual_id: 12,
+              nombre_laboratorio: 'Laboratorio de Química',
+              facultad_nombre: 'Facultad Tecnológica',
+              dependencia_nombre: 'Ingeniería',
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    },
+  });
+
+  try {
+    const app = buildApp(loaded.route, {
+      user: {
+        id: 25,
+        documento: 'AUTH-LAB',
+        documento_real: 'AUTH-LAB',
+        correo: CORREO,
+        roles: ['laboratorista'],
+        tipo: 'laboratorista',
+      },
+    });
+    const response = await request(app).get('/');
+    const assignment = response.body.locals.roleProfiles[0].assignments.items[0];
+
+    assert.equal(response.status, 200);
+    assert.equal(assignment.name, 'Laboratorio de Química');
+    assert.equal(
+      assignment.details.find((detail) => detail.label === 'Coordinador(es) a cargo').value,
+      'Información no disponible en este entorno'
+    );
+    assert.equal(
+      executed.filter(({ sql }) => sql.includes('FROM laboratorista_ual lu')).length,
+      2
+    );
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('perfil muestra coordinaciones activas y dependencias cubiertas para el coordinador', async () => {
+  const executed = [];
+  const loaded = loadRoute({
+    poolQueryImpl: async (sql, params) => {
+      executed.push({ sql, params });
+      if (sql.includes('FROM coordinador\n')) {
+        return {
+          rows: [
+            {
+              documento: 'DOC-COORD',
+              nombre: 'Coordinador Prueba',
+              correo: CORREO,
+            },
+          ],
+        };
+      }
+      if (sql.includes('FROM coordinador_facultad cf')) {
+        return {
+          rows: [
+            {
+              coordinacion_id: 7,
+              coordinacion_nombre: 'Facultad Tecnológica',
+              facultad_nombre: 'Facultad Tecnológica',
+              dependencia_nombre: null,
+              dependencias_cubiertas: 'Ingeniería, Tecnología',
+            },
+            {
+              coordinacion_id: 8,
+              coordinacion_nombre: 'Facultad de Ingeniería',
+              facultad_nombre: 'Facultad Tecnológica',
+              dependencia_nombre: 'Facultad de Ingeniería',
+              dependencias_cubiertas: null,
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    },
+  });
+
+  try {
+    const app = buildApp(loaded.route, {
+      user: {
+        id: 26,
+        documento: 'AUTH-COORD',
+        documento_real: 'AUTH-COORD',
+        correo: CORREO,
+        roles: ['coordinador'],
+        tipo: 'coordinador',
+      },
+    });
+    const response = await request(app).get('/');
+    const assignments = response.body.locals.roleProfiles[0].assignments;
+
+    assert.equal(response.status, 200);
+    assert.equal(assignments.title, 'Coordinaciones asignadas');
+    assert.equal(assignments.items.length, 2);
+    assert.deepEqual(assignments.items[0].details, [
+      { label: 'Facultad', value: 'Facultad Tecnológica' },
+      { label: 'Cobertura', value: 'Facultad y dependencias: Ingeniería, Tecnología' },
+    ]);
+    assert.deepEqual(assignments.items[1].details, [
+      { label: 'Facultad', value: 'Facultad Tecnológica' },
+      { label: 'Dependencia', value: 'Facultad de Ingeniería' },
+    ]);
+    const assignmentQuery = executed.find(({ sql }) => sql.includes('FROM coordinador_facultad cf'));
+    assert.deepEqual(assignmentQuery.params, ['DOC-COORD']);
+    assert.match(assignmentQuery.sql, /cf\.activo = TRUE/);
+  } finally {
+    loaded.restore();
+  }
+});

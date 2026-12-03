@@ -148,6 +148,46 @@
               <% } %>
             </div>
           </form>
+
+          <% const profilesWithAssignments = roleProfiles.filter(function(profile) { return profile.assignments; }); %>
+          <% if (profilesWithAssignments.length) { %>
+            <section class="mt-4 pt-4 border-top" aria-labelledby="profile-assignments-title">
+              <h2 class="h5 mb-3" id="profile-assignments-title">Mis asignaciones</h2>
+
+              <% profilesWithAssignments.forEach(function(profile) { %>
+                <div class="mb-4" aria-label="<%= profile.label %>: <%= profile.assignments.title %>">
+                  <% if (profilesWithAssignments.length > 1) { %>
+                    <h3 class="h6 mb-2"><%= profile.label %> · <%= profile.assignments.title %></h3>
+                  <% } else { %>
+                    <h3 class="h6 mb-2"><%= profile.assignments.title %></h3>
+                  <% } %>
+                  <p class="text-muted small mb-3"><%= profile.assignments.description %></p>
+
+                  <% if (profile.assignments.items.length) { %>
+                    <div class="row g-3">
+                      <% profile.assignments.items.forEach(function(assignment) { %>
+                        <div class="col-md-6">
+                          <article class="h-100 rounded border p-3">
+                            <h4 class="h6 mb-3"><%= assignment.name %></h4>
+                            <dl class="row small mb-0">
+                              <% assignment.details.forEach(function(detail) { %>
+                                <dt class="col-sm-4 text-muted"><%= detail.label %></dt>
+                                <dd class="col-sm-8"><%= detail.value %></dd>
+                              <% }) %>
+                            </dl>
+                          </article>
+                        </div>
+                      <% }) %>
+                    </div>
+                  <% } else { %>
+                    <div class="alert alert-light border mb-0" role="status">
+                      <%= profile.assignments.emptyMessage %>
+                    </div>
+                  <% } %>
+                </div>
+              <% }) %>
+            </section>
+          <% } %>
         </div>
       </div>
     </div>

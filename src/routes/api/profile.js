@@ -584,6 +584,7 @@ function buildReadonlyProfile({
   carrera,
   tipo_usuario,
   profileLocked,
+  assignments = null,
 }) {
   return {
     modo: 'editar',
@@ -596,6 +597,7 @@ function buildReadonlyProfile({
     tipo_usuario: tipo_usuario || '',
     readonly: true,
     profileLocked: Boolean(profileLocked),
+    assignments,
     error: null,
     success: null,
   };
@@ -696,6 +698,75 @@ async function loadTeacherProfile(documento) {
   });
 }
 
+let warnedMissingCoordinatorUalAssignments = false;
+
+function isMissingCoordinatorUalAssignmentsTable(error) {
+  return (
+    error?.code === '42P01' && String(error.message || '').includes('coordinador_ual_encargado')
+  );
+}
+
+function buildLaboratoristaAssignmentsQuery(includeCoordinatorAssignments) {
+  const coordinatorField = includeCoordinatorAssignments
+    ? `(SELECT STRING_AGG(
+         DISTINCT COALESCE(NULLIF(TRIM(c.nombre), ''), NULLIF(TRIM(c.documento), '')),
+         ', '
+         ORDER BY COALESCE(NULLIF(TRIM(c.nombre), ''), NULLIF(TRIM(c.documento), ''))
+       )
+       FROM coordinador_ual_encargado encargado
+       JOIN coordinador c
+         ON c.documento = encargado.coordinador_documento
+        AND c.activo = TRUE
+       WHERE encargado.ual_id = u.ual_id) AS coordinadores_nombre`
+    : 'NULL::text AS coordinadores_nombre';
+
+  return `SELECT DISTINCT
+       u.ual_id,
+       u.nombre AS nombre_laboratorio,
+       u.codigo_abreviacion,
+       ${coordinatorField},
+       CASE
+         WHEN facultad.padre_id IS NULL THEN facultad.nombre
+         ELSE padre.nombre
+       END AS facultad_nombre,
+       CASE
+         WHEN facultad.padre_id IS NULL THEN NULL
+         ELSE facultad.nombre
+       END AS dependencia_nombre
+     FROM laboratorista_ual lu
+     JOIN ual u
+       ON u.ual_id = lu.ual_id
+      AND u.activo = TRUE
+     JOIN dependencia_facultad facultad
+       ON facultad.dependencia_facultad_id = u.facultad_id
+      AND facultad.activo = TRUE
+     LEFT JOIN dependencia_facultad padre
+       ON padre.dependencia_facultad_id = facultad.padre_id
+      AND padre.activo = TRUE
+     WHERE lu.laboratorista_documento_id = $1
+       AND lu.activo = TRUE
+     ORDER BY facultad_nombre ASC, dependencia_nombre ASC NULLS FIRST, u.nombre ASC`;
+}
+
+async function loadLaboratoristaAssignments(documento) {
+  try {
+    const result = await pool.query(buildLaboratoristaAssignmentsQuery(true), [documento]);
+    return { rows: result.rows, coordinatorsAvailable: true };
+  } catch (error) {
+    if (!isMissingCoordinatorUalAssignmentsTable(error)) throw error;
+
+    if (!warnedMissingCoordinatorUalAssignments) {
+      console.warn(
+        'Perfil de laboratorista: falta coordinador_ual_encargado; no se mostrará el coordinador encargado.'
+      );
+      warnedMissingCoordinatorUalAssignments = true;
+    }
+
+    const result = await pool.query(buildLaboratoristaAssignmentsQuery(false), [documento]);
+    return { rows: result.rows, coordinatorsAvailable: false };
+  }
+}
+
 async function loadLaboratoristaProfile(documento) {
   if (!documento) return null;
 
@@ -710,6 +781,8 @@ async function loadLaboratoristaProfile(documento) {
   if (!result.rows.length) return null;
 
   const row = result.rows[0];
+  const assignmentsResult = await loadLaboratoristaAssignments(row.documento);
+
   return buildReadonlyProfile({
     nombre: row.nombre,
     correo: row.correo,
@@ -719,6 +792,29 @@ async function loadLaboratoristaProfile(documento) {
     carrera: '',
     tipo_usuario: 'laboratorista',
     profileLocked: false,
+    assignments: {
+      title: 'Laboratorios asignados',
+      description: 'Laboratorios activos asociados a tu cuenta y su coordinador encargado.',
+      emptyMessage: 'No tienes laboratorios activos asignados.',
+      items: assignmentsResult.rows.map((assignment) => ({
+        name: assignment.nombre_laboratorio || `UAL ${assignment.ual_id}`,
+        details: [
+          { label: 'Facultad', value: assignment.facultad_nombre || 'Sin facultad registrada' },
+          ...(assignment.dependencia_nombre
+            ? [{ label: 'Dependencia', value: assignment.dependencia_nombre }]
+            : []),
+          ...(assignment.codigo_abreviacion
+            ? [{ label: 'Código', value: assignment.codigo_abreviacion }]
+            : []),
+          {
+            label: 'Coordinador(es) a cargo',
+            value: assignmentsResult.coordinatorsAvailable
+              ? assignment.coordinadores_nombre || 'Sin coordinador encargado registrado'
+              : 'Información no disponible en este entorno',
+          },
+        ],
+      })),
+    },
   });
 }
 
@@ -736,6 +832,40 @@ async function loadCoordinadorProfile(documento) {
   if (!result.rows.length) return null;
 
   const row = result.rows[0];
+  const assignmentsResult = await pool.query(
+    `SELECT DISTINCT
+       asignada.dependencia_facultad_id AS coordinacion_id,
+       asignada.nombre AS coordinacion_nombre,
+       CASE
+         WHEN asignada.padre_id IS NULL THEN asignada.nombre
+         ELSE facultad.nombre
+       END AS facultad_nombre,
+       CASE
+         WHEN asignada.padre_id IS NULL THEN NULL
+         ELSE asignada.nombre
+       END AS dependencia_nombre,
+       CASE
+         WHEN asignada.padre_id IS NULL THEN (
+           SELECT STRING_AGG(dependencia.nombre, ', ' ORDER BY dependencia.nombre)
+           FROM dependencia_facultad dependencia
+           WHERE dependencia.padre_id = asignada.dependencia_facultad_id
+             AND dependencia.activo = TRUE
+         )
+         ELSE NULL
+       END AS dependencias_cubiertas
+     FROM coordinador_facultad cf
+     JOIN dependencia_facultad asignada
+       ON asignada.dependencia_facultad_id = cf.facultad_id
+      AND asignada.activo = TRUE
+     LEFT JOIN dependencia_facultad facultad
+       ON facultad.dependencia_facultad_id = asignada.padre_id
+      AND facultad.activo = TRUE
+     WHERE cf.coordinador_documento_id = $1
+       AND cf.activo = TRUE
+     ORDER BY facultad_nombre ASC, dependencia_nombre ASC NULLS FIRST`,
+    [row.documento]
+  );
+
   return buildReadonlyProfile({
     nombre: row.nombre,
     correo: row.correo,
@@ -745,6 +875,30 @@ async function loadCoordinadorProfile(documento) {
     carrera: '',
     tipo_usuario: 'coordinador',
     profileLocked: false,
+    assignments: {
+      title: 'Coordinaciones asignadas',
+      description: 'Facultades y dependencias asignadas actualmente a tu cuenta.',
+      emptyMessage: 'No tienes coordinaciones activas asignadas.',
+      items: assignmentsResult.rows.map((assignment) => ({
+        name: assignment.coordinacion_nombre,
+        details: [
+          { label: 'Facultad', value: assignment.facultad_nombre || 'Sin facultad registrada' },
+          ...(assignment.dependencia_nombre
+            ? [{ label: 'Dependencia', value: assignment.dependencia_nombre }]
+            : []),
+          ...(!assignment.dependencia_nombre
+            ? [
+                {
+                  label: 'Cobertura',
+                  value: assignment.dependencias_cubiertas
+                    ? `Facultad y dependencias: ${assignment.dependencias_cubiertas}`
+                    : 'Facultad completa',
+                },
+              ]
+            : []),
+        ],
+      })),
+    },
   });
 }
 
@@ -774,6 +928,7 @@ async function loadProfileBySession(user) {
       role,
       label: ROLE_LABELS[role] || role,
       fields: buildRoleSummary(role, profile),
+      assignments: profile.assignments,
     });
   }
 

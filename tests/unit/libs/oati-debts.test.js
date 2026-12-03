@@ -252,6 +252,39 @@ test('SgaDebtService builds the production debtors path', () => {
   );
 });
 
+test('SgaDebtService sends state 5 when settling a debt', async () => {
+  const calls = [];
+  const service = new SgaDebtService({
+    serviceConfig: { oatiDebtorsServiceName: 'academica_pruebas' },
+    requestPut: async (...args) => calls.push(args),
+  });
+
+  await service.settleStudentDebt({
+    deudaId: 123,
+    codigo: '2024100001',
+    fechaSancion: '2026-03-15',
+    periodo: 2,
+    fechaPago: '2026-12-04',
+  });
+
+  assert.deepEqual(calls, [
+    [
+      'wso2eiserver/services/academica_pruebas/deudores/123',
+      {
+        _putputdeudores_id: {
+          estado: '5',
+          fecha_pago: '2026-12-04',
+          id: 123,
+          codigo_estudiante: 2024100001,
+          anio: 2026,
+          periodo: 2,
+        },
+      },
+      'application/json',
+    ],
+  ]);
+});
+
 test('SgaDebtService keeps only active debts with concept codes in the allowed catalog', async () => {
   const labDebt = {
     DEU_ID: '1',
