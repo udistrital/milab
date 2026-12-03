@@ -99,7 +99,7 @@ cat > "$COMPOSE_OVERRIDE_FILE" <<YAML
 services:
   milabud:
     environment:
-      DB_SEARCH_PATH: core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria,milab
+      DB_SEARCH_PATH: core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria
     volumes:
       - ${STORAGE_DIR}:/usr/src/app/private/encuentros
 YAML

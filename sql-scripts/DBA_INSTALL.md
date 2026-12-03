@@ -190,14 +190,39 @@ asignaciones oficiales. No crea UALs nuevos.
   módulos.
 
   La aplicación conserva una sola base y usa `DB_SEARCH_PATH` para resolver las consultas no
-  cualificadas (`core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria,milab`);
-  `DB_SCHEMA` se mantiene como fallback para instalaciones anteriores. Los scripts de
-  estructura y semillas ya apuntan a los esquemas funcionales y
-  `db_structure_inventarios.sql` contiene una migración transaccional desde `milab`.
-  La implementación local sigue pendiente de validación integral: hay que probarla en una
-  copia desechable, comprobar permisos, transacciones, secuencias, índices, triggers y
-  referencias, y definir el orden de migración y reversión para bases existentes. No ejecutar
-  esta transición en EC2 ni en producción antes de completar esas pruebas y la aprobación DBA.
+  cualificadas (`core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria`).
+  `DB_SCHEMA` se conserva como fallback explícito para despliegues antiguos; el cambio de esta
+  fase elimina `milab` del valor por defecto del search path de la aplicación. Los scripts de estructura
+  y semillas apuntan a los esquemas funcionales y `db_structure_inventarios.sql` migra los
+  objetos existentes desde `milab`.
+
+  La fase 4 fue desplegada en el ambiente de pruebas. Los runs [#1385](https://github.com/udistrital/milab/actions/runs/47129121769)
+  (recreación limpia y despliegue) y [#1386](https://github.com/udistrital/milab/actions/runs/47131181124)
+  (migración incremental y despliegue) finalizaron correctamente. Esto valida el ambiente de
+  pruebas, no es evidencia de respaldo/restauración ensayados en producción.
+
+  **Fase 5 — cierre controlado:** antes de migrar una base con datos, detener escrituras,
+  generar un respaldo PostgreSQL en formato custom fuera del repositorio y comprobar que el
+  archivo se puede listar y restaurar en una base aislada:
+
+  ```sh
+  pg_dump --format=custom --file="$BACKUP_FILE" "$DATABASE_URL"
+  pg_restore --list "$BACKUP_FILE" >/dev/null
+  pg_restore --exit-on-error --dbname="$RESTORE_TEST_DATABASE_URL" "$BACKUP_FILE"
+  ```
+
+  Registrar conteos exactos de las tablas de negocio antes y después, considerando los
+  renombres aprobados (`facultad` → `dependencia_facultad`, `cursos` → `curso`), y conservar
+  el reporte con el respaldo. Después de la migración, verificar que `milab` no contenga
+  objetos de relación, que no haya claves foráneas sin validar ni índices inválidos, y probar
+  los flujos funcionales de cada módulo. El cambio de CI incluido en esta fase detiene el paso
+  si encuentra objetos en `milab`, claves foráneas no validadas o índices inválidos.
+
+  Para revertir, no ejecutar renombres inversos manualmente: detener la aplicación, restaurar
+  el respaldo en una base aislada, validar sus conteos e integridad y volver a apuntar la
+  aplicación a esa base con la versión anterior. Mantener el respaldo hasta cerrar el periodo
+  de observación aprobado por DBA. No eliminar todavía el esquema vacío `milab`; su retiro
+  físico requiere completar ese periodo y una aprobación explícita.
 - El seed conserva ON CONFLICT (codigo_curso) en curso, pero inserta las relaciones por
   ID. db_structure_inventarios.sql migra en sitio los datos existentes y
   db_structure_certificacion.sql define o valida el esquema final. Aplique ambos scripts

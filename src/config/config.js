@@ -15,7 +15,11 @@ const dbSecretEnabled =
     : ['1', 'true', 'yes', 'on'].includes(rawDbSecretEnabled);
 const dbSchemas = [
   ...new Set(
-    (process.env.DB_SEARCH_PATH || process.env.DB_SCHEMA || 'milab')
+    (
+      process.env.DB_SEARCH_PATH ||
+      process.env.DB_SCHEMA ||
+      'core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria'
+    )
       .split(',')
       .map((schema) => schema.trim())
       .filter(Boolean)

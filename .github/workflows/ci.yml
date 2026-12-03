@@ -185,7 +185,7 @@ jobs:
           services:
             milabud:
               environment:
-                DB_SEARCH_PATH: core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria,milab
+                DB_SEARCH_PATH: core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria
               volumes:
                 - /opt/milab-data/encuentros:/usr/src/app/private/encuentros
           YAML
@@ -394,9 +394,19 @@ jobs:
           sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$db_seed_hojas_vida_script"
           sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$db_seed_pruebas_ofuscado_script"
           sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$db_structure_inventarios_script"
-          remaining_milab_relations=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'milab' AND c.relkind IN ('r', 'p', 'v', 'm', 'f');")
+          remaining_milab_relations=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'milab';")
           if [ "$remaining_milab_relations" != '0' ]; then
-            echo "ERROR: quedaron $remaining_milab_relations tablas o vistas en el esquema milab." >&2
+            echo "ERROR: quedaron $remaining_milab_relations objetos de relación en el esquema milab." >&2
+            exit 1
+          fi
+          unvalidated_foreign_keys=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid JOIN pg_namespace n ON n.oid = r.relnamespace WHERE c.contype = 'f' AND NOT c.convalidated AND n.nspname IN ('core', 'inventarios', 'prestamos', 'capacitacion', 'certificados', 'encuentros', 'hojas_vida', 'sanciones', 'auditoria');")
+          if [ "$unvalidated_foreign_keys" != '0' ]; then
+            echo "ERROR: quedaron $unvalidated_foreign_keys claves foráneas sin validar." >&2
+            exit 1
+          fi
+          invalid_indexes=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_index i JOIN pg_class t ON t.oid = i.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname IN ('core', 'inventarios', 'prestamos', 'capacitacion', 'certificados', 'encuentros', 'hojas_vida', 'sanciones', 'auditoria') AND (NOT i.indisvalid OR NOT i.indisready);")
+          if [ "$invalid_indexes" != '0' ]; then
+            echo "ERROR: quedaron $invalid_indexes índices inválidos o no disponibles." >&2
             exit 1
           fi
           oati_noncanonical_count=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "
@@ -492,6 +502,26 @@ jobs:
           sudo docker compose --env-file /opt/.env stop milabud
           if ! sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < /opt/milab/sql-scripts/preprod/db_structure_inventarios.sql; then
             echo 'Falló la migración canónica de inventarios; se intentará recuperar el servicio anterior.' >&2
+            sudo docker compose --env-file /opt/.env up -d milabud || true
+            exit 1
+          fi
+
+          remaining_milab_objects=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'milab';")
+          if [ "$remaining_milab_objects" != '0' ]; then
+            echo "ERROR: quedaron $remaining_milab_objects objetos de relación en el esquema milab." >&2
+            sudo docker compose --env-file /opt/.env up -d milabud || true
+            exit 1
+          fi
+
+          unvalidated_foreign_keys=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid JOIN pg_namespace n ON n.oid = r.relnamespace WHERE c.contype = 'f' AND NOT c.convalidated AND n.nspname IN ('core', 'inventarios', 'prestamos', 'capacitacion', 'certificados', 'encuentros', 'hojas_vida', 'sanciones', 'auditoria');")
+          if [ "$unvalidated_foreign_keys" != '0' ]; then
+            echo "ERROR: quedaron $unvalidated_foreign_keys claves foráneas sin validar." >&2
+            sudo docker compose --env-file /opt/.env up -d milabud || true
+            exit 1
+          fi
+          invalid_indexes=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_index i JOIN pg_class t ON t.oid = i.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname IN ('core', 'inventarios', 'prestamos', 'capacitacion', 'certificados', 'encuentros', 'hojas_vida', 'sanciones', 'auditoria') AND (NOT i.indisvalid OR NOT i.indisready);")
+          if [ "$invalid_indexes" != '0' ]; then
+            echo "ERROR: quedaron $invalid_indexes índices inválidos o no disponibles." >&2
             sudo docker compose --env-file /opt/.env up -d milabud || true
             exit 1
           fi

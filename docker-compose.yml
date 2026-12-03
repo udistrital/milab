@@ -3,7 +3,7 @@ services:
     image: milabud
     container_name: milabud
     environment:
-      DB_SEARCH_PATH: ${DB_SEARCH_PATH:-core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria,milab}
+      DB_SEARCH_PATH: ${DB_SEARCH_PATH:-core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria}
     ports:
       - '3000:3000'
     networks:

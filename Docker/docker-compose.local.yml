@@ -5,7 +5,7 @@ services:
       dockerfile: Docker/Dockerfile.dev
     container_name: milabud_local
     environment:
-      DB_SEARCH_PATH: ${DB_SEARCH_PATH:-core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria,milab}
+      DB_SEARCH_PATH: ${DB_SEARCH_PATH:-core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria}
     env_file:
       - .env
     ports:

@@ -58,7 +58,7 @@ function loadDbModule({ resolvedCredentials } = {}) {
         dbPassword: 'secret_test',
         dbName: 'milab_test',
         options:
-          '-c search_path=core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria,milab',
+          '-c search_path=core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria',
       },
     },
   };
@@ -122,7 +122,7 @@ test('db creates Pool lazily with config values', async () => {
       password: 'secret_test',
       database: 'milab_test',
       options:
-        '-c search_path=core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria,milab',
+        '-c search_path=core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria',
     });
   } finally {
     loaded.restore();
