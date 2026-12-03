@@ -683,3 +683,114 @@ test('hojas-vida programacion rejects a missing or past schedule date', async ()
     loaded.restore();
   }
 });
+
+test('hojas-vida maintenance lifecycle updates equipment and keeps closed records terminal', async () => {
+  const calls = [];
+  const historyEvents = [];
+  const equipmentStates = [];
+  let maintenanceState = 'PENDIENTE';
+  let equipmentState = 'disponible';
+  let closedAt = null;
+  let closedBy = null;
+
+  const client = {
+    async query(sql, params = []) {
+      const normalizedSql = sql.trim();
+      calls.push({ sql: normalizedSql, params });
+
+      if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(normalizedSql)) {
+        return { rows: [] };
+      }
+      if (normalizedSql.includes('SELECT m.*')) {
+        return {
+          rows: [
+            {
+              id: 99,
+              equipo_id: 7,
+              hoja_vida_id: 42,
+              estado: maintenanceState,
+            },
+          ],
+        };
+      }
+      if (
+        normalizedSql.includes('UPDATE mantenimiento') &&
+        normalizedSql.includes('SET estado = $3')
+      ) {
+        maintenanceState = params[2];
+        if (params[3]) {
+          closedAt = '2026-12-03T16:00:00.000Z';
+          closedBy = params[4];
+        }
+        return {
+          rows: [
+            {
+              id: 99,
+              estado: maintenanceState,
+              fecha_cierre: closedAt,
+              usuario_cierre: closedBy,
+            },
+          ],
+        };
+      }
+      if (normalizedSql.includes('INSERT INTO hoja_vida_historial')) {
+        historyEvents.push(params);
+        return { rows: [] };
+      }
+      if (normalizedSql.includes('SELECT COUNT(*)::int AS total')) {
+        return { rows: [{ total: maintenanceState === 'EN_EJECUCION' ? 1 : 0 }] };
+      }
+      if (normalizedSql.includes('SELECT estado') && normalizedSql.includes('FROM equipo')) {
+        return { rows: [{ estado: equipmentState }] };
+      }
+      if (normalizedSql.includes('UPDATE equipo') && normalizedSql.includes('SET estado = $2')) {
+        equipmentState = params[1];
+        equipmentStates.push(equipmentState);
+        return { rows: [] };
+      }
+
+      return { rows: [] };
+    },
+    release() {},
+  };
+  const loaded = loadRoute({
+    connect: async () => client,
+    user: { id: 77 },
+  });
+
+  try {
+    const iniciar = await request(loaded.app)
+      .post('/7/mantenimientos/99/estado')
+      .send({ estado: 'EN_EJECUCION' });
+    assert.equal(iniciar.status, 200);
+    assert.equal(iniciar.body.data.estado, 'EN_EJECUCION');
+    assert.equal(equipmentState, 'mantenimiento');
+
+    const completar = await request(loaded.app)
+      .post('/7/mantenimientos/99/estado')
+      .send({ estado: 'CUMPLIDO' });
+    assert.equal(completar.status, 200);
+    assert.equal(completar.body.data.estado, 'CUMPLIDO');
+    assert.equal(completar.body.data.fecha_cierre, closedAt);
+    assert.equal(completar.body.data.usuario_cierre, 77);
+    assert.equal(equipmentState, 'disponible');
+
+    const reabrir = await request(loaded.app)
+      .post('/7/mantenimientos/99/estado')
+      .send({ estado: 'EN_EJECUCION' });
+    assert.equal(reabrir.status, 409);
+    assert.match(reabrir.body.message, /ya fue cerrado/i);
+
+    assert.deepEqual(equipmentStates, ['mantenimiento', 'disponible']);
+    assert.equal(historyEvents.length, 2);
+    assert.equal(historyEvents[0][2], 'MANTENIMIENTO');
+    assert.match(historyEvents[1][3], /cerrado/i);
+    assert.deepEqual(
+      calls.filter(({ sql }) => ['COMMIT', 'ROLLBACK'].includes(sql)).map(({ sql }) => sql),
+      ['COMMIT', 'COMMIT', 'ROLLBACK']
+    );
+    assert.equal(calls.filter(({ sql }) => sql.includes('UPDATE mantenimiento')).length, 2);
+  } finally {
+    loaded.restore();
+  }
+});

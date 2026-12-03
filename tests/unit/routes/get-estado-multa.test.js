@@ -102,3 +102,30 @@ test('get-estado-multa adds no-cache headers and returns paz y salvo by default'
     loaded.restore();
   }
 });
+
+test('get-estado-multa reports an active local sanction as multado', async () => {
+  const queries = [];
+  const loaded = loadRouteWithStubs(async (sql, params) => {
+    queries.push({ sql, params });
+    if (sql.includes('information_schema.columns')) {
+      return { rows: [] };
+    }
+    if (sql.includes('FROM multa m')) {
+      return { rows: [{ '?column?': 1 }] };
+    }
+    return { rows: [] };
+  });
+
+  try {
+    const response = await request(loaded.app).get('/2024100001');
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.documento, '2024100001');
+    assert.equal(response.body.multado, true);
+    assert.equal(response.body.estado, 'MULTADO');
+    assert.equal(queries[1].params[0], '2024100001');
+    assert.match(queries[1].sql, /m\.con_estado_multa = 'ACTIVA'/);
+  } finally {
+    loaded.restore();
+  }
+});
