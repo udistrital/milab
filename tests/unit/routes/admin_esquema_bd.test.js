@@ -35,7 +35,7 @@ function defaultPoolQuery(sql) {
     return {
       rows: [
         {
-          esquema: 'core',
+          esquema: 'milab',
           nombre: 'usuario_ual_rol_operativo',
           tipo: 'Tabla',
           propietario: 'milab_owner',
@@ -58,7 +58,7 @@ function defaultPoolQuery(sql) {
       rows: [
         {
           oid: '16400',
-          esquema: 'core',
+          esquema: 'milab',
           nombre: 'usuario_ual_rol_operativo',
           tipo: 'Tabla',
           propietario: 'milab_owner',
@@ -100,7 +100,7 @@ function defaultPoolQuery(sql) {
     return {
       rows: [
         {
-          nombre: 'core.usuario_ual_rol_operativo_id_seq',
+          nombre: 'milab.usuario_ual_rol_operativo_id_seq',
           uso_permitido: false,
           lectura_permitida: true,
           actualizacion_permitida: false,
@@ -111,7 +111,7 @@ function defaultPoolQuery(sql) {
   return { rows: [] };
 }
 
-function loadRoute({ poolQueryImpl, dbSchemas = ['core', 'inventarios'] } = {}) {
+function loadRoute({ poolQueryImpl, dbSchemas = ['milab'] } = {}) {
   const originalDb = require.cache[dbPath];
   const originalConfig = require.cache[configPath];
   const poolCalls = [];
@@ -180,7 +180,7 @@ test('esquema-bd lists relations for admin and escapes the filter', async () => 
       .find((call) => call.sql.includes('FROM pg_class c') && call.sql.includes('ILIKE'));
     assert.ok(listCall);
     assert.match(listCall.sql, /n\.nspname = ANY\(\$2::text\[\]\)/);
-    assert.deepEqual(listCall.params[1], ['core', 'inventarios']);
+    assert.deepEqual(listCall.params[1], ['milab']);
     assert.doesNotMatch(listCall.sql, /n\.nspname ILIKE/);
     assert.equal(listCall.params[2], '100%_');
     assert.equal(listCall.params[3], '%100\\%\\_%');
@@ -209,13 +209,13 @@ test('esquema-bd does not reveal relations from schemas outside the configured l
       .getPoolCalls()
       .find((call) => call.sql.includes('FROM pg_class c') && call.sql.includes('ILIKE'));
     assert.match(listCall.sql, /n\.nspname = ANY\(\$2::text\[\]\)/);
-    assert.deepEqual(listCall.params[1], ['core', 'inventarios']);
+    assert.deepEqual(listCall.params[1], ['milab']);
   } finally {
     loaded.restore();
   }
 });
 
-test('esquema-bd does not fall back to the retired milab schema', async () => {
+test('esquema-bd does not fall back when the configured schema list is empty', async () => {
   const loaded = loadRoute({ dbSchemas: [] });
 
   try {
@@ -251,7 +251,7 @@ test('esquema-bd reports a missing table instead of failing', async () => {
     const app = buildApp(loaded.route, ADMIN_USER);
     const response = await request(app)
       .get('/')
-      .query({ esquema: 'core', tabla: 'usuario_ual_rol_operativo' });
+      .query({ esquema: 'milab', tabla: 'usuario_ual_rol_operativo' });
 
     assert.equal(response.status, 200);
     assert.equal(response.body.view, 'home/admin_esquema_bd');
@@ -269,7 +269,7 @@ test('esquema-bd returns columns, constraints and indexes for an existing table'
     const app = buildApp(loaded.route, ADMIN_USER);
     const response = await request(app)
       .get('/')
-      .query({ esquema: 'core', tabla: 'usuario_ual_rol_operativo' });
+      .query({ esquema: 'milab', tabla: 'usuario_ual_rol_operativo' });
 
     assert.equal(response.status, 200);
     const { detalle, notFound } = response.body.locals;
@@ -280,7 +280,7 @@ test('esquema-bd returns columns, constraints and indexes for an existing table'
     assert.equal(detalle.permisos.esquema.crear, false);
     assert.equal(detalle.permisos.tabla.insercion, false);
     assert.equal(detalle.permisos.tabla.actualizacion, false);
-    assert.equal(detalle.permisos.secuencia.nombre, 'core.usuario_ual_rol_operativo_id_seq');
+    assert.equal(detalle.permisos.secuencia.nombre, 'milab.usuario_ual_rol_operativo_id_seq');
     assert.equal(detalle.permisos.secuencia.uso_permitido, false);
     assert.equal(detalle.columnas[0].columna, 'id');
     assert.equal(detalle.restricciones[0].nombre, 'pk_x');

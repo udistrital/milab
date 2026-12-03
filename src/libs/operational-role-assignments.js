@@ -10,7 +10,7 @@ async function ensureOperationalRoleAssignmentsSchema(executor = pool) {
 
   // Si la tabla ya fue aprovisionada, no ejecutar DDL: la app puede no tener CREATE sobre el esquema.
   const existing = await executor.query(
-    `SELECT to_regclass('core.usuario_ual_rol_operativo') AS tabla`
+    `SELECT to_regclass('milab.usuario_ual_rol_operativo') AS tabla`
   );
   if (existing.rows[0]?.tabla) {
     operationalRoleAssignmentSchemaEnsured = true;

@@ -1,8 +1,8 @@
 -- Catalogos base y bootstrap minimo del sistema.
 
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE SCHEMA IF NOT EXISTS milab;
-SET search_path TO core, inventarios, prestamos, capacitacion, certificados, encuentros, hojas_vida, sanciones, auditoria, milab;
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA milab;
+SET search_path TO milab;
 
 DO $$
 BEGIN

@@ -40,13 +40,13 @@ test('ensureOperationalRoleAssignmentsSchema skips DDL when the table is already
   const modulePath = require.resolve('../../../src/libs/operational-role-assignments');
   delete require.cache[modulePath];
   const { ensureOperationalRoleAssignmentsSchema: ensureFresh } = require(modulePath);
-  const executor = createExecutor([{ rows: [{ tabla: 'core.usuario_ual_rol_operativo' }] }]);
+  const executor = createExecutor([{ rows: [{ tabla: 'milab.usuario_ual_rol_operativo' }] }]);
 
   await ensureFresh(executor);
   await ensureFresh(executor);
 
   assert.equal(executor.calls.length, 1);
-  assert.match(executor.calls[0].sql, /to_regclass\('core\.usuario_ual_rol_operativo'\)/);
+  assert.match(executor.calls[0].sql, /to_regclass\('milab\.usuario_ual_rol_operativo'\)/);
   assert.equal(
     executor.calls.some((call) => /CREATE\s+(TABLE|INDEX)/i.test(call.sql)),
     false

@@ -1,10 +1,10 @@
 CREATE SCHEMA IF NOT EXISTS milab;
-SET search_path TO core, inventarios, prestamos, capacitacion, certificados, encuentros, hojas_vida, sanciones, auditoria, milab;
+SET search_path TO milab;
 SET TIME ZONE 'America/Bogota';
 
 BEGIN;
 
-CREATE TABLE IF NOT EXISTS inventarios.inventario (
+CREATE TABLE IF NOT EXISTS milab.inventario (
     id SERIAL NOT NULL,
     serie VARCHAR(100),
     placa VARCHAR(100),
@@ -31,7 +31,7 @@ CREATE INDEX IF NOT EXISTS idx_inventario_placa ON inventario(placa);
 CREATE INDEX IF NOT EXISTS idx_inventario_funcionario ON inventario(funcionario_doc);
 CREATE INDEX IF NOT EXISTS idx_inventario_disponible_prestamo ON inventario(disponible_prestamo);
 
-CREATE TABLE IF NOT EXISTS inventarios.equipo (
+CREATE TABLE IF NOT EXISTS milab.equipo (
     id SERIAL NOT NULL,
     codigo VARCHAR(50) NOT NULL,
     nombre VARCHAR(255) NOT NULL,
@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS inventarios.equipo (
     CONSTRAINT ck_estado_equipo CHECK (estado IN ('disponible', 'prestado', 'mantenimiento', 'fuera_servicio'))
 );
 
-CREATE TABLE IF NOT EXISTS prestamos.horario_equipo (
+CREATE TABLE IF NOT EXISTS milab.horario_equipo (
     id SERIAL NOT NULL,
     equipo_id INT NOT NULL,
     fecha DATE NOT NULL,
@@ -70,7 +70,7 @@ CREATE INDEX IF NOT EXISTS idx_equipo_estado ON equipo(estado);
 CREATE INDEX IF NOT EXISTS idx_horario_equipo_equipo ON horario_equipo(equipo_id);
 CREATE INDEX IF NOT EXISTS idx_horario_equipo_fecha ON horario_equipo(fecha);
 
-CREATE TABLE IF NOT EXISTS prestamos.solicitud_prestamo (
+CREATE TABLE IF NOT EXISTS milab.solicitud_prestamo (
     id SERIAL NOT NULL,
     usuario_id BIGINT NOT NULL,
     equipo_id INT NOT NULL,
@@ -103,7 +103,7 @@ CREATE INDEX IF NOT EXISTS idx_solicitud_prestamo_equipo ON solicitud_prestamo(e
 CREATE INDEX IF NOT EXISTS idx_solicitud_prestamo_estado ON solicitud_prestamo(estado);
 CREATE INDEX IF NOT EXISTS idx_solicitud_prestamo_inicio ON solicitud_prestamo(fecha_inicio);
 
-CREATE TABLE IF NOT EXISTS prestamos.cola_solicitud (
+CREATE TABLE IF NOT EXISTS milab.cola_solicitud (
     id SERIAL NOT NULL,
     tipo VARCHAR(20) NOT NULL,
     estado VARCHAR(20) NOT NULL DEFAULT 'pendiente',
@@ -136,7 +136,7 @@ CREATE INDEX IF NOT EXISTS idx_cola_solicitud_usuario
 CREATE INDEX IF NOT EXISTS idx_cola_solicitud_referencia
     ON cola_solicitud(referencia_id);
 
-CREATE TABLE IF NOT EXISTS prestamos.entrega_equipo (
+CREATE TABLE IF NOT EXISTS milab.entrega_equipo (
     id SERIAL NOT NULL,
     solicitud_prestamo_id INT NOT NULL,
     fecha_entrega TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -161,7 +161,7 @@ CREATE INDEX IF NOT EXISTS idx_entrega_equipo_solicitud_prestamo ON entrega_equi
 CREATE INDEX IF NOT EXISTS idx_entrega_equipo_entrega ON entrega_equipo(fecha_entrega);
 CREATE INDEX IF NOT EXISTS idx_entrega_equipo_devolucion_real ON entrega_equipo(fecha_devolucion_real);
 
-CREATE TABLE IF NOT EXISTS prestamos.incidencia (
+CREATE TABLE IF NOT EXISTS milab.incidencia (
     id SERIAL NOT NULL,
     equipo_id INT,
     solicitud_prestamo_id INT,
@@ -214,7 +214,7 @@ CREATE INDEX IF NOT EXISTS idx_incidencia_estado ON incidencia(estado);
 CREATE INDEX IF NOT EXISTS idx_incidencia_paz_y_salvo_decision ON incidencia(paz_y_salvo_bloqueo_decision);
 CREATE INDEX IF NOT EXISTS idx_incidencia_paz_y_salvo_bloquea ON incidencia(paz_y_salvo_bloquea);
 
-CREATE TABLE IF NOT EXISTS prestamos.parametrizacion (
+CREATE TABLE IF NOT EXISTS milab.parametrizacion (
     id SERIAL NOT NULL,
     max_horas_mes_practica_libre INT NOT NULL DEFAULT 0,
     max_horas_mes_prestamos INT NOT NULL DEFAULT 0,
@@ -226,7 +226,7 @@ CREATE TABLE IF NOT EXISTS prestamos.parametrizacion (
     CONSTRAINT ck_max_horas_mes_prestamos_parametrizacion CHECK (max_horas_mes_prestamos >= 0)
 );
 
-CREATE TABLE IF NOT EXISTS prestamos.parametro_practica_facultad (
+CREATE TABLE IF NOT EXISTS milab.parametro_practica_facultad (
     id SERIAL NOT NULL,
     facultad_id INT NOT NULL,
     min_cancel_hours INT NOT NULL DEFAULT 1,
@@ -249,7 +249,7 @@ CREATE TABLE IF NOT EXISTS prestamos.parametro_practica_facultad (
 
 CREATE INDEX IF NOT EXISTS idx_parametro_practica_facultad_facultad ON parametro_practica_facultad(facultad_id);
 
-CREATE TABLE IF NOT EXISTS prestamos.asignatura (
+CREATE TABLE IF NOT EXISTS milab.asignatura (
     id SERIAL NOT NULL,
     codigo VARCHAR(80) NOT NULL,
     nombre VARCHAR(255) NOT NULL,
@@ -264,7 +264,7 @@ CREATE TABLE IF NOT EXISTS prestamos.asignatura (
 CREATE INDEX IF NOT EXISTS idx_asignatura_codigo ON asignatura(codigo);
 CREATE INDEX IF NOT EXISTS idx_asignatura_nombre ON asignatura(nombre);
 
-CREATE TABLE IF NOT EXISTS prestamos.esquema_practica_ual (
+CREATE TABLE IF NOT EXISTS milab.esquema_practica_ual (
     id SERIAL NOT NULL,
     ual_id INT NOT NULL,
     schema_json JSONB NOT NULL DEFAULT '{"campos_adicionales":[]}'::jsonb,
@@ -281,7 +281,7 @@ CREATE TABLE IF NOT EXISTS prestamos.esquema_practica_ual (
 
 CREATE INDEX IF NOT EXISTS idx_esquema_practica_ual_ual ON esquema_practica_ual(ual_id);
 
-CREATE TABLE IF NOT EXISTS prestamos.practica (
+CREATE TABLE IF NOT EXISTS milab.practica (
     id SERIAL NOT NULL,
     ual_id INT NOT NULL,
     nombre VARCHAR(255) NOT NULL,
@@ -304,7 +304,7 @@ CREATE INDEX IF NOT EXISTS idx_practica_ual ON practica(ual_id);
 CREATE INDEX IF NOT EXISTS idx_practica_estado ON practica(estado);
 CREATE INDEX IF NOT EXISTS idx_practica_tipo ON practica(tipo_practica);
 
-CREATE TABLE IF NOT EXISTS prestamos.asignatura_practica (
+CREATE TABLE IF NOT EXISTS milab.asignatura_practica (
     id SERIAL NOT NULL,
     asignatura_id INT NOT NULL,
     practica_id INT NOT NULL,
@@ -326,7 +326,7 @@ ADD COLUMN IF NOT EXISTS firma_digital TEXT;
 ALTER TABLE coordinador
 ADD COLUMN IF NOT EXISTS fecha_firma TIMESTAMPTZ;
 
-CREATE TABLE IF NOT EXISTS prestamos.facultad_modulo_acceso (
+CREATE TABLE IF NOT EXISTS milab.facultad_modulo_acceso (
     id SERIAL NOT NULL,
     facultad_id INT NOT NULL,
     modulo VARCHAR(50) NOT NULL,
@@ -345,7 +345,7 @@ CREATE TABLE IF NOT EXISTS prestamos.facultad_modulo_acceso (
 CREATE INDEX IF NOT EXISTS idx_facultad_modulo_acceso_facultad_id
     ON facultad_modulo_acceso(facultad_id);
 
-CREATE TABLE IF NOT EXISTS prestamos.reserva_practica (
+CREATE TABLE IF NOT EXISTS milab.reserva_practica (
     id SERIAL NOT NULL,
     usuario_id BIGINT NOT NULL,
     sala_id INT,
@@ -401,7 +401,7 @@ FOREIGN KEY (reserva_practica_id)
 REFERENCES reserva_practica(id)
 ON DELETE SET NULL;
 
-CREATE TABLE IF NOT EXISTS prestamos.email_notification (
+CREATE TABLE IF NOT EXISTS milab.email_notification (
     id SERIAL NOT NULL,
     source_system VARCHAR(50),
     template_name VARCHAR(100),
@@ -422,7 +422,7 @@ CREATE INDEX IF NOT EXISTS idx_email_notification_created_at
 CREATE INDEX IF NOT EXISTS idx_email_notification_status
     ON email_notification(status);
 
-CREATE TABLE IF NOT EXISTS prestamos.sala (
+CREATE TABLE IF NOT EXISTS milab.sala (
     id SERIAL NOT NULL,
     ual_id INT NOT NULL,
     nombre VARCHAR(150) NOT NULL,
@@ -444,7 +444,7 @@ CREATE TABLE IF NOT EXISTS prestamos.sala (
     CONSTRAINT ck_capacidad_sala CHECK (capacidad > 0)
 );
 
-CREATE TABLE IF NOT EXISTS prestamos.horario_sala (
+CREATE TABLE IF NOT EXISTS milab.horario_sala (
     id SERIAL NOT NULL,
     sala_id INT NOT NULL,
     dia_semana INT,

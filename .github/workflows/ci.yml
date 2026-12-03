@@ -185,7 +185,6 @@ jobs:
           services:
             milabud:
               environment:
-                DB_SEARCH_PATH: core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria
               volumes:
                 - /opt/milab-data/encuentros:/usr/src/app/private/encuentros
           YAML
@@ -258,11 +257,9 @@ jobs:
             recreate='true'
             reason='forzado-ui'
           elif [ -z "$previous_branch" ]; then
-            recreate='true'
-            reason='sin-estado-previo'
+            reason='recreacion-requiere-autorizacion'
           elif [ "$previous_branch" != "$branch" ]; then
-            recreate='true'
-            reason='cambio-rama'
+            reason='cambio-rama-requiere-autorizacion'
           fi
 
           echo "previous_branch=$previous_branch" >> "$GITHUB_OUTPUT"
@@ -376,35 +373,39 @@ jobs:
           sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$db_seed_script"
           sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$db_seed_prestamos_script"
           sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$db_seed_certificacion_script"
-          sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -c "ALTER TABLE inventarios.equipo SET SCHEMA milab;"
           legacy_equipment_id=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -q -t -A -c "INSERT INTO milab.equipo (codigo, nombre, categoria, estado) VALUES ('CI-LEGACY-SOURCE-001', 'Equipo legado CI', 'Equipo de pruebas', 'disponible') RETURNING id;")
           if [ -z "$legacy_equipment_id" ]; then
             echo 'ERROR: no se pudo preparar el equipo legado para verificar la migración.' >&2
             exit 1
           fi
           sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$db_structure_inventarios_script"
-          legacy_inventory_count=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM inventarios.equipo e JOIN inventarios.inventario i ON i.id = e.inventario_id WHERE e.id = $legacy_equipment_id AND i.tipo_inventario = 'legado' AND i.placa IS NULL AND i.nombre_bien = 'Equipo legado CI' AND i.atributos->>'codigoEquipo' = 'CI-LEGACY-SOURCE-001';")
+          legacy_inventory_count=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM milab.equipo e JOIN milab.inventario i ON i.id = e.inventario_id WHERE e.id = $legacy_equipment_id AND i.tipo_inventario = 'legado' AND i.placa IS NULL AND i.nombre_bien = 'Equipo legado CI' AND i.atributos->>'codigoEquipo' = 'CI-LEGACY-SOURCE-001';")
           if [ "$legacy_inventory_count" != '1' ]; then
             echo 'ERROR: el equipo legado no fue migrado a inventario conservando su identidad.' >&2
             exit 1
           fi
-          sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -c "DELETE FROM inventarios.inventario WHERE id = (SELECT inventario_id FROM inventarios.equipo WHERE id = $legacy_equipment_id);"
+          sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -c "DELETE FROM milab.inventario WHERE id = (SELECT inventario_id FROM milab.equipo WHERE id = $legacy_equipment_id);"
           sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$db_structure_hojas_vida_script"
           sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$db_seed_inventarios_script"
           sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$db_seed_hojas_vida_script"
           sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$db_seed_pruebas_ofuscado_script"
           sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$db_structure_inventarios_script"
           remaining_milab_schema=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_namespace WHERE nspname = 'milab';")
-          if [ "$remaining_milab_schema" != '0' ]; then
-            echo 'ERROR: el esquema legado milab todavía existe después de la normalización.' >&2
+          if [ "$remaining_milab_schema" != '1' ]; then
+            echo 'ERROR: falta el esquema de aplicación milab después de la instalación.' >&2
             exit 1
           fi
-          unvalidated_foreign_keys=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid JOIN pg_namespace n ON n.oid = r.relnamespace WHERE c.contype = 'f' AND NOT c.convalidated AND n.nspname IN ('core', 'inventarios', 'prestamos', 'capacitacion', 'certificados', 'encuentros', 'hojas_vida', 'sanciones', 'auditoria');")
+          modular_schema_count=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_namespace WHERE nspname IN ('core', 'inventarios', 'prestamos', 'capacitacion', 'certificados', 'encuentros', 'hojas_vida', 'sanciones', 'auditoria');")
+          if [ "$modular_schema_count" != '0' ]; then
+            echo 'ERROR: la instalación creó esquemas modulares fuera de milab.' >&2
+            exit 1
+          fi
+          unvalidated_foreign_keys=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid JOIN pg_namespace n ON n.oid = r.relnamespace WHERE c.contype = 'f' AND NOT c.convalidated AND n.nspname = 'milab';")
           if [ "$unvalidated_foreign_keys" != '0' ]; then
             echo "ERROR: quedaron $unvalidated_foreign_keys claves foráneas sin validar." >&2
             exit 1
           fi
-          invalid_indexes=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_index i JOIN pg_class t ON t.oid = i.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname IN ('core', 'inventarios', 'prestamos', 'capacitacion', 'certificados', 'encuentros', 'hojas_vida', 'sanciones', 'auditoria') AND (NOT i.indisvalid OR NOT i.indisready);")
+          invalid_indexes=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_index i JOIN pg_class t ON t.oid = i.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname = 'milab' AND (NOT i.indisvalid OR NOT i.indisready);")
           if [ "$invalid_indexes" != '0' ]; then
             echo "ERROR: quedaron $invalid_indexes índices inválidos o no disponibles." >&2
             exit 1
@@ -415,7 +416,7 @@ jobs:
                FROM pg_constraint constraint_row
                JOIN pg_class table_row ON table_row.oid = constraint_row.conrelid
                JOIN pg_namespace schema_row ON schema_row.oid = table_row.relnamespace
-               WHERE schema_row.nspname IN ('core', 'inventarios', 'prestamos', 'capacitacion', 'certificados', 'encuentros', 'hojas_vida', 'sanciones', 'auditoria', 'milab')
+               WHERE schema_row.nspname = 'milab'
                  AND constraint_row.contype IN ('p', 'f', 'u', 'c')
                  AND (
                    (constraint_row.contype = 'p' AND LEFT(constraint_row.conname, 3) <> 'pk_')
@@ -429,7 +430,7 @@ jobs:
                JOIN pg_class table_row ON table_row.oid = index_row.indrelid
                JOIN pg_namespace schema_row ON schema_row.oid = table_row.relnamespace
                JOIN pg_class index_relation ON index_relation.oid = index_row.indexrelid
-               WHERE schema_row.nspname IN ('core', 'inventarios', 'prestamos', 'capacitacion', 'certificados', 'encuentros', 'hojas_vida', 'sanciones', 'auditoria', 'milab')
+               WHERE schema_row.nspname = 'milab'
                  AND LEFT(index_relation.relname, 4) <> 'idx_'
                  AND NOT EXISTS (
                    SELECT 1
@@ -442,37 +443,37 @@ jobs:
             exit 1
           fi
 
-          prestamos_count=$(sudo docker exec -i milabud_db_pruebas psql -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM core.menu_item WHERE label = 'Prestamos';")
+          prestamos_count=$(sudo docker exec -i milabud_db_pruebas psql -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM milab.menu_item WHERE label = 'Prestamos';")
           if [ "$prestamos_count" != '1' ]; then
             echo 'ERROR: el seed de prestamos no dejo creado el menu principal.' >&2
             exit 1
           fi
 
-          inventory_menu_count=$(sudo docker exec -i milabud_db_pruebas psql -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM core.menu_item WHERE route IN ('/milab/inventarios/gestion_inventario', '/milab/inventarios/aprobaciones') AND activo = TRUE;")
+          inventory_menu_count=$(sudo docker exec -i milabud_db_pruebas psql -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM milab.menu_item WHERE route IN ('/milab/inventarios/gestion_inventario', '/milab/inventarios/aprobaciones') AND activo = TRUE;")
           if [ "$inventory_menu_count" != '2' ]; then
             echo 'ERROR: el seed de inventarios no dejo creadas ambas opciones del menu.' >&2
             exit 1
           fi
 
-          equipo_descriptive_columns=$(sudo docker exec -i milabud_db_pruebas psql -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'inventarios' AND table_name = 'equipo' AND column_name IN ('codigo', 'nombre', 'descripcion', 'especificaciones', 'categoria', 'laboratorio', 'facultad', 'area_conocimiento', 'ubicacion', 'activo');")
+          equipo_descriptive_columns=$(sudo docker exec -i milabud_db_pruebas psql -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'milab' AND table_name = 'equipo' AND column_name IN ('codigo', 'nombre', 'descripcion', 'especificaciones', 'categoria', 'laboratorio', 'facultad', 'area_conocimiento', 'ubicacion', 'activo');")
           if [ "$equipo_descriptive_columns" != '0' ]; then
             echo 'ERROR: equipo conserva columnas descriptivas que deben pertenecer a inventario.' >&2
             exit 1
           fi
 
-          equipo_catalogo_view=$(sudo docker exec -i milabud_db_pruebas psql -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM information_schema.views WHERE table_schema = 'inventarios' AND table_name = 'equipo_catalogo';")
+          equipo_catalogo_view=$(sudo docker exec -i milabud_db_pruebas psql -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM information_schema.views WHERE table_schema = 'milab' AND table_name = 'equipo_catalogo';")
           if [ "$equipo_catalogo_view" != '1' ]; then
             echo 'ERROR: no se creo la vista de compatibilidad equipo_catalogo.' >&2
             exit 1
           fi
 
-          equipo_sin_inventario=$(sudo docker exec -i milabud_db_pruebas psql -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM inventarios.equipo WHERE inventario_id IS NULL;")
+          equipo_sin_inventario=$(sudo docker exec -i milabud_db_pruebas psql -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM milab.equipo WHERE inventario_id IS NULL;")
           if [ "$equipo_sin_inventario" != '0' ]; then
             echo 'ERROR: hay extensiones operativas sin registro canónico de inventario.' >&2
             exit 1
           fi
 
-          general_coordinator_inventory_permissions=$(sudo docker exec -i milabud_db_pruebas psql -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM core.rol_permiso rp JOIN core.rol r ON r.id = rp.rol_id JOIN core.menu_item mi ON mi.id = rp.menu_item_id WHERE r.nombre = 'coordinador_general' AND mi.route IN ('/milab/inventarios/gestion_inventario', '/milab/inventarios/aprobaciones') AND mi.activo = TRUE AND rp.can_view = TRUE AND rp.can_use = FALSE AND rp.activo = TRUE;")
+          general_coordinator_inventory_permissions=$(sudo docker exec -i milabud_db_pruebas psql -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM milab.rol_permiso rp JOIN milab.rol r ON r.id = rp.rol_id JOIN milab.menu_item mi ON mi.id = rp.menu_item_id WHERE r.nombre = 'coordinador_general' AND mi.route IN ('/milab/inventarios/gestion_inventario', '/milab/inventarios/aprobaciones') AND mi.activo = TRUE AND rp.can_view = TRUE AND rp.can_use = FALSE AND rp.activo = TRUE;")
           if [ "$general_coordinator_inventory_permissions" != '2' ]; then
             echo 'ERROR: el coordinador general no tiene permisos de solo lectura para ambas opciones de inventarios.' >&2
             exit 1
@@ -480,7 +481,7 @@ jobs:
 
           sudo docker compose --env-file /opt/.env up -d --build milabud
 
-      - name: Aplicar migración de inventario sin recrear la base
+      - name: Actualizar estructura de inventarios en milab
         if: steps.estrategia.outputs.recreate != 'true'
         run: |
           set -eu
@@ -499,36 +500,51 @@ jobs:
             exit 1
           fi
 
+          milab_schema_count=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_namespace WHERE nspname = 'milab';")
+          milab_relation_count=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'milab' AND c.relkind IN ('r', 'p', 'v', 'm', 'f');")
+          modular_schema_count=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_namespace WHERE nspname IN ('core', 'inventarios', 'prestamos', 'capacitacion', 'certificados', 'encuentros', 'hojas_vida', 'sanciones', 'auditoria');")
+          if [ "$milab_schema_count" != '1' ] || [ "$milab_relation_count" = '0' ] || [ "$modular_schema_count" != '0' ]; then
+            echo 'ERROR: se requiere una base ya migrada y validada con todos los objetos de aplicación en milab; no se modificó la base.' >&2
+            exit 1
+          fi
+
           sudo docker compose --env-file /opt/.env stop milabud
           if ! sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < /opt/milab/sql-scripts/preprod/db_structure_inventarios.sql; then
-            echo 'Falló la migración canónica de inventarios; se intentará recuperar el servicio anterior.' >&2
+            echo 'Falló el DDL de inventarios; se intentará recuperar el servicio anterior.' >&2
             sudo docker compose --env-file /opt/.env up -d milabud || true
             exit 1
           fi
 
           remaining_milab_schema=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_namespace WHERE nspname = 'milab';")
-          if [ "$remaining_milab_schema" != '0' ]; then
-            echo 'ERROR: el esquema legado milab todavía existe después de la migración.' >&2
+          if [ "$remaining_milab_schema" != '1' ]; then
+            echo 'ERROR: falta el esquema de aplicación milab después de aplicar el DDL.' >&2
             sudo docker compose --env-file /opt/.env up -d milabud || true
             exit 1
           fi
 
-          unvalidated_foreign_keys=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid JOIN pg_namespace n ON n.oid = r.relnamespace WHERE c.contype = 'f' AND NOT c.convalidated AND n.nspname IN ('core', 'inventarios', 'prestamos', 'capacitacion', 'certificados', 'encuentros', 'hojas_vida', 'sanciones', 'auditoria');")
+          modular_schema_count=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_namespace WHERE nspname IN ('core', 'inventarios', 'prestamos', 'capacitacion', 'certificados', 'encuentros', 'hojas_vida', 'sanciones', 'auditoria');")
+          if [ "$modular_schema_count" != '0' ]; then
+            echo 'ERROR: se detectaron esquemas modulares fuera de milab después del DDL.' >&2
+            sudo docker compose --env-file /opt/.env up -d milabud || true
+            exit 1
+          fi
+
+          unvalidated_foreign_keys=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid JOIN pg_namespace n ON n.oid = r.relnamespace WHERE c.contype = 'f' AND NOT c.convalidated AND n.nspname = 'milab';")
           if [ "$unvalidated_foreign_keys" != '0' ]; then
             echo "ERROR: quedaron $unvalidated_foreign_keys claves foráneas sin validar." >&2
             sudo docker compose --env-file /opt/.env up -d milabud || true
             exit 1
           fi
-          invalid_indexes=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_index i JOIN pg_class t ON t.oid = i.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname IN ('core', 'inventarios', 'prestamos', 'capacitacion', 'certificados', 'encuentros', 'hojas_vida', 'sanciones', 'auditoria') AND (NOT i.indisvalid OR NOT i.indisready);")
+          invalid_indexes=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_index i JOIN pg_class t ON t.oid = i.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname = 'milab' AND (NOT i.indisvalid OR NOT i.indisready);")
           if [ "$invalid_indexes" != '0' ]; then
             echo "ERROR: quedaron $invalid_indexes índices inválidos o no disponibles." >&2
             sudo docker compose --env-file /opt/.env up -d milabud || true
             exit 1
           fi
 
-          coordinator_assignment_table=$(sudo docker exec -i milabud_db_pruebas psql -U "$db_user" -d "$db_name" -t -A -c "SELECT to_regclass('inventarios.coordinador_ual_encargado') IS NOT NULL;")
+          coordinator_assignment_table=$(sudo docker exec -i milabud_db_pruebas psql -U "$db_user" -d "$db_name" -t -A -c "SELECT to_regclass('milab.coordinador_ual_encargado') IS NOT NULL;")
           if [ "$coordinator_assignment_table" != 't' ]; then
-            echo 'ERROR: no se creó inventarios.coordinador_ual_encargado.' >&2
+            echo 'ERROR: no se creó milab.coordinador_ual_encargado.' >&2
             sudo docker compose --env-file /opt/.env up -d milabud || true
             exit 1
           fi

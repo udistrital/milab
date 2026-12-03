@@ -160,7 +160,7 @@ async function writeAuditLog(client, req, action, document) {
 
 async function deactivateManagerUalAssignments(client, userId, roleId) {
   const tableResult = await client.query(
-    `SELECT to_regclass('core.usuario_ual_rol_operativo') AS tabla`
+    `SELECT to_regclass('milab.usuario_ual_rol_operativo') AS tabla`
   );
   if (!tableResult.rows[0]?.tabla) return;
 

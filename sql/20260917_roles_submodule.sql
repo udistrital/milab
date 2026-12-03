@@ -1,5 +1,7 @@
 BEGIN;
 
+SET search_path TO milab;
+
 INSERT INTO rol (nombre)
 VALUES ('coordinador_general')
 ON CONFLICT (nombre) DO NOTHING;

@@ -28,15 +28,15 @@ test('encounter permissions migration covers every encounter table and its seque
   ];
 
   assert.match(migration, /BEGIN;[\s\S]*COMMIT;/);
-  assert.match(migration, /c\.oid = 'sanciones\.multa'::regclass/);
-  assert.match(migration, /GRANT %s ON TABLE encuentros\.%I TO %I/);
+  assert.match(migration, /c\.oid = 'milab\.multa'::regclass/);
+  assert.match(migration, /GRANT %s ON TABLE milab\.%I TO %I/);
   assert.match(migration, /pg_get_serial_sequence/);
   assert.match(migration, /'SELECT, INSERT, UPDATE'/);
   assert.match(migration, /GRANT USAGE, SELECT ON SEQUENCE/);
 
   for (const table of tables) {
     assert.ok(
-      structure.includes(`CREATE TABLE IF NOT EXISTS encuentros.${table} (`),
+      structure.includes(`CREATE TABLE IF NOT EXISTS milab.${table} (`),
       `${table} is in schema`
     );
     assert.ok(migration.includes(`'${table}'`), `${table} receives permissions`);

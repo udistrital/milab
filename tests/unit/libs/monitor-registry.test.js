@@ -21,15 +21,15 @@ function createExecutor(results = []) {
 
 test('ensureMonitorSchema verifies the deployed table without creating schema objects', async () => {
   const executor = createExecutor([
-    { rows: [{ monitor_table: 'core.monitor' }] },
-    { rows: [{ monitor_table: 'core.monitor' }] },
+    { rows: [{ monitor_table: 'milab.monitor' }] },
+    { rows: [{ monitor_table: 'milab.monitor' }] },
   ]);
 
   await ensureMonitorSchema(executor);
   await ensureMonitorSchema(executor);
 
   assert.equal(executor.calls.length, 2);
-  assert.ok(executor.calls.every((call) => call.sql.includes("to_regclass('core.monitor')")));
+  assert.ok(executor.calls.every((call) => call.sql.includes("to_regclass('milab.monitor')")));
   assert.ok(executor.calls.every((call) => !call.sql.includes('CREATE')));
 });
 
@@ -43,7 +43,7 @@ test('ensureMonitorSchema reports when the monitor migration was not applied', a
 });
 
 test('fetchMonitorByDocumento returns null for empty documento', async () => {
-  const executor = createExecutor([{ rows: [{ monitor_table: 'core.monitor' }] }]);
+  const executor = createExecutor([{ rows: [{ monitor_table: 'milab.monitor' }] }]);
 
   const result = await fetchMonitorByDocumento('   ', executor);
 
@@ -56,7 +56,7 @@ test('fetchMonitorByDocumento returns null for empty documento', async () => {
 
 test('fetchMonitorByDocumento returns the first matching row', async () => {
   const executor = createExecutor([
-    { rows: [{ monitor_table: 'core.monitor' }] },
+    { rows: [{ monitor_table: 'milab.monitor' }] },
     {
       rows: [
         {
@@ -77,7 +77,7 @@ test('fetchMonitorByDocumento returns the first matching row', async () => {
 });
 
 test('upsertMonitorProfile rejects missing base monitor data', async () => {
-  const executor = createExecutor([{ rows: [{ monitor_table: 'core.monitor' }] }]);
+  const executor = createExecutor([{ rows: [{ monitor_table: 'milab.monitor' }] }]);
 
   await assert.rejects(
     upsertMonitorProfile({ documento: '', nombre: 'Monitor', correo: '' }, executor),
@@ -86,7 +86,7 @@ test('upsertMonitorProfile rejects missing base monitor data', async () => {
 });
 
 test('upsertMonitorProfile normalizes correo and optional fields before persisting', async () => {
-  const executor = createExecutor([{ rows: [{ monitor_table: 'core.monitor' }] }]);
+  const executor = createExecutor([{ rows: [{ monitor_table: 'milab.monitor' }] }]);
 
   await upsertMonitorProfile(
     {

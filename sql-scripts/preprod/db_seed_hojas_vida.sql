@@ -1,5 +1,5 @@
 CREATE SCHEMA IF NOT EXISTS milab;
-SET search_path TO core, inventarios, prestamos, capacitacion, certificados, encuentros, hojas_vida, sanciones, auditoria, milab;
+SET search_path TO milab;
 SET TIME ZONE 'America/Bogota';
 
 BEGIN;
@@ -9,7 +9,7 @@ DO $$
 DECLARE
     v_usuario VARCHAR(50) := 'system:seed:hojas_vida';
 BEGIN
-    INSERT INTO hojas_vida.hoja_vida_config_campos
+    INSERT INTO milab.hoja_vida_config_campos
         (nombre_campo, seccion, obligatorio, activo, fecha_creacion, fecha_modificacion, usuario_creacion, usuario_modificacion)
     VALUES
         ('marca',             'Información equipo', TRUE,  TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, v_usuario, v_usuario),

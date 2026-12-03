@@ -2,154 +2,8 @@ CREATE SCHEMA IF NOT EXISTS milab;
 
 BEGIN;
 
-DO $$
-DECLARE
-    schema_owner TEXT;
-    target_schema TEXT;
-BEGIN
-    SELECT pg_get_userbyid(nspowner)
-    INTO schema_owner
-    FROM pg_namespace
-    WHERE nspname = 'milab';
-
-    schema_owner := COALESCE(schema_owner, current_user);
-
-    FOREACH target_schema IN ARRAY ARRAY[
-        'core', 'inventarios', 'prestamos', 'capacitacion', 'certificados',
-        'encuentros', 'hojas_vida', 'sanciones', 'auditoria'
-    ] LOOP
-        IF NOT EXISTS (
-            SELECT 1 FROM pg_namespace WHERE nspname = target_schema
-        ) THEN
-            EXECUTE format('CREATE SCHEMA %I AUTHORIZATION %I', target_schema, schema_owner);
-        END IF;
-    END LOOP;
-END
-$$;
-
-SET search_path TO core, inventarios, prestamos, capacitacion, certificados,
-    encuentros, hojas_vida, sanciones, auditoria, milab;
+SET search_path TO milab;
 SET TIME ZONE 'America/Bogota';
-
-DO $$
-DECLARE
-    relation_row RECORD;
-    target_schema TEXT;
-    grant_row RECORD;
-    grantee_sql TEXT;
-BEGIN
-    FOR relation_row IN
-        SELECT c.relname, c.relkind
-        FROM pg_class c
-        JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = 'milab'
-          AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
-        ORDER BY c.relkind, c.relname
-    LOOP
-        target_schema := CASE
-            WHEN relation_row.relname IN (
-                'usuario', 'rol', 'usuario_rol', 'perfil_estudiante',
-                'perfil_docente', 'menu_item', 'rol_permiso',
-                'dependencia_facultad', 'facultad', 'ual', 'laboratorista',
-                'monitor', 'coordinador', 'coordinador_facultad',
-                'laboratorista_ual', 'usuario_ual_rol_operativo',
-                'periodo_academico_historial', 'coordinador_facultad_alcance'
-            ) THEN 'core'
-            WHEN relation_row.relname LIKE 'encuentro_%' THEN 'encuentros'
-            WHEN relation_row.relname LIKE 'hoja_vida%'
-              OR relation_row.relname LIKE 'mantenimiento%' THEN 'hojas_vida'
-            WHEN relation_row.relname LIKE 'inventario%'
-              OR relation_row.relname LIKE 'arka_conciliacion_%'
-              OR relation_row.relname IN ('equipo', 'coordinador_ual_encargado', 'equipo_catalogo')
-                THEN 'inventarios'
-            WHEN relation_row.relname IN (
-                'curso', 'cursos', 'curso_laboratorio', 'equipo_especializado',
-                'solicitud_capacitacion', 'sesion_capacitacion',
-                'inscripcion_sesion_capacitacion', 'asistencia_capacitacion',
-                'certificacion_usuario'
-            ) THEN 'capacitacion'
-            WHEN relation_row.relname IN ('certificado_estudiante', 'certificado_docente')
-                THEN 'certificados'
-            WHEN relation_row.relname IN (
-                'multa', 'reclamacion_sancion', 'categoria_sancion',
-                'config_facultad_multas'
-            ) THEN 'sanciones'
-            WHEN relation_row.relname IN (
-                'solicitud_prestamo', 'cola_solicitud', 'entrega_equipo',
-                'incidencia', 'horario_equipo', 'parametrizacion',
-                'parametro_practica_facultad', 'esquema_practica_ual',
-                'asignatura', 'practica', 'asignatura_practica',
-                'facultad_modulo_acceso', 'reserva_practica',
-                'email_notification', 'sala', 'horario_sala',
-                'prestamo_ual_configuracion', 'prestamo_laboratorista_medalla',
-                'prestamo_activacion_laboratorio', 'festivo_colombia'
-            ) THEN 'prestamos'
-            WHEN relation_row.relname = 'log' THEN 'auditoria'
-        END;
-
-        IF target_schema IS NULL THEN
-            RAISE EXCEPTION 'No existe un dominio asignado para milab.%', relation_row.relname;
-        END IF;
-
-        IF to_regclass(format('%I.%I', target_schema, relation_row.relname)) IS NOT NULL THEN
-            RAISE EXCEPTION 'La relación %.% ya existe; no se moverá milab.% automáticamente.',
-                target_schema, relation_row.relname, relation_row.relname;
-        END IF;
-
-        IF relation_row.relkind IN ('r', 'p') THEN
-            EXECUTE format(
-                'ALTER TABLE milab.%I SET SCHEMA %I',
-                relation_row.relname,
-                target_schema
-            );
-        ELSIF relation_row.relkind = 'v' THEN
-            EXECUTE format(
-                'ALTER VIEW milab.%I SET SCHEMA %I',
-                relation_row.relname,
-                target_schema
-            );
-        ELSIF relation_row.relkind = 'f' THEN
-            EXECUTE format(
-                'ALTER FOREIGN TABLE milab.%I SET SCHEMA %I',
-                relation_row.relname,
-                target_schema
-            );
-        ELSE
-            EXECUTE format(
-                'ALTER MATERIALIZED VIEW milab.%I SET SCHEMA %I',
-                relation_row.relname,
-                target_schema
-            );
-        END IF;
-    END LOOP;
-
-    FOR grant_row IN
-        SELECT DISTINCT acl.grantee, acl.privilege_type, acl.is_grantable
-        FROM pg_namespace n
-        CROSS JOIN LATERAL aclexplode(COALESCE(n.nspacl, acldefault('n', n.nspowner))) acl
-        WHERE n.nspname = 'milab'
-          AND acl.privilege_type IN ('USAGE', 'CREATE')
-    LOOP
-        grantee_sql := CASE
-            WHEN grant_row.grantee = 0 THEN 'PUBLIC'
-            ELSE quote_ident(pg_get_userbyid(grant_row.grantee))
-        END;
-
-        FOREACH target_schema IN ARRAY ARRAY[
-            'core', 'inventarios', 'prestamos', 'capacitacion', 'certificados',
-            'encuentros', 'hojas_vida', 'sanciones', 'auditoria'
-        ] LOOP
-            EXECUTE format(
-                'GRANT %s ON SCHEMA %I TO %s%s',
-                grant_row.privilege_type,
-                target_schema,
-                grantee_sql,
-                CASE WHEN grant_row.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END
-            );
-        END LOOP;
-    END LOOP;
-END
-$$;
 
 -- Encuentros conserva las rutas antiguas y guarda en BYTEA las cargas nuevas.
 ALTER TABLE encuentro_evento
@@ -172,7 +26,7 @@ ALTER TABLE horario_sala
 ALTER TABLE horario_sala
     ADD COLUMN IF NOT EXISTS docente VARCHAR(255);
 
-CREATE TABLE IF NOT EXISTS prestamos.festivo_colombia (
+CREATE TABLE IF NOT EXISTS milab.festivo_colombia (
     fecha DATE PRIMARY KEY,
     nombre VARCHAR(150) NOT NULL,
     fuente VARCHAR(20) NOT NULL DEFAULT 'manual'
@@ -181,7 +35,7 @@ CREATE TABLE IF NOT EXISTS prestamos.festivo_colombia (
     fecha_modificacion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE IF NOT EXISTS core.periodo_academico_historial (
+CREATE TABLE IF NOT EXISTS milab.periodo_academico_historial (
     id BIGSERIAL PRIMARY KEY,
     codigo_periodo VARCHAR(100) NOT NULL,
     periodo_anterior VARCHAR(100),
@@ -198,7 +52,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_periodo_academico_historial_activo
     ON periodo_academico_historial (activo)
     WHERE activo = TRUE;
 
-CREATE TABLE IF NOT EXISTS inventarios.inventario_carga (
+CREATE TABLE IF NOT EXISTS milab.inventario_carga (
     id BIGSERIAL PRIMARY KEY,
     ual_id INT NOT NULL REFERENCES ual(ual_id) ON DELETE RESTRICT,
     tipo_inventario VARCHAR(30) NOT NULL
@@ -217,7 +71,7 @@ CREATE TABLE IF NOT EXISTS inventarios.inventario_carga (
     fecha_resolucion TIMESTAMPTZ
 );
 
-CREATE TABLE IF NOT EXISTS inventarios.coordinador_ual_encargado (
+CREATE TABLE IF NOT EXISTS milab.coordinador_ual_encargado (
     ual_id INT PRIMARY KEY REFERENCES ual(ual_id) ON DELETE RESTRICT,
     coordinador_documento VARCHAR(50) NOT NULL REFERENCES coordinador(documento) ON DELETE RESTRICT,
     inventario_carga_id BIGINT NOT NULL REFERENCES inventario_carga(id) ON DELETE RESTRICT,
@@ -228,19 +82,19 @@ DO $$
 BEGIN
     IF EXISTS (
         SELECT 1 FROM pg_attribute
-        WHERE attrelid = 'inventarios.coordinador_ual_encargado'::regclass
+        WHERE attrelid = 'milab.coordinador_ual_encargado'::regclass
           AND attname = 'carga_id'
           AND NOT attisdropped
     ) THEN
         IF EXISTS (
             SELECT 1 FROM pg_attribute
-            WHERE attrelid = 'inventarios.coordinador_ual_encargado'::regclass
+            WHERE attrelid = 'milab.coordinador_ual_encargado'::regclass
               AND attname = 'inventario_carga_id'
               AND NOT attisdropped
         ) THEN
             RAISE EXCEPTION 'coordinador_ual_encargado contiene carga_id e inventario_carga_id; revise los datos antes de continuar.';
         END IF;
-        ALTER TABLE inventarios.coordinador_ual_encargado
+        ALTER TABLE milab.coordinador_ual_encargado
             RENAME COLUMN carga_id TO inventario_carga_id;
     END IF;
 END
@@ -273,13 +127,13 @@ DO $$
 BEGIN
     IF EXISTS (
         SELECT 1 FROM pg_attribute
-        WHERE attrelid = 'inventarios.inventario'::regclass
+        WHERE attrelid = 'milab.inventario'::regclass
           AND attname = 'carga_id'
           AND NOT attisdropped
     ) THEN
         IF EXISTS (
             SELECT 1 FROM pg_attribute
-            WHERE attrelid = 'inventarios.inventario'::regclass
+            WHERE attrelid = 'milab.inventario'::regclass
               AND attname = 'inventario_carga_id'
               AND NOT attisdropped
         ) THEN
@@ -323,7 +177,7 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
         WHERE conname IN ('ck_inventario_tipo_inventario', 'ck_tipo_inventario_inventario')
-          AND conrelid = 'inventarios.inventario'::regclass
+          AND conrelid = 'milab.inventario'::regclass
     ) THEN
         ALTER TABLE inventario
             ADD CONSTRAINT ck_tipo_inventario_inventario
@@ -333,7 +187,7 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
         WHERE conname IN ('ck_inventario_estado_aprobacion', 'ck_estado_aprobacion_inventario')
-          AND conrelid = 'inventarios.inventario'::regclass
+          AND conrelid = 'milab.inventario'::regclass
     ) THEN
         ALTER TABLE inventario
             ADD CONSTRAINT ck_estado_aprobacion_inventario
@@ -343,7 +197,7 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
         WHERE conname IN ('ck_inventario_modo_control', 'ck_modo_control_inventario')
-          AND conrelid = 'inventarios.inventario'::regclass
+          AND conrelid = 'milab.inventario'::regclass
     ) THEN
         ALTER TABLE inventario
             ADD CONSTRAINT ck_modo_control_inventario
@@ -356,7 +210,7 @@ BEGIN
             'ck_inventario_requisitos_por_tipo',
             'ck_placa_nombre_bien_tipo_inventario_atributos_inventario'
         )
-          AND conrelid = 'inventarios.inventario'::regclass
+          AND conrelid = 'milab.inventario'::regclass
     ) THEN
         ALTER TABLE inventario
             ADD CONSTRAINT ck_placa_nombre_bien_tipo_inventario_atributos_inventario
@@ -385,7 +239,7 @@ BEGIN
             'ck_inventario_atributos_longitudes',
             'ck_tipo_inventario_atributos_inventario'
         )
-          AND conrelid = 'inventarios.inventario'::regclass
+          AND conrelid = 'milab.inventario'::regclass
     ) THEN
         ALTER TABLE inventario
             ADD CONSTRAINT ck_tipo_inventario_atributos_inventario
@@ -405,7 +259,7 @@ BEGIN
 END
 $$;
 
-CREATE TABLE IF NOT EXISTS inventarios.inventario_carga_fila (
+CREATE TABLE IF NOT EXISTS milab.inventario_carga_fila (
     id BIGSERIAL PRIMARY KEY,
     inventario_carga_id BIGINT NOT NULL REFERENCES inventario_carga(id) ON DELETE CASCADE,
     numero_fila INT NOT NULL CHECK (numero_fila > 0),
@@ -423,13 +277,13 @@ DO $$
 BEGIN
     IF EXISTS (
         SELECT 1 FROM pg_attribute
-        WHERE attrelid = 'inventarios.inventario_carga_fila'::regclass
+        WHERE attrelid = 'milab.inventario_carga_fila'::regclass
           AND attname = 'carga_id'
           AND NOT attisdropped
     ) THEN
         IF EXISTS (
             SELECT 1 FROM pg_attribute
-            WHERE attrelid = 'inventarios.inventario_carga_fila'::regclass
+            WHERE attrelid = 'milab.inventario_carga_fila'::regclass
               AND attname = 'inventario_carga_id'
               AND NOT attisdropped
         ) THEN
@@ -441,7 +295,7 @@ BEGIN
 END
 $$;
 
-CREATE TABLE IF NOT EXISTS inventarios.inventario_identificador (
+CREATE TABLE IF NOT EXISTS milab.inventario_identificador (
     id BIGSERIAL PRIMARY KEY,
     inventario_id INT NOT NULL REFERENCES inventario(id) ON DELETE CASCADE,
     ual_id INT NOT NULL REFERENCES ual(ual_id) ON DELETE RESTRICT,
@@ -482,7 +336,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_inventario_identificador_ual_id_valor_norm
     ON inventario_identificador(ual_id, valor_normalizado)
     WHERE activo = TRUE;
 
-CREATE TABLE IF NOT EXISTS inventarios.inventario_existencia (
+CREATE TABLE IF NOT EXISTS milab.inventario_existencia (
     id BIGSERIAL PRIMARY KEY,
     inventario_id INT NOT NULL REFERENCES inventario(id) ON DELETE CASCADE,
     grado VARCHAR(10) NOT NULL,
@@ -501,7 +355,7 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
         WHERE conname IN ('ck_inventario_existencia_unidad_no_vacia', 'ck_unidad_inventario_existencia')
-          AND conrelid = 'inventarios.inventario_existencia'::regclass
+          AND conrelid = 'milab.inventario_existencia'::regclass
     ) THEN
         ALTER TABLE inventario_existencia
             ADD CONSTRAINT ck_unidad_inventario_existencia
@@ -510,7 +364,7 @@ BEGIN
 END
 $$;
 
-CREATE TABLE IF NOT EXISTS inventarios.inventario_estado_laboratorio (
+CREATE TABLE IF NOT EXISTS milab.inventario_estado_laboratorio (
     ual_id INT NOT NULL REFERENCES ual(ual_id) ON DELETE CASCADE,
     tipo_inventario VARCHAR(30) NOT NULL
         CHECK (tipo_inventario IN ('equipo_arka', 'complementario', 'reactivo')),
@@ -528,13 +382,13 @@ DO $$
 BEGIN
     IF EXISTS (
         SELECT 1 FROM pg_attribute
-        WHERE attrelid = 'inventarios.inventario_estado_laboratorio'::regclass
+        WHERE attrelid = 'milab.inventario_estado_laboratorio'::regclass
           AND attname = 'carga_id'
           AND NOT attisdropped
     ) THEN
         IF EXISTS (
             SELECT 1 FROM pg_attribute
-            WHERE attrelid = 'inventarios.inventario_estado_laboratorio'::regclass
+            WHERE attrelid = 'milab.inventario_estado_laboratorio'::regclass
               AND attname = 'inventario_carga_id'
               AND NOT attisdropped
         ) THEN
@@ -555,7 +409,7 @@ ALTER TABLE inventario_estado_laboratorio
     ADD CONSTRAINT ck_estado_inventario_estado_laboratorio
     CHECK (estado IN ('pendiente', 'pendiente_aprobacion', 'devuelta', 'aprobado', 'rechazado'));
 
-CREATE TABLE IF NOT EXISTS inventarios.inventario_auditoria (
+CREATE TABLE IF NOT EXISTS milab.inventario_auditoria (
     id BIGSERIAL PRIMARY KEY,
     inventario_carga_id BIGINT REFERENCES inventario_carga(id) ON DELETE SET NULL,
     inventario_id INT REFERENCES inventario(id) ON DELETE SET NULL,
@@ -571,13 +425,13 @@ DO $$
 BEGIN
     IF EXISTS (
         SELECT 1 FROM pg_attribute
-        WHERE attrelid = 'inventarios.inventario_auditoria'::regclass
+        WHERE attrelid = 'milab.inventario_auditoria'::regclass
           AND attname = 'carga_id'
           AND NOT attisdropped
     ) THEN
         IF EXISTS (
             SELECT 1 FROM pg_attribute
-            WHERE attrelid = 'inventarios.inventario_auditoria'::regclass
+            WHERE attrelid = 'milab.inventario_auditoria'::regclass
               AND attname = 'inventario_carga_id'
               AND NOT attisdropped
         ) THEN
@@ -589,7 +443,7 @@ BEGIN
 END
 $$;
 
-DROP VIEW IF EXISTS inventarios.equipo_catalogo;
+DROP VIEW IF EXISTS milab.equipo_catalogo;
 
 ALTER TABLE inventario
     ALTER COLUMN nombre_bien TYPE VARCHAR(1000),
@@ -792,8 +646,8 @@ $$;
 
 DO $$
 DECLARE
-    course_table TEXT := 'capacitacion.curso';
-    legacy_course_table TEXT := 'capacitacion.cursos';
+    course_table TEXT := 'milab.curso';
+    legacy_course_table TEXT := 'milab.cursos';
 BEGIN
     IF to_regclass(course_table) IS NULL AND to_regclass(legacy_course_table) IS NULL THEN
         RAISE EXCEPTION 'No existe curso ni cursos; aplique primero la estructura de Certificacion.';
@@ -809,12 +663,12 @@ DO $$
 BEGIN
     IF EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'capacitacion.curso'::regclass
+        WHERE conrelid = 'milab.curso'::regclass
           AND conname = 'pk_cursos'
           AND contype = 'p'
     ) AND NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'capacitacion.curso'::regclass
+        WHERE conrelid = 'milab.curso'::regclass
           AND conname = 'pk_curso'
           AND contype = 'p'
     ) THEN
@@ -863,7 +717,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_inventario_aux
             ELSE COALESCE(NULLIF(atributos->>'codigoEquipo', ''), placa)
           END IS NOT NULL;
 
-CREATE OR REPLACE VIEW inventarios.equipo_catalogo AS
+CREATE OR REPLACE VIEW milab.equipo_catalogo AS
 SELECT
     e.id,
     CASE
@@ -913,7 +767,7 @@ BEGIN
             'ck_inventario_equipo_atributos_longitudes',
             'ck_tipo_inventario_atributos_inventario_aux_2'
         )
-          AND conrelid = 'inventarios.inventario'::regclass
+          AND conrelid = 'milab.inventario'::regclass
     ) THEN
         ALTER TABLE inventario
             ADD CONSTRAINT ck_tipo_inventario_atributos_inventario_aux_2
@@ -953,7 +807,7 @@ COMMENT ON VIEW equipo_catalogo IS
 COMMENT ON COLUMN inventario_identificador.etiqueta IS
     'Encabezado de Excel asociado a un identificador de nomenclatura adicional, cuando aplica.';
 
-CREATE TABLE IF NOT EXISTS inventarios.arka_conciliacion_corrida (
+CREATE TABLE IF NOT EXISTS milab.arka_conciliacion_corrida (
     id BIGSERIAL PRIMARY KEY,
     coordinador_documento VARCHAR(50) NOT NULL
         REFERENCES coordinador(documento) ON DELETE RESTRICT,
@@ -988,7 +842,7 @@ CREATE INDEX IF NOT EXISTS idx_arka_conciliacion_corrida_coordinador_documento_e
 CREATE INDEX IF NOT EXISTS idx_arka_conciliacion_corrida_estado_fecha_solicitud_id
     ON arka_conciliacion_corrida(estado, fecha_solicitud, id);
 
-CREATE TABLE IF NOT EXISTS inventarios.arka_conciliacion_ual (
+CREATE TABLE IF NOT EXISTS milab.arka_conciliacion_ual (
     arka_conciliacion_corrida_id BIGINT NOT NULL
         REFERENCES arka_conciliacion_corrida(id) ON DELETE CASCADE,
     ual_id INT NOT NULL REFERENCES ual(ual_id) ON DELETE RESTRICT,
@@ -1002,13 +856,13 @@ DO $$
 BEGIN
     IF EXISTS (
         SELECT 1 FROM pg_attribute
-        WHERE attrelid = 'inventarios.arka_conciliacion_ual'::regclass
+        WHERE attrelid = 'milab.arka_conciliacion_ual'::regclass
           AND attname = 'corrida_id'
           AND NOT attisdropped
     ) THEN
         IF EXISTS (
             SELECT 1 FROM pg_attribute
-            WHERE attrelid = 'inventarios.arka_conciliacion_ual'::regclass
+            WHERE attrelid = 'milab.arka_conciliacion_ual'::regclass
               AND attname = 'arka_conciliacion_corrida_id'
               AND NOT attisdropped
         ) THEN
@@ -1020,7 +874,7 @@ BEGIN
 END
 $$;
 
-CREATE TABLE IF NOT EXISTS inventarios.arka_conciliacion_detalle (
+CREATE TABLE IF NOT EXISTS milab.arka_conciliacion_detalle (
     id BIGSERIAL PRIMARY KEY,
     arka_conciliacion_corrida_id BIGINT NOT NULL
         REFERENCES arka_conciliacion_corrida(id) ON DELETE CASCADE,
@@ -1050,13 +904,13 @@ DO $$
 BEGIN
     IF EXISTS (
         SELECT 1 FROM pg_attribute
-        WHERE attrelid = 'inventarios.arka_conciliacion_detalle'::regclass
+        WHERE attrelid = 'milab.arka_conciliacion_detalle'::regclass
           AND attname = 'corrida_id'
           AND NOT attisdropped
     ) THEN
         IF EXISTS (
             SELECT 1 FROM pg_attribute
-            WHERE attrelid = 'inventarios.arka_conciliacion_detalle'::regclass
+            WHERE attrelid = 'milab.arka_conciliacion_detalle'::regclass
               AND attname = 'arka_conciliacion_corrida_id'
               AND NOT attisdropped
         ) THEN
@@ -1074,7 +928,7 @@ CREATE INDEX IF NOT EXISTS idx_arka_conciliacion_detalle_arka_conciliacion_corri
     ON arka_conciliacion_detalle(arka_conciliacion_corrida_id, estado)
     WHERE estado <> 'coincide';
 
-CREATE TABLE IF NOT EXISTS inventarios.arka_conciliacion_alerta (
+CREATE TABLE IF NOT EXISTS milab.arka_conciliacion_alerta (
     id BIGSERIAL PRIMARY KEY,
     coordinador_documento VARCHAR(50) NOT NULL
         REFERENCES coordinador(documento) ON DELETE RESTRICT,
@@ -1097,13 +951,13 @@ DO $$
 BEGIN
     IF EXISTS (
         SELECT 1 FROM pg_attribute
-        WHERE attrelid = 'inventarios.arka_conciliacion_alerta'::regclass
+        WHERE attrelid = 'milab.arka_conciliacion_alerta'::regclass
           AND attname = 'corrida_id'
           AND NOT attisdropped
     ) THEN
         IF EXISTS (
             SELECT 1 FROM pg_attribute
-            WHERE attrelid = 'inventarios.arka_conciliacion_alerta'::regclass
+            WHERE attrelid = 'milab.arka_conciliacion_alerta'::regclass
               AND attname = 'arka_conciliacion_corrida_id'
               AND NOT attisdropped
         ) THEN
@@ -1115,7 +969,7 @@ BEGIN
 END
 $$;
 
-CREATE TABLE IF NOT EXISTS prestamos.prestamo_ual_configuracion (
+CREATE TABLE IF NOT EXISTS milab.prestamo_ual_configuracion (
     ual_id INT NOT NULL,
     tiene_bancos BOOLEAN NOT NULL DEFAULT FALSE,
     cantidad_bancos INT NOT NULL DEFAULT 0,
@@ -1238,7 +1092,7 @@ BEGIN
     END IF;
 END $$;
 
-CREATE TABLE IF NOT EXISTS prestamos.prestamo_laboratorista_medalla (
+CREATE TABLE IF NOT EXISTS milab.prestamo_laboratorista_medalla (
     usuario_id BIGINT NOT NULL REFERENCES usuario(id) ON DELETE CASCADE,
     ual_id INT NOT NULL REFERENCES ual(ual_id) ON DELETE CASCADE,
     fecha_obtencion TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -1458,14 +1312,14 @@ BEGIN
     SELECT attnum
     INTO codigo_attnum
     FROM pg_attribute
-    WHERE attrelid = 'capacitacion.curso'::regclass
+    WHERE attrelid = 'milab.curso'::regclass
       AND attname = 'codigo_curso'
       AND NOT attisdropped;
 
     SELECT conname
     INTO unique_constraint_name
     FROM pg_constraint
-    WHERE conrelid = 'capacitacion.curso'::regclass
+    WHERE conrelid = 'milab.curso'::regclass
       AND contype = 'u'
       AND conkey = ARRAY[codigo_attnum]::SMALLINT[]
     LIMIT 1;
@@ -1491,7 +1345,7 @@ BEGIN
     SELECT attnum
     INTO id_attnum
     FROM pg_attribute
-    WHERE attrelid = 'capacitacion.curso'::regclass
+    WHERE attrelid = 'milab.curso'::regclass
       AND attname = 'id'
       AND NOT attisdropped;
 
@@ -1502,7 +1356,7 @@ BEGIN
     IF NOT EXISTS (
         SELECT 1
         FROM pg_constraint
-        WHERE conrelid = 'capacitacion.curso'::regclass
+        WHERE conrelid = 'milab.curso'::regclass
           AND contype = 'p'
           AND conkey = ARRAY[id_attnum]::SMALLINT[]
     ) THEN
@@ -1510,11 +1364,11 @@ BEGIN
             SELECT conrelid, conname
             FROM pg_constraint
             WHERE contype = 'f'
-              AND confrelid = 'capacitacion.curso'::regclass
+              AND confrelid = 'milab.curso'::regclass
               AND conrelid IN (
-                  'capacitacion.curso_laboratorio'::regclass,
-                  'capacitacion.equipo_especializado'::regclass,
-                  'capacitacion.solicitud_capacitacion'::regclass
+                  'milab.curso_laboratorio'::regclass,
+                  'milab.equipo_especializado'::regclass,
+                  'milab.solicitud_capacitacion'::regclass
               )
         LOOP
             EXECUTE format(
@@ -1527,7 +1381,7 @@ BEGIN
         SELECT conname
         INTO primary_key_name
         FROM pg_constraint
-        WHERE conrelid = 'capacitacion.curso'::regclass
+        WHERE conrelid = 'milab.curso'::regclass
           AND contype = 'p';
 
         IF primary_key_name IS NOT NULL THEN
@@ -1548,11 +1402,11 @@ BEGIN
         SELECT conrelid, conname
         FROM pg_constraint
         WHERE contype = 'f'
-          AND confrelid = 'capacitacion.curso'::regclass
+          AND confrelid = 'milab.curso'::regclass
           AND conrelid IN (
-              'capacitacion.curso_laboratorio'::regclass,
-              'capacitacion.equipo_especializado'::regclass,
-              'capacitacion.solicitud_capacitacion'::regclass
+              'milab.curso_laboratorio'::regclass,
+              'milab.equipo_especializado'::regclass,
+              'milab.solicitud_capacitacion'::regclass
           )
     LOOP
         EXECUTE format(
@@ -1570,7 +1424,7 @@ DECLARE
 BEGIN
     IF EXISTS (
         SELECT 1 FROM pg_attribute
-        WHERE attrelid = 'capacitacion.curso_laboratorio'::regclass
+        WHERE attrelid = 'milab.curso_laboratorio'::regclass
           AND attname = 'codigo_curso'
           AND NOT attisdropped
     ) THEN
@@ -1597,7 +1451,7 @@ BEGIN
         FOR primary_key_name IN
             SELECT conname
             FROM pg_constraint
-            WHERE conrelid = 'capacitacion.curso_laboratorio'::regclass
+            WHERE conrelid = 'milab.curso_laboratorio'::regclass
               AND contype = 'p'
         LOOP
             EXECUTE format(
@@ -1615,7 +1469,7 @@ BEGIN
 
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'capacitacion.curso_laboratorio'::regclass
+        WHERE conrelid = 'milab.curso_laboratorio'::regclass
           AND conname = 'pk_curso_laboratorio'
           AND contype = 'p'
     ) THEN
@@ -1624,7 +1478,7 @@ BEGIN
     END IF;
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'capacitacion.curso_laboratorio'::regclass
+        WHERE conrelid = 'milab.curso_laboratorio'::regclass
           AND conname = 'fk_curso_laboratorio_curso'
     ) THEN
         ALTER TABLE curso_laboratorio
@@ -1633,7 +1487,7 @@ BEGIN
     END IF;
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'capacitacion.curso_laboratorio'::regclass
+        WHERE conrelid = 'milab.curso_laboratorio'::regclass
           AND conname = 'fk_curso_laboratorio_ual'
     ) THEN
         ALTER TABLE curso_laboratorio
@@ -1654,7 +1508,7 @@ DECLARE
 BEGIN
     IF EXISTS (
         SELECT 1 FROM pg_attribute
-        WHERE attrelid = 'capacitacion.equipo_especializado'::regclass
+        WHERE attrelid = 'milab.equipo_especializado'::regclass
           AND attname = 'codigo_curso'
           AND NOT attisdropped
     ) THEN
@@ -1681,7 +1535,7 @@ BEGIN
         FOR primary_key_name IN
             SELECT conname
             FROM pg_constraint
-            WHERE conrelid = 'capacitacion.equipo_especializado'::regclass
+            WHERE conrelid = 'milab.equipo_especializado'::regclass
               AND contype = 'p'
         LOOP
             EXECUTE format(
@@ -1699,7 +1553,7 @@ BEGIN
 
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'capacitacion.equipo_especializado'::regclass
+        WHERE conrelid = 'milab.equipo_especializado'::regclass
           AND conname = 'pk_equipo_especializado'
           AND contype = 'p'
     ) THEN
@@ -1708,7 +1562,7 @@ BEGIN
     END IF;
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'capacitacion.equipo_especializado'::regclass
+        WHERE conrelid = 'milab.equipo_especializado'::regclass
           AND conname = 'fk_equipo_especializado_curso'
     ) THEN
         ALTER TABLE equipo_especializado
@@ -1717,7 +1571,7 @@ BEGIN
     END IF;
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'capacitacion.equipo_especializado'::regclass
+        WHERE conrelid = 'milab.equipo_especializado'::regclass
           AND conname = 'fk_equipo_especializado_equipo'
     ) THEN
         ALTER TABLE equipo_especializado
@@ -1743,7 +1597,7 @@ BEGIN
     SELECT attnum
     INTO codigo_attnum
     FROM pg_attribute
-    WHERE attrelid = 'capacitacion.solicitud_capacitacion'::regclass
+    WHERE attrelid = 'milab.solicitud_capacitacion'::regclass
       AND attname = 'codigo_curso'
       AND NOT attisdropped;
 
@@ -1768,9 +1622,9 @@ BEGIN
     FOR foreign_key_name IN
         SELECT conname
         FROM pg_constraint
-        WHERE conrelid = 'capacitacion.solicitud_capacitacion'::regclass
+        WHERE conrelid = 'milab.solicitud_capacitacion'::regclass
           AND contype = 'f'
-          AND confrelid = 'capacitacion.curso'::regclass
+          AND confrelid = 'milab.curso'::regclass
           AND conkey = ARRAY[codigo_attnum]::SMALLINT[]
     LOOP
         EXECUTE format(
@@ -1781,7 +1635,7 @@ BEGIN
 
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
-        WHERE conrelid = 'capacitacion.solicitud_capacitacion'::regclass
+        WHERE conrelid = 'milab.solicitud_capacitacion'::regclass
           AND conname = 'fk_solicitud_capacitacion_curso'
           AND contype = 'f'
     ) THEN
@@ -1826,10 +1680,7 @@ WITH raw AS (
     JOIN pg_class table_row ON table_row.oid = constraint_row.conrelid
     JOIN pg_namespace schema_row ON schema_row.oid = table_row.relnamespace
     LEFT JOIN pg_class referenced_table ON referenced_table.oid = constraint_row.confrelid
-    WHERE schema_row.nspname IN (
-        'core', 'inventarios', 'prestamos', 'capacitacion', 'certificados',
-        'encuentros', 'hojas_vida', 'sanciones', 'auditoria'
-    )
+    WHERE schema_row.nspname = 'milab'
       AND constraint_row.contype IN ('p', 'f', 'u', 'c')
 ),
 named AS (
@@ -1913,10 +1764,7 @@ WITH raw AS (
     JOIN pg_class table_row ON table_row.oid = index_row.indrelid
     JOIN pg_class index_relation ON index_relation.oid = index_row.indexrelid
     JOIN pg_namespace schema_row ON schema_row.oid = table_row.relnamespace
-    WHERE schema_row.nspname IN (
-        'core', 'inventarios', 'prestamos', 'capacitacion', 'certificados',
-        'encuentros', 'hojas_vida', 'sanciones', 'auditoria'
-    )
+    WHERE schema_row.nspname = 'milab'
       AND NOT EXISTS (
           SELECT 1
           FROM pg_constraint constraint_row
@@ -2157,7 +2005,5 @@ BEGIN
     END LOOP;
 END
 $$;
-
-DROP SCHEMA IF EXISTS milab RESTRICT;
 
 COMMIT;

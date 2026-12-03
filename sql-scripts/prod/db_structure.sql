@@ -1,16 +1,7 @@
 
-CREATE SCHEMA IF NOT EXISTS core;
-CREATE SCHEMA IF NOT EXISTS inventarios;
-CREATE SCHEMA IF NOT EXISTS prestamos;
-CREATE SCHEMA IF NOT EXISTS capacitacion;
-CREATE SCHEMA IF NOT EXISTS certificados;
-CREATE SCHEMA IF NOT EXISTS encuentros;
-CREATE SCHEMA IF NOT EXISTS hojas_vida;
-CREATE SCHEMA IF NOT EXISTS sanciones;
-CREATE SCHEMA IF NOT EXISTS auditoria;
 CREATE SCHEMA IF NOT EXISTS milab;
 
-SET search_path TO core, inventarios, prestamos, capacitacion, certificados, encuentros, hojas_vida, sanciones, auditoria, milab;
+SET search_path TO milab;
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
@@ -18,7 +9,7 @@ SET TIME ZONE 'America/Bogota';
 
 BEGIN;
 
-CREATE TABLE core.usuario (
+CREATE TABLE milab.usuario (
     id BIGSERIAL PRIMARY KEY,
     correo CHARACTER VARYING(255) NOT NULL UNIQUE,
     documento CHARACTER VARYING(50) NOT NULL UNIQUE,
@@ -31,7 +22,7 @@ CREATE TABLE core.usuario (
     fecha_modificacion TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE core.rol (
+CREATE TABLE milab.rol (
     id SERIAL PRIMARY KEY,
     nombre CHARACTER VARYING(40) NOT NULL UNIQUE,
     activo BOOLEAN NOT NULL DEFAULT TRUE,
@@ -39,7 +30,7 @@ CREATE TABLE core.rol (
     fecha_modificacion TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE core.usuario_rol (
+CREATE TABLE milab.usuario_rol (
     usuario_id BIGINT NOT NULL REFERENCES usuario(id) ON DELETE CASCADE,
     rol_id INT NOT NULL REFERENCES rol(id) ON DELETE CASCADE,
     activo BOOLEAN NOT NULL DEFAULT TRUE,
@@ -49,7 +40,7 @@ CREATE TABLE core.usuario_rol (
     PRIMARY KEY (usuario_id, rol_id)
 );
 
-CREATE TABLE core.perfil_estudiante (
+CREATE TABLE milab.perfil_estudiante (
     usuario_id BIGINT PRIMARY KEY REFERENCES usuario(id) ON DELETE CASCADE,
     documento CHARACTER VARYING(50) NOT NULL,
     nombre CHARACTER VARYING(500),
@@ -61,7 +52,7 @@ CREATE TABLE core.perfil_estudiante (
     fecha_modificacion TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE core.perfil_docente (
+CREATE TABLE milab.perfil_docente (
     usuario_id BIGINT PRIMARY KEY REFERENCES usuario(id) ON DELETE CASCADE,
     documento CHARACTER VARYING(50) NOT NULL,
     nombre CHARACTER VARYING(500),
@@ -71,7 +62,7 @@ CREATE TABLE core.perfil_docente (
     fecha_modificacion TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE core.menu_item (
+CREATE TABLE milab.menu_item (
     id SERIAL PRIMARY KEY,
     parent_id INT REFERENCES menu_item(id) ON DELETE CASCADE,
     section CHARACTER VARYING(20) NOT NULL,
@@ -90,7 +81,7 @@ CREATE UNIQUE INDEX idx_menu_item_unique
 CREATE INDEX idx_menu_item_parent ON menu_item(parent_id);
 CREATE INDEX idx_menu_item_section ON menu_item(section);
 
-CREATE TABLE core.rol_permiso (
+CREATE TABLE milab.rol_permiso (
     rol_id INT NOT NULL REFERENCES rol(id) ON DELETE CASCADE,
     menu_item_id INT NOT NULL REFERENCES menu_item(id) ON DELETE CASCADE,
     can_view BOOLEAN NOT NULL DEFAULT TRUE,
@@ -101,7 +92,7 @@ CREATE TABLE core.rol_permiso (
     PRIMARY KEY (rol_id, menu_item_id)
 );
 
-CREATE TABLE certificados.certificado_estudiante (
+CREATE TABLE milab.certificado_estudiante (
     id SERIAL PRIMARY KEY,
     usuario_id BIGINT NOT NULL REFERENCES usuario(id) ON DELETE RESTRICT,
     fecha_creacion TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -115,7 +106,7 @@ CREATE TABLE certificados.certificado_estudiante (
     fecha_modificacion TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE certificados.certificado_docente (
+CREATE TABLE milab.certificado_docente (
     id SERIAL PRIMARY KEY,
     usuario_id BIGINT NOT NULL REFERENCES usuario(id) ON DELETE RESTRICT,
     fecha_creacion TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
@@ -130,7 +121,7 @@ CREATE TABLE certificados.certificado_docente (
 );
 
 -- Facultades (padre_id NULL) y dependencias (padre_id = facultad).
-CREATE TABLE core.dependencia_facultad (
+CREATE TABLE milab.dependencia_facultad (
     dependencia_facultad_id SERIAL PRIMARY KEY,
     nombre CHARACTER VARYING(255) NOT NULL,
     padre_id INTEGER,
@@ -145,7 +136,7 @@ CREATE TABLE core.dependencia_facultad (
 
 CREATE INDEX idx_dependencia_facultad_padre_id ON dependencia_facultad(padre_id);
 
-CREATE OR REPLACE FUNCTION core.validar_jerarquia_dependencia_facultad()
+CREATE OR REPLACE FUNCTION milab.validar_jerarquia_dependencia_facultad()
 RETURNS TRIGGER AS $$
 DECLARE
     padre_del_padre INTEGER;
@@ -155,7 +146,7 @@ BEGIN
     END IF;
 
     SELECT padre_id INTO padre_del_padre
-    FROM core.dependencia_facultad
+    FROM milab.dependencia_facultad
     WHERE dependencia_facultad_id = NEW.padre_id
     FOR SHARE;
 
@@ -165,7 +156,7 @@ BEGIN
     END IF;
 
     IF EXISTS (
-        SELECT 1 FROM core.dependencia_facultad
+        SELECT 1 FROM milab.dependencia_facultad
         WHERE padre_id = NEW.dependencia_facultad_id
     ) THEN
         RAISE EXCEPTION 'La facultad % tiene dependencias y no puede asignarse a otra facultad', NEW.dependencia_facultad_id
@@ -177,11 +168,11 @@ END;
 $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER trg_validar_jerarquia_dependencia_facultad
-BEFORE INSERT OR UPDATE OF padre_id ON core.dependencia_facultad
+BEFORE INSERT OR UPDATE OF padre_id ON milab.dependencia_facultad
 FOR EACH ROW
-EXECUTE FUNCTION core.validar_jerarquia_dependencia_facultad();
+EXECUTE FUNCTION milab.validar_jerarquia_dependencia_facultad();
 
-CREATE TABLE core.ual (
+CREATE TABLE milab.ual (
     ual_id SERIAL PRIMARY KEY,
     nombre CHARACTER VARYING(255) NOT NULL,
     codigo_abreviacion CHARACTER VARYING(30),
@@ -198,7 +189,7 @@ CREATE TABLE core.ual (
     )
 );
 
-CREATE TABLE core.laboratorista (
+CREATE TABLE milab.laboratorista (
     documento CHARACTER VARYING(50) PRIMARY KEY,
     nombre CHARACTER VARYING(100) NOT NULL,
     n_usuario CHARACTER VARYING(50) UNIQUE,
@@ -210,7 +201,7 @@ CREATE TABLE core.laboratorista (
     fecha_modificacion TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE core.monitor (
+CREATE TABLE milab.monitor (
     documento CHARACTER VARYING(50) PRIMARY KEY,
     nombre CHARACTER VARYING(255) NOT NULL,
     correo CHARACTER VARYING(255) UNIQUE NOT NULL,
@@ -225,7 +216,7 @@ CREATE TABLE core.monitor (
     fecha_modificacion TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE core.coordinador (
+CREATE TABLE milab.coordinador (
     documento CHARACTER VARYING(50) PRIMARY KEY,
     nombre CHARACTER VARYING(255) NOT NULL,
     correo CHARACTER VARYING(255) UNIQUE,
@@ -238,7 +229,7 @@ CREATE TABLE core.coordinador (
     fecha_modificacion TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE core.coordinador_facultad (
+CREATE TABLE milab.coordinador_facultad (
     coordinador_documento_id CHARACTER VARYING(50) NOT NULL,
     facultad_id INT NOT NULL,
     activo BOOLEAN NOT NULL DEFAULT TRUE,
@@ -269,7 +260,7 @@ SELECT cf.coordinador_documento_id,
 FROM coordinador_facultad cf
 JOIN dependencia_facultad d ON d.padre_id = cf.facultad_id;
 
-CREATE TABLE core.laboratorista_ual (
+CREATE TABLE milab.laboratorista_ual (
     laboratorista_documento_id CHARACTER VARYING(50) NOT NULL,
     ual_id INT NOT NULL,
     activo BOOLEAN NOT NULL DEFAULT TRUE,
@@ -282,7 +273,7 @@ CREATE TABLE core.laboratorista_ual (
         REFERENCES ual(ual_id) ON DELETE RESTRICT
 );
 
-CREATE TABLE core.usuario_ual_rol_operativo (
+CREATE TABLE milab.usuario_ual_rol_operativo (
     id SERIAL PRIMARY KEY,
     usuario_id BIGINT NOT NULL REFERENCES usuario(id) ON DELETE CASCADE,
     rol_id INT NOT NULL REFERENCES rol(id) ON DELETE CASCADE,
@@ -294,7 +285,7 @@ CREATE TABLE core.usuario_ual_rol_operativo (
     CONSTRAINT uq_usuario_ual_rol_operativo UNIQUE (usuario_id, rol_id, ual_id)
 );
 
-CREATE TABLE sanciones.categoria_sancion (
+CREATE TABLE milab.categoria_sancion (
     id SERIAL PRIMARY KEY,
     nombre VARCHAR(150) NOT NULL CHECK (char_length(btrim(nombre)) BETWEEN 2 AND 150),
     descripcion VARCHAR(500) NOT NULL CHECK (char_length(btrim(descripcion)) BETWEEN 2 AND 500),
@@ -308,7 +299,7 @@ CREATE UNIQUE INDEX categoria_sancion_nombre_unique
 CREATE UNIQUE INDEX categoria_sancion_descripcion_unique
     ON categoria_sancion (lower(btrim(descripcion)));
 
-CREATE TABLE sanciones.multa (
+CREATE TABLE milab.multa (
     id SERIAL PRIMARY KEY,
     cat_multa CHARACTER VARYING(100),
     laboratorista_documento_id CHARACTER VARYING(50) NOT NULL REFERENCES laboratorista(documento) ON DELETE RESTRICT,
@@ -326,7 +317,7 @@ CREATE TABLE sanciones.multa (
     fecha_modificacion TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE sanciones.reclamacion_sancion (
+CREATE TABLE milab.reclamacion_sancion (
     id SERIAL PRIMARY KEY,
     multa_id INTEGER NOT NULL UNIQUE REFERENCES multa(id) ON DELETE RESTRICT,
     responsable_documento_id VARCHAR(50) NOT NULL REFERENCES laboratorista(documento) ON DELETE RESTRICT,
@@ -348,11 +339,11 @@ CREATE TABLE sanciones.reclamacion_sancion (
 CREATE INDEX idx_reclamacion_sancion_pendiente
     ON reclamacion_sancion (responsable_documento_id, fecha_creacion)
     WHERE fecha_respuesta IS NULL;
-COMMENT ON COLUMN sanciones.reclamacion_sancion.multa_id IS 'Referencia a sanciones.multa.id';
-COMMENT ON COLUMN sanciones.reclamacion_sancion.responsable_documento_id IS 'Referencia a core.laboratorista.documento';
-COMMENT ON COLUMN sanciones.reclamacion_sancion.respondido_por_id IS 'Referencia a core.laboratorista.documento';
+COMMENT ON COLUMN milab.reclamacion_sancion.multa_id IS 'Referencia a milab.multa.id';
+COMMENT ON COLUMN milab.reclamacion_sancion.responsable_documento_id IS 'Referencia a milab.laboratorista.documento';
+COMMENT ON COLUMN milab.reclamacion_sancion.respondido_por_id IS 'Referencia a milab.laboratorista.documento';
 
-CREATE TABLE auditoria.log (
+CREATE TABLE milab.log (
     id SERIAL PRIMARY KEY,
     nombre CHARACTER VARYING(500),
     documento NUMERIC(16,0),
@@ -380,35 +371,35 @@ CREATE INDEX idx_multa_usuario_sancionado_id ON multa(usuario_sancionado_id);
 CREATE INDEX idx_multa_laboratorista_documento_id ON multa(laboratorista_documento_id);
 CREATE INDEX idx_multa_ual_id ON multa(ual_id);
 
-COMMENT ON COLUMN core.usuario_rol.usuario_id IS 'Referencia a core.usuario.id';
-COMMENT ON COLUMN core.usuario_rol.rol_id IS 'Referencia a core.rol.id';
-COMMENT ON COLUMN core.perfil_estudiante.usuario_id IS 'Referencia a core.usuario.id';
-COMMENT ON COLUMN core.perfil_docente.usuario_id IS 'Referencia a core.usuario.id';
-COMMENT ON COLUMN core.menu_item.parent_id IS 'Referencia a core.menu_item.id';
-COMMENT ON COLUMN core.rol_permiso.rol_id IS 'Referencia a core.rol.id';
-COMMENT ON COLUMN core.rol_permiso.menu_item_id IS 'Referencia a core.menu_item.id';
-COMMENT ON COLUMN certificados.certificado_estudiante.usuario_id IS 'Referencia a core.usuario.id';
-COMMENT ON COLUMN certificados.certificado_docente.usuario_id IS 'Referencia a core.usuario.id';
-COMMENT ON COLUMN core.dependencia_facultad.padre_id IS 'Referencia a core.dependencia_facultad.dependencia_facultad_id (facultad padre; NULL = facultad)';
-COMMENT ON COLUMN core.ual.facultad_id IS 'Referencia a core.dependencia_facultad.dependencia_facultad_id';
-COMMENT ON COLUMN core.ual.codigo_abreviacion IS 'Código abreviado opcional de la UAL';
-COMMENT ON COLUMN core.ual.descripcion IS 'Descripción opcional de la UAL para contexto operativo';
-COMMENT ON COLUMN core.ual.sal_ocupantes IS 'Capacidad u ocupantes reportados del espacio UAL';
-COMMENT ON COLUMN core.ual.sal_id_espacio IS 'Identificador de espacio (SAL_ID_ESPACIO) proveniente de fuente externa';
-COMMENT ON COLUMN core.laboratorista.usuario_id IS 'Referencia a core.usuario.id';
-COMMENT ON COLUMN core.monitor.usuario_id IS 'Referencia a core.usuario.id';
-COMMENT ON COLUMN core.coordinador.usuario_id IS 'Referencia a core.usuario.id';
-COMMENT ON COLUMN core.coordinador_facultad.coordinador_documento_id IS 'Referencia a core.coordinador.documento';
-COMMENT ON COLUMN core.coordinador_facultad.facultad_id IS 'Referencia a core.dependencia_facultad.dependencia_facultad_id';
-COMMENT ON COLUMN core.laboratorista_ual.laboratorista_documento_id IS 'Referencia a core.laboratorista.documento';
-COMMENT ON COLUMN core.laboratorista_ual.ual_id IS 'Referencia a core.ual.ual_id';
-COMMENT ON COLUMN core.usuario_ual_rol_operativo.usuario_id IS 'Referencia a core.usuario.id';
-COMMENT ON COLUMN core.usuario_ual_rol_operativo.rol_id IS 'Referencia a core.rol.id';
-COMMENT ON COLUMN core.usuario_ual_rol_operativo.ual_id IS 'Referencia a core.ual.ual_id';
-COMMENT ON COLUMN core.usuario_ual_rol_operativo.creado_por_id IS 'Referencia a core.usuario.id';
-COMMENT ON COLUMN sanciones.multa.laboratorista_documento_id IS 'Referencia a core.laboratorista.documento';
-COMMENT ON COLUMN sanciones.multa.usuario_sancionado_id IS 'Referencia a core.usuario.id';
-COMMENT ON COLUMN sanciones.multa.ual_id IS 'Referencia a core.ual.ual_id';
+COMMENT ON COLUMN milab.usuario_rol.usuario_id IS 'Referencia a milab.usuario.id';
+COMMENT ON COLUMN milab.usuario_rol.rol_id IS 'Referencia a milab.rol.id';
+COMMENT ON COLUMN milab.perfil_estudiante.usuario_id IS 'Referencia a milab.usuario.id';
+COMMENT ON COLUMN milab.perfil_docente.usuario_id IS 'Referencia a milab.usuario.id';
+COMMENT ON COLUMN milab.menu_item.parent_id IS 'Referencia a milab.menu_item.id';
+COMMENT ON COLUMN milab.rol_permiso.rol_id IS 'Referencia a milab.rol.id';
+COMMENT ON COLUMN milab.rol_permiso.menu_item_id IS 'Referencia a milab.menu_item.id';
+COMMENT ON COLUMN milab.certificado_estudiante.usuario_id IS 'Referencia a milab.usuario.id';
+COMMENT ON COLUMN milab.certificado_docente.usuario_id IS 'Referencia a milab.usuario.id';
+COMMENT ON COLUMN milab.dependencia_facultad.padre_id IS 'Referencia a milab.dependencia_facultad.dependencia_facultad_id (facultad padre; NULL = facultad)';
+COMMENT ON COLUMN milab.ual.facultad_id IS 'Referencia a milab.dependencia_facultad.dependencia_facultad_id';
+COMMENT ON COLUMN milab.ual.codigo_abreviacion IS 'Código abreviado opcional de la UAL';
+COMMENT ON COLUMN milab.ual.descripcion IS 'Descripción opcional de la UAL para contexto operativo';
+COMMENT ON COLUMN milab.ual.sal_ocupantes IS 'Capacidad u ocupantes reportados del espacio UAL';
+COMMENT ON COLUMN milab.ual.sal_id_espacio IS 'Identificador de espacio (SAL_ID_ESPACIO) proveniente de fuente externa';
+COMMENT ON COLUMN milab.laboratorista.usuario_id IS 'Referencia a milab.usuario.id';
+COMMENT ON COLUMN milab.monitor.usuario_id IS 'Referencia a milab.usuario.id';
+COMMENT ON COLUMN milab.coordinador.usuario_id IS 'Referencia a milab.usuario.id';
+COMMENT ON COLUMN milab.coordinador_facultad.coordinador_documento_id IS 'Referencia a milab.coordinador.documento';
+COMMENT ON COLUMN milab.coordinador_facultad.facultad_id IS 'Referencia a milab.dependencia_facultad.dependencia_facultad_id';
+COMMENT ON COLUMN milab.laboratorista_ual.laboratorista_documento_id IS 'Referencia a milab.laboratorista.documento';
+COMMENT ON COLUMN milab.laboratorista_ual.ual_id IS 'Referencia a milab.ual.ual_id';
+COMMENT ON COLUMN milab.usuario_ual_rol_operativo.usuario_id IS 'Referencia a milab.usuario.id';
+COMMENT ON COLUMN milab.usuario_ual_rol_operativo.rol_id IS 'Referencia a milab.rol.id';
+COMMENT ON COLUMN milab.usuario_ual_rol_operativo.ual_id IS 'Referencia a milab.ual.ual_id';
+COMMENT ON COLUMN milab.usuario_ual_rol_operativo.creado_por_id IS 'Referencia a milab.usuario.id';
+COMMENT ON COLUMN milab.multa.laboratorista_documento_id IS 'Referencia a milab.laboratorista.documento';
+COMMENT ON COLUMN milab.multa.usuario_sancionado_id IS 'Referencia a milab.usuario.id';
+COMMENT ON COLUMN milab.multa.ual_id IS 'Referencia a milab.ual.ual_id';
 
 ALTER TABLE multa
 ALTER COLUMN tipo_sancion TYPE CHARACTER VARYING(500);
@@ -416,7 +407,7 @@ ALTER COLUMN tipo_sancion TYPE CHARACTER VARYING(500);
 ALTER TABLE multa
 ALTER COLUMN cat_multa TYPE CHARACTER VARYING(500);
 
-CREATE TABLE IF NOT EXISTS sanciones.config_facultad_multas (
+CREATE TABLE IF NOT EXISTS milab.config_facultad_multas (
     facultad_id INTEGER NOT NULL PRIMARY KEY,
     permite_crear_multas_activas_directas BOOLEAN NOT NULL DEFAULT FALSE,
     permite_saldar_multas_directas BOOLEAN NOT NULL DEFAULT FALSE,
@@ -424,13 +415,16 @@ CREATE TABLE IF NOT EXISTS sanciones.config_facultad_multas (
     documento_ultimo_autorizador TEXT,
     accion_ultima TEXT DEFAULT 'inicial',
     CONSTRAINT config_facultad_multas_facultad_fk
-        FOREIGN KEY (facultad_id) REFERENCES core.dependencia_facultad(dependencia_facultad_id)
+        FOREIGN KEY (facultad_id) REFERENCES milab.dependencia_facultad(dependencia_facultad_id)
         ON DELETE CASCADE
 );
 
-INSERT INTO sanciones.config_facultad_multas (facultad_id)
+COMMENT ON COLUMN milab.config_facultad_multas.facultad_id IS
+    'Referencia a milab.dependencia_facultad.dependencia_facultad_id';
+
+INSERT INTO milab.config_facultad_multas (facultad_id)
 SELECT dependencia_facultad_id
-FROM core.dependencia_facultad
+FROM milab.dependencia_facultad
 ON CONFLICT (facultad_id) DO NOTHING;
 
 COMMIT;

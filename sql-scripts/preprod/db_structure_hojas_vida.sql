@@ -1,11 +1,11 @@
 CREATE SCHEMA IF NOT EXISTS milab;
-SET search_path TO core, inventarios, prestamos, capacitacion, certificados, encuentros, hojas_vida, sanciones, auditoria, milab;
+SET search_path TO milab;
 SET TIME ZONE 'America/Bogota';
 
 BEGIN;
 
 
-CREATE TABLE IF NOT EXISTS hojas_vida.hoja_vida (
+CREATE TABLE IF NOT EXISTS milab.hoja_vida (
     id                      BIGSERIAL,
     equipo_id               INT                     NOT NULL,
     dependencia             VARCHAR(255),
@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS hojas_vida.hoja_vida (
 );
 
 
-CREATE TABLE IF NOT EXISTS hojas_vida.mantenimiento (
+CREATE TABLE IF NOT EXISTS milab.mantenimiento (
     id                              BIGSERIAL,
     hoja_vida_id                    BIGINT                  NOT NULL,
     equipo_id                       INT                     NOT NULL,
@@ -111,7 +111,7 @@ CREATE TABLE IF NOT EXISTS hojas_vida.mantenimiento (
         REFERENCES equipo(id) ON DELETE RESTRICT
 );
 
-CREATE TABLE IF NOT EXISTS hojas_vida.hoja_vida_baja (
+CREATE TABLE IF NOT EXISTS milab.hoja_vida_baja (
     id                      BIGSERIAL,
     hoja_vida_id            BIGINT                  NOT NULL,
     equipo_id               INT                     NOT NULL,
@@ -135,7 +135,7 @@ CREATE TABLE IF NOT EXISTS hojas_vida.hoja_vida_baja (
         REFERENCES equipo(id) ON DELETE RESTRICT
 );
 
-CREATE TABLE IF NOT EXISTS hojas_vida.mantenimiento_config (
+CREATE TABLE IF NOT EXISTS milab.mantenimiento_config (
     id                      BIGSERIAL,
     dias_alerta_vencimiento INT                     NOT NULL DEFAULT 30,
     activo                  BOOLEAN                 NOT NULL DEFAULT TRUE,
@@ -153,7 +153,7 @@ WHERE NOT EXISTS (SELECT 1 FROM mantenimiento_config);
 
 
 
-CREATE TABLE IF NOT EXISTS hojas_vida.hoja_vida_documento (
+CREATE TABLE IF NOT EXISTS milab.hoja_vida_documento (
     id                  BIGSERIAL,
     hoja_vida_id        BIGINT                  NOT NULL,
     tipo_documento      VARCHAR(50)             NOT NULL,
@@ -175,7 +175,7 @@ CREATE TABLE IF NOT EXISTS hojas_vida.hoja_vida_documento (
         REFERENCES hoja_vida(id) ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS hojas_vida.hoja_vida_historial (
+CREATE TABLE IF NOT EXISTS milab.hoja_vida_historial (
     id                  BIGSERIAL,
     hoja_vida_id        BIGINT                  NOT NULL,
     equipo_id           INT                     NOT NULL,
@@ -207,7 +207,7 @@ CREATE TABLE IF NOT EXISTS hojas_vida.hoja_vida_historial (
 );
 
 
-CREATE TABLE IF NOT EXISTS hojas_vida.hoja_vida_config_campos (
+CREATE TABLE IF NOT EXISTS milab.hoja_vida_config_campos (
     id                  BIGSERIAL,
     nombre_campo        VARCHAR(100)            NOT NULL,
     seccion             VARCHAR(100)            NOT NULL,
@@ -264,13 +264,13 @@ CREATE INDEX IF NOT EXISTS idx_hoja_vida_config_campos_seccion
     ON hoja_vida_config_campos (seccion);
 
 
-CREATE OR REPLACE FUNCTION hojas_vida.validar_mantenimiento_equipo_hv()
+CREATE OR REPLACE FUNCTION milab.validar_mantenimiento_equipo_hv()
 RETURNS TRIGGER AS $$
 DECLARE
     hv_equipo_id INT;
 BEGIN
     SELECT equipo_id INTO hv_equipo_id
-    FROM hojas_vida.hoja_vida
+    FROM milab.hoja_vida
     WHERE id = NEW.hoja_vida_id
     FOR SHARE;
 
@@ -290,29 +290,29 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-DROP TRIGGER IF EXISTS trg_validar_mantenimiento_equipo_hv ON hojas_vida.mantenimiento;
+DROP TRIGGER IF EXISTS trg_validar_mantenimiento_equipo_hv ON milab.mantenimiento;
 CREATE TRIGGER trg_validar_mantenimiento_equipo_hv
-BEFORE INSERT OR UPDATE OF hoja_vida_id, equipo_id ON hojas_vida.mantenimiento
+BEFORE INSERT OR UPDATE OF hoja_vida_id, equipo_id ON milab.mantenimiento
 FOR EACH ROW
-EXECUTE FUNCTION hojas_vida.validar_mantenimiento_equipo_hv();
+EXECUTE FUNCTION milab.validar_mantenimiento_equipo_hv();
 
 
-ALTER TABLE sanciones.multa
+ALTER TABLE milab.multa
     ADD COLUMN IF NOT EXISTS sga_deuda_id VARCHAR(50);
 
-COMMENT ON COLUMN sanciones.multa.sga_deuda_id IS
+COMMENT ON COLUMN milab.multa.sga_deuda_id IS
     'Identificador de la deuda creada en SGA (P_RESULTADO_SECUENCIA). NULL = sin bloqueo de recibo de pago.';
 
-ALTER TABLE sanciones.multa
+ALTER TABLE milab.multa
     ADD COLUMN IF NOT EXISTS sga_deuda_estado VARCHAR(1);
 
-COMMENT ON COLUMN sanciones.multa.sga_deuda_estado IS
+COMMENT ON COLUMN milab.multa.sga_deuda_estado IS
     'Estado de la deuda en SGA: 1 = activa (bloqueo vigente), 4 = saldada (bloqueo retirado). NULL = sin bloqueo.';
 
-ALTER TABLE sanciones.multa
+ALTER TABLE milab.multa
     ADD COLUMN IF NOT EXISTS periodo INT;
 
-COMMENT ON COLUMN sanciones.multa.periodo IS
+COMMENT ON COLUMN milab.multa.periodo IS
     'Período académico de la sanción (1, 2 o 3). Se envía como DEU_PER al crear la deuda en SGA.';
 
 COMMIT;

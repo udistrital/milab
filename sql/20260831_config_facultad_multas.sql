@@ -1,5 +1,7 @@
 BEGIN;
 
+SET search_path TO milab;
+
 CREATE TABLE IF NOT EXISTS config_facultad_multas (
     facultad_id INTEGER NOT NULL PRIMARY KEY,
     permite_crear_multas_activas_directas BOOLEAN NOT NULL DEFAULT FALSE,

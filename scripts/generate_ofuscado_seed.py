@@ -463,7 +463,7 @@ def build_seed(workbook, system_seed):
 -- This script is additive/idempotent: it never truncates or deletes application data.
 -- Synthetic relationships are deterministic and use only UALs from db_seed_system.sql.
 CREATE SCHEMA IF NOT EXISTS milab;
-SET search_path TO core, inventarios, prestamos, capacitacion, certificados, encuentros, hojas_vida, sanciones, auditoria, milab;
+SET search_path TO milab;
 SET TIME ZONE 'America/Bogota';
 BEGIN;
 SELECT pg_advisory_xact_lock(hashtext('milab.db_seed_pruebas_ofuscado'));
@@ -576,18 +576,18 @@ CREATE TEMP TABLE tmp_seed_certificados (
     body.append("""
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM core.rol WHERE nombre = 'estudiante')
-       OR NOT EXISTS (SELECT 1 FROM core.rol WHERE nombre = 'docente')
-       OR NOT EXISTS (SELECT 1 FROM core.rol WHERE nombre = 'laboratorista')
-       OR NOT EXISTS (SELECT 1 FROM core.rol WHERE nombre = 'coordinador') THEN
+    IF NOT EXISTS (SELECT 1 FROM milab.rol WHERE nombre = 'estudiante')
+       OR NOT EXISTS (SELECT 1 FROM milab.rol WHERE nombre = 'docente')
+       OR NOT EXISTS (SELECT 1 FROM milab.rol WHERE nombre = 'laboratorista')
+       OR NOT EXISTS (SELECT 1 FROM milab.rol WHERE nombre = 'coordinador') THEN
         RAISE EXCEPTION 'Run db_seed_system.sql before the obfuscated test seed';
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM core.ual) THEN
+    IF NOT EXISTS (SELECT 1 FROM milab.ual) THEN
         RAISE EXCEPTION 'No system UALs found; run db_seed_system.sql first';
     END IF;
     IF EXISTS (
         SELECT 1 FROM tmp_seed_facultades f
-        LEFT JOIN core.dependencia_facultad d
+        LEFT JOIN milab.dependencia_facultad d
           ON d.dependencia_facultad_id = f.facultad_id
         WHERE d.dependencia_facultad_id IS NULL
     ) THEN

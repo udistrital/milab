@@ -16,7 +16,7 @@ MILab es la aplicación web para la gestión de paz y salvos en laboratorios de 
 - **Sanciones SGA:** la consulta masiva procesa hasta 50 documentos o códigos y muestra su progreso. Los conceptos ajenos al catálogo de sanciones de laboratorio no se contabilizan como multas; los administradores pueden consultar otras multas SGA por separado.
 - **Gestores de laboratorio:** se pueden enrolar, editar e impersonar gestores con alcance universitario, sin asignaciones a UAL.
 - **Tour guiado:** incluye guiones para inventarios, hojas de vida, capacitaciones, encuentros, configuración y los flujos recientes de sanciones.
-- **Esquema de base de datos:** la consulta administrativa se limita a los esquemas funcionales habilitados en `DB_SEARCH_PATH`.
+- **Esquema de base de datos:** la aplicación y las instalaciones nuevas usan exclusivamente el esquema PostgreSQL `milab`.
 
 ## Cambios de la versión 3.0.11
 
@@ -323,7 +323,7 @@ La inicialización de base para recreación completa del entorno de pruebas usa 
 10. [sql-scripts/preprod/db_seed_hojas_vida.sql](sql-scripts/preprod/db_seed_hojas_vida.sql)
 11. [sql-scripts/preprod/db_seed_pruebas_ofuscado.sql](sql-scripts/preprod/db_seed_pruebas_ofuscado.sql)
 
-La recreación en CI aplica los once scripts de forma explícita con `ON_ERROR_STOP=1`, en ese orden, para fallar temprano ante cualquier inconsistencia: primero se instala la base de `prod` (estructuras y seeds) y después lo específico de `preprod` (inventarios, hojas de vida y seed ofuscado de pruebas). El seed ofuscado se ejecuta solo al reconstruir la base del ambiente de pruebas; los despliegues que conservan la base existente no lo ejecutan. En despliegues sin recreación, CI detiene temporalmente la aplicación y aplica idempotentemente el esquema de inventarios antes de desplegar la nueva versión. El despliegue de pruebas en CI se ejecuta únicamente desde `preprod`.
+La instalación limpia de CI aplica los once scripts SQL con `ON_ERROR_STOP=1` y vuelve a ejecutar `db_structure_inventarios.sql` para la normalización final. Usa exclusivamente `milab`; el seed ofuscado solo se aplica al reconstruir el ambiente de pruebas. La recreación de la base requiere iniciar `workflow_dispatch` con `force_recreate=true`; un cambio de rama o la falta de estado previo no elimina el volumen automáticamente. En despliegues incrementales, CI verifica antes de detener la aplicación que la base ya usa `milab` y no contiene esquemas modulares. Si no cumple esas condiciones, se detiene sin aplicar DDL; la migración de bases existentes está fuera de este flujo.
 
 El esquema conserva `equipo.id` y sus campos operativos para préstamos, horarios e incidencias. Los datos descriptivos se almacenan en `inventario`; las lecturas heredadas usan `equipo_catalogo` como vista de compatibilidad.
 
@@ -334,8 +334,8 @@ El entorno de pruebas se despliega en el host remoto con Compose en [home/ubuntu
 Puntos operativos aplicados en el flujo actual:
 
 1. El archivo de entorno operativo es [opt/.env](opt/.env) y se enlaza a [opt/milab/Docker/.env](opt/milab/Docker/.env).
-2. Para recrear desde cero se eliminan `milabud`, `dbpostgres`, `dbseed` y el volumen `prod_milab_db_data`.
-3. Se levanta `dbpostgres`, se espera `pg_isready`, se aplican los 11 scripts SQL en secuencia (primero `prod`, luego `preprod`, dejando el seed ofuscado al final) y luego se reconstruye `milabud`.
+2. Solo con autorización explícita de recreación se eliminan `milabud`, `dbpostgres`, `dbseed` y el volumen `prod_milab_db_data`.
+3. Se levanta `dbpostgres`, se espera `pg_isready`, se aplican los scripts SQL en secuencia (primero `prod`, luego `preprod`, dejando el seed ofuscado al final y normalizando `milab`) y luego se reconstruye `milabud`.
 4. La validación post-seed comprueba el menú principal de préstamos, las opciones de inventarios y los permisos de solo lectura del coordinador general.
 
 Script de apoyo:
@@ -494,10 +494,10 @@ reactivarla. Las acciones de la grilla usan los iconos compartidos.
 
 Antes de desplegar esta versión, ejecuta el script único
 [`sql/20261008_hotfix_sanciones_dependencias.sql`](sql/20261008_hotfix_sanciones_dependencias.sql)
-en una base donde ya existan los esquemas `core` y `sanciones`, con permisos
-para ambos. En bases existentes, primero debe completarse y aprobarse la
-transición de esquemas descrita en `sql-scripts/DBA_INSTALL.md`; esta transición
-aún no está validada para producción. Incluye
+en una base donde las tablas de aplicación estén en el esquema `milab`, con permisos
+para ese esquema. Este cambio del repositorio no migra bases existentes desde esquemas
+modulares; coordina y valida esa migración por separado antes de desplegar esta versión.
+Incluye
 el catálogo y las reclamaciones de sanciones y la jerarquía
 `dependencia_facultad`. Por ejemplo:
 
@@ -506,13 +506,13 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f sql/20261008_hotfix_sanciones_depende
 ```
 
 El registro de monitores no ejecuta DDL desde la aplicación, así que desplegar
-el código no requiere permisos `CREATE` sobre `core` ni ejecutar una migración
-si `core.monitor` ya existe y el rol de aplicación puede acceder a ella (la
+el código no requiere permisos `CREATE` sobre `milab` ni ejecutar una migración
+si `milab.monitor` ya existe y el rol de aplicación puede acceder a ella (la
 tabla forma parte de `sql-scripts/prod/db_structure.sql`). Si en producción falta la
 tabla o el rol no tiene permisos de tabla, un administrador de base de datos
 debe aplicar
 [`sql/20261010_hotfix_monitor_schema_permissions.sql`](sql/20261010_hotfix_monitor_schema_permissions.sql),
-que crea la tabla si hace falta y replica en ella los permisos de `sanciones.multa`.
+que crea la tabla si hace falta y replica en ella los permisos de `milab.multa`.
 
 Hasta esta versión las categorías eran una lista fija en
 `src/views/partials/multa-options.ejs`; la tabla `multa` solo guarda el texto

@@ -2,6 +2,11 @@
 
 Este documento describe como instalar el esquema y la precarga base de MILab en PostgreSQL.
 
+Las instalaciones nuevas usan exclusivamente el esquema de aplicación `milab`. El código fija
+`search_path=milab`; `DB_SEARCH_PATH` y `DB_SCHEMA` no habilitan otros esquemas. Este cambio no
+migra bases existentes: si una base aún usa esquemas modulares, no ejecutes esta secuencia en
+ella hasta completar una migración independiente, respaldada y validada.
+
 ## Requisitos
 
 - PostgreSQL 13+ (se ha usado postgres:latest en Docker)
@@ -16,12 +21,12 @@ Este documento describe como instalar el esquema y la precarga base de MILab en 
 - `prod/db_structure_certificacion.sql` / `prod/db_seed_certificacion.sql`: estructura y catalogos de certificacion.
 - `preprod/db_structure_inventarios.sql` / `preprod/db_seed_inventarios.sql`: estructura y menus/permisos del modulo de inventarios.
 - `preprod/db_structure_hojas_vida.sql` / `preprod/db_seed_hojas_vida.sql`: estructura y datos base de hojas de vida.
-- [sql/20261008_hotfix_sanciones_dependencias.sql](../sql/20261008_hotfix_sanciones_dependencias.sql): actualiza categorías, reclamaciones y jerarquía de dependencias en bases existentes con los esquemas funcionales creados.
+- [sql/20261008_hotfix_sanciones_dependencias.sql](../sql/20261008_hotfix_sanciones_dependencias.sql): actualiza categorías, reclamaciones y jerarquía de dependencias en bases que ya usan `milab`.
 - [sql/20261010_hotfix_monitor_schema_permissions.sql](../sql/20261010_hotfix_monitor_schema_permissions.sql): provisiona monitor y asignaciones operativas cuando faltan en una base existente.
-- [sql/20261021_encuentros_permissions.sql](../sql/20261021_encuentros_permissions.sql): concede permisos de Encuentros a los roles que ya acceden a sanciones.
+- [sql/20261021_encuentros_permissions.sql](../sql/20261021_encuentros_permissions.sql): concede permisos de Encuentros a los roles que ya acceden a sanciones, dentro de `milab`.
 - [sql/20261021_gestor_laboratorio.sql](../sql/20261021_gestor_laboratorio.sql): inicializa el rol, su acceso administrativo y la gestión global de encuentros en bases existentes.
 - `sql/20261021_coordinador_ual_encargado.sql`: migración histórica; su creación y recuperación de asignaciones ya están incluidas en `preprod/db_structure_inventarios.sql`. No ejecutar después del DDL canónico.
-- [sql/20261023_encuentros_app_permissions.sql](../sql/20261023_encuentros_app_permissions.sql): garantiza permisos de lectura y escritura para el usuario PostgreSQL `milab_app` en las tablas de Encuentros.
+- [sql/20261023_encuentros_app_permissions.sql](../sql/20261023_encuentros_app_permissions.sql): garantiza permisos de lectura y escritura para el usuario PostgreSQL `milab_app` en las tablas de Encuentros en `milab`.
 - `preprod/db_seed_pruebas_ofuscado.sql`: datos de prueba derivados del libro ofuscado; se ejecuta solo al reconstruir el ambiente de pruebas, nunca en producción.
 - scripts/generate_ofuscado_seed.py: regenera el seed anterior desde el libro ofuscado y el catalogo del sistema.
 - db_seed_pruebas_local.sql: precarga local de pruebas (NO usar en produccion).
@@ -137,116 +142,13 @@ sanciones sin coincidencia exacta se asignan a UALs ya existentes del seed del s
 Estas asignaciones son datos sinteticos para cubrir casos de prueba, no representan
 asignaciones oficiales. No crea UALs nuevos.
 
-## Consideraciones
+## Modelo y consideraciones actuales
 
-- db_seed_system.sql crea roles, menus, permisos y dos usuarios admin por defecto.
-  Se recomienda cambiar las credenciales y correos en produccion.
-- Respete el orden indicado: cada seed se ejecuta despues de su estructura y el seed
-  de inventarios necesita los roles y menus base creados por db_seed_system.sql.
-- db_structure_inventarios.sql migra los campos descriptivos antiguos de equipo a
-  inventario y crea equipo_catalogo. Debe ejecutarse antes de los seeds de Certificacion
-  e Inventarios.
-- Para una instalacion nueva, conserve el orden de ejecucion anterior. En una base existente
-  que aun tenga cursos y relaciones por codigo, detenga la aplicacion y ejecute primero
-  preprod/db_structure_inventarios.sql; despues ejecute prod/db_structure_certificacion.sql.
-  Ejecute ambos seeds y despliegue la aplicacion nueva antes de reanudar el servicio. El DDL
-  de Certificacion aborta explicitamente si detecta la estructura antigua sin migrar.
-- En la fase OATI, db_structure_inventarios.sql agrega y completa metadatos estándar donde
-  faltan, conserva fecha_ultima_modificacion de config_facultad_multas como equivalente
-  existente y mantiene fecha_modificacion en las entidades modificables mediante triggers.
-- La fase 2 usa curso.id como clave primaria, conserva codigo_curso como clave única y
-  renombra cursos a curso. Las relaciones internas usan curso_id; curso_laboratorio usa
-  ual_id y equipo_especializado usa equipo_id. Las solicitudes conservan codigo_curso
-  como snapshot histórico, además de su FK curso_id.
-- La fase 3 normaliza en sitio los nombres de restricciones e índices con prefijos pk_, fk_,
-  uq_, ck_ e idx_. No cambia sus definiciones; detecta colisiones antes de renombrar y usa
-  nombres temporales para permitir cambios sin conflictos. Ejecútela con la aplicación
-  detenida y despliegue la versión correspondiente antes de reanudar el servicio. En una
-  instalación completa, vuelva a ejecutar db_structure_inventarios.sql después de todos los
-  scripts de estructura y seeds para normalizar también los objetos creados posteriormente.
-- Fase 4 OATI: se aprobó como objetivo una sola base PostgreSQL (`dbmilab`) con esquemas
-  funcionales. El inventario de la EC2 de pruebas encontró 79 tablas y 139 claves foráneas
-  en `milab`; la siguiente matriz es una propuesta inicial de propiedad funcional:
+- Las tablas, vistas, secuencias, restricciones e índices de la aplicación se crean y consultan en el único esquema PostgreSQL `milab`. `public` y los esquemas internos de PostgreSQL no son esquemas de aplicación.
+- La configuración fija `search_path=milab`. `DB_SEARCH_PATH` y `DB_SCHEMA` no seleccionan otros esquemas.
+- El orden de instalación anterior instala primero las estructuras `prod` y luego las estructuras y semillas `preprod`. `db_structure_inventarios.sql` normaliza restricciones e índices únicamente en `milab`; no crea esquemas de módulos, mueve objetos ni elimina `milab`.
+- Este cambio actualiza el repositorio para instalaciones futuras y no migra ninguna base existente. Una base que todavía tenga objetos en esquemas modulares requiere una migración independiente, respaldada y probada; no ejecutes estos scripts sobre esa base ni despliegues esta versión hasta completar y validar dicha migración.
 
-  | Esquema propuesto | Tablas |
-  | --- | --- |
-  | `core` | `coordinador`, `coordinador_facultad`, `dependencia_facultad`, `laboratorista`, `laboratorista_ual`, `menu_item`, `monitor`, `perfil_docente`, `perfil_estudiante`, `periodo_academico_historial`, `rol`, `rol_permiso`, `ual`, `usuario`, `usuario_rol`, `usuario_ual_rol_operativo` |
-  | `inventarios` | `arka_conciliacion_alerta`, `arka_conciliacion_corrida`, `arka_conciliacion_detalle`, `arka_conciliacion_ual`, `coordinador_ual_encargado`, `equipo`, `inventario`, `inventario_auditoria`, `inventario_carga`, `inventario_carga_fila`, `inventario_estado_laboratorio`, `inventario_existencia`, `inventario_identificador` |
-  | `prestamos` | `asignatura`, `asignatura_practica`, `cola_solicitud`, `email_notification`, `entrega_equipo`, `esquema_practica_ual`, `facultad_modulo_acceso`, `festivo_colombia`, `horario_equipo`, `horario_sala`, `incidencia`, `parametrizacion`, `parametro_practica_facultad`, `practica`, `prestamo_activacion_laboratorio`, `prestamo_laboratorista_medalla`, `prestamo_ual_configuracion`, `reserva_practica`, `sala`, `solicitud_prestamo` |
-  | `capacitacion` | `asistencia_capacitacion`, `certificacion_usuario`, `curso`, `curso_laboratorio`, `equipo_especializado`, `inscripcion_sesion_capacitacion`, `sesion_capacitacion`, `solicitud_capacitacion` |
-  | `certificados` | `certificado_docente`, `certificado_estudiante` |
-  | `encuentros` | `encuentro_asistencia`, `encuentro_asistencia_correccion`, `encuentro_certificado`, `encuentro_certificado_version`, `encuentro_envio_certificado`, `encuentro_evento`, `encuentro_logro`, `encuentro_participante` |
-  | `hojas_vida` | `hoja_vida`, `hoja_vida_baja`, `hoja_vida_config_campos`, `hoja_vida_documento`, `hoja_vida_historial`, `mantenimiento`, `mantenimiento_config` |
-  | `sanciones` | `categoria_sancion`, `config_facultad_multas`, `multa`, `reclamacion_sancion` |
-  | `auditoria` | `log` |
-
-  La matriz de propiedad sigue siendo propuesta y debe validarse con los responsables
-  funcionales para cerrar formalmente la fase 4. En la clasificación actual, 75 de las 139
-  claves foráneas cruzan dominios: Capacitación depende
-  de Core (11), Inventarios (1) y Préstamos (2); Certificados de Core (2); Encuentros de
-  Core (12); Hojas de Vida de Inventarios (4); Inventarios de Core (14); Préstamos de Core
-  (19) e Inventarios (4); y Sanciones de Core (6). Mantener una sola base permite conservar
-  esas claves foráneas entre esquemas; separarlas en bases distintas trasladaría esa
-  integridad a la aplicación. `log` se propone como auditoría porque lo escriben varios
-  módulos.
-
-  La aplicación conserva una sola base y usa `DB_SEARCH_PATH` para resolver las consultas no
-  cualificadas (`core,inventarios,prestamos,capacitacion,certificados,encuentros,hojas_vida,sanciones,auditoria`).
-  El fallback antiguo `DB_SCHEMA` se retiró del código en el commit `3bd2e9d` y se desplegó y
-  verificó en el ambiente de pruebas con el run #1390. La retirada en producción requiere un
-  despliegue separado aprobado. La aplicación usa los esquemas funcionales por defecto y los scripts
-  de estructura y semillas apuntan a esos esquemas; `db_structure_inventarios.sql` migra los
-  objetos existentes desde `milab` y, al final de la secuencia completa, elimina el esquema
-  vacío con `DROP SCHEMA ... RESTRICT`. Como otros scripts de instalación lo crean para
-  compatibilidad, vuelva a aplicar `db_structure_inventarios.sql` después de todas las semillas.
-
-  La fase 4 fue desplegada en el ambiente de pruebas. Los runs [#1385](https://github.com/udistrital/milab/actions/runs/47129121769)
-  (recreación limpia y despliegue) y [#1386](https://github.com/udistrital/milab/actions/runs/47131181124)
-  (migración incremental y despliegue) finalizaron correctamente. Esto valida el ambiente de
-  pruebas, no es evidencia de respaldo/restauración ensayados en producción.
-
-  **Fase 5 — cierre controlado:** antes de migrar una base con datos, detener escrituras,
-  generar un respaldo PostgreSQL en formato custom fuera del repositorio y comprobar que el
-  archivo se puede listar y restaurar en una base aislada:
-
-  ```sh
-  pg_dump --format=custom --file="$BACKUP_FILE" "$DATABASE_URL"
-  pg_restore --list "$BACKUP_FILE" >/dev/null
-  pg_restore --exit-on-error --dbname="$RESTORE_TEST_DATABASE_URL" "$BACKUP_FILE"
-  ```
-
-  Registrar conteos exactos de las tablas de negocio antes y después, considerando los
-  renombres aprobados (`facultad` → `dependencia_facultad`, `cursos` → `curso`), y conservar
-  el reporte con el respaldo. Después de la migración, verificar que `milab` no contenga
-  objetos de relación, que no haya claves foráneas sin validar ni índices inválidos, y probar
-  los flujos funcionales de cada módulo. El cambio de CI incluido en esta fase detiene el paso
-  si encuentra objetos en `milab`, claves foráneas no validadas o índices inválidos.
-
-  Para revertir, no ejecutar renombres inversos manualmente: detener la aplicación, restaurar
-  el respaldo en una base aislada, validar sus conteos e integridad y volver a apuntar la
-  aplicación a esa base con la versión anterior. Mantener el respaldo según la política aprobada
-  por DBA.
-
-  **Verificación de cierre en EC2 de pruebas (2026-12-03):** los runs [#1388](https://github.com/udistrital/milab/actions/runs/47137352170)
-  (migración incremental) y [#1389](https://github.com/udistrital/milab/actions/runs/47138571963)
-  (recreación limpia) finalizaron correctamente. La aplicación consultó `dbmilab` desde `core`
-  con `DB_SEARCH_PATH` limitado a los nueve esquemas funcionales. Se verificaron los nueve
-  esquemas, cero objetos en `milab`, cero FKs sin validar y cero índices inválidos/no listos.
-  El respaldo custom se listó y restauró en una base aislada; coincidieron los conteos de las
-  79 tablas y se repitieron correctamente las verificaciones de integridad. La base temporal
-  de restauración fue eliminada. El respaldo se conserva fuera del repositorio en
-  `/opt/milab-backups/phase5/milab_dbmilab_20261203_1031.dump` con permisos `0600`.
-
-  El esquema vacío `milab` fue retirado físicamente de la EC2 de pruebas tras la aprobación
-  registrada. La prueba HTTP pública redirigió a `/milab/`; los flujos funcionales autenticados
-  por módulo siguen requiriendo validación de usuario. La matriz de propiedad funcional de las
-  79 tablas y 139 FKs aún debe ser validada por los responsables de dominio para cerrar formalmente
-  la fase 4. El run [#1390](https://github.com/udistrital/milab/actions/runs/47150022845), para el
-  commit `3bd2e9d`, completó análisis, pruebas y despliegue incremental en pruebas. La verificación
-  posterior confirmó ambos contenedores en ejecución y, usando el pool de la aplicación,
-  `dbmilab|core`, el esquema `milab` ausente y 79 tablas funcionales; la auditoría directa registró
-  139 FKs (75 entre esquemas), cero FKs sin validar y cero índices inválidos. Estas evidencias
-  corresponden a pruebas; no certifican un despliegue en producción.
 - El seed conserva ON CONFLICT (codigo_curso) en curso, pero inserta las relaciones por
   ID. db_structure_inventarios.sql migra en sitio los datos existentes y
   db_structure_certificacion.sql define o valida el esquema final. Aplique ambos scripts
@@ -268,7 +170,7 @@ asignaciones oficiales. No crea UALs nuevos.
   versión de aplicación correspondiente antes de reanudarla; la fase 2 cambia nombres de
   columnas en sitio y no contempla coexistencia entre versiones. El script conserva los ids y
   migrará los equipos sin vínculo a registros tipo legado.
-- Este mismo script crea coordinador_ual_encargado, requerido por inventarios, facultades,
+- Esta estructura crea coordinador_ual_encargado, requerido por inventarios, facultades,
   coordinadores registrados y dashboard. Recupera el encargado de la primera carga aprobada
   de cada UAL (fecha de resolucion e ID), conserva relaciones existentes y dirige las cargas
   pendientes al encargado. Debe ejecutarse antes de iniciar la nueva version de la aplicacion.

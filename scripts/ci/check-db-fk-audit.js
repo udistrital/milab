@@ -24,14 +24,18 @@ function parseFkColumnsFromDbStructure(sqlText) {
   for (const rawLine of lines) {
     const line = rawLine;
 
-    const createMatch = line.match(/^\s*CREATE\s+TABLE\s+([a-z_][a-z0-9_]*)\s*\(/i);
+    const createMatch = line.match(
+      /^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:[a-z_][a-z0-9_]*\.)?([a-z_][a-z0-9_]*)\s*\(/i
+    );
     if (createMatch) {
       currentCreateTable = normalizeIdent(createMatch[1]);
       inCreateTable = true;
       continue;
     }
 
-    const alterMatch = line.match(/^\s*ALTER\s+TABLE\s+(?:ONLY\s+)?([a-z_][a-z0-9_]*)\b/i);
+    const alterMatch = line.match(
+      /^\s*ALTER\s+TABLE\s+(?:ONLY\s+)?(?:[a-z_][a-z0-9_]*\.)?([a-z_][a-z0-9_]*)\b/i
+    );
     if (alterMatch) {
       currentAlterTable = normalizeIdent(alterMatch[1]);
       inAlterTable = true;
@@ -40,7 +44,7 @@ function parseFkColumnsFromDbStructure(sqlText) {
     if (inCreateTable && currentCreateTable) {
       if (/\bREFERENCES\b/i.test(line)) {
         const trimmed = line.trimStart();
-        if (!/^(CONSTRAINT|REFERENCES)\b/i.test(trimmed)) {
+        if (!/^(CONSTRAINT|FOREIGN\s+KEY|REFERENCES)\b/i.test(trimmed)) {
           const colMatch = line.match(/^\s*([a-z_][a-z0-9_]*)\b/i);
           if (colMatch) {
             const col = normalizeIdent(colMatch[1]);

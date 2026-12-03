@@ -18,18 +18,7 @@ const routePath = resolveRepoPath('src/routes/api/capacitacion-gestion.js');
 const allowJsonRoles = () => (req, res, next) => next();
 
 function migrationForSchema(schema) {
-  const schemas = [
-    'core',
-    'inventarios',
-    'prestamos',
-    'capacitacion',
-    'certificados',
-    'encuentros',
-    'hojas_vida',
-    'sanciones',
-    'auditoria',
-    'milab',
-  ];
+  const schemas = ['milab'];
   let source = fs.readFileSync(migrationPath, 'utf8');
   for (const sourceSchema of schemas) {
     source = source.replaceAll(`${sourceSchema}.`, `"${schema}".`);

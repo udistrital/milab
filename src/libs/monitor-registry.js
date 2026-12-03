@@ -5,10 +5,10 @@ function normalizeText(value) {
 }
 
 async function ensureMonitorSchema(executor = pool) {
-  const result = await executor.query(`SELECT to_regclass('core.monitor') AS monitor_table`);
+  const result = await executor.query(`SELECT to_regclass('milab.monitor') AS monitor_table`);
   if (!result.rows[0]?.monitor_table) {
     throw new Error(
-      'No existe core.monitor. La tabla debe aprovisionarse con un usuario administrador de base de datos.'
+      'No existe milab.monitor. La tabla debe aprovisionarse con un usuario administrador de base de datos.'
     );
   }
 }
