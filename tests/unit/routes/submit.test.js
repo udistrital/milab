@@ -110,6 +110,7 @@ test('submit rejects inactive or removed catalog categories before inserting san
       identificador: '2024100001',
       tipo_busqueda: 'codigo',
       ual_id: '21',
+      periodo: '1',
       fecha_multa: '2026-01-01',
       con_estado_multa: 'Pendiente',
       tipo_sancion: 'Firma de compromiso de buen uso',
@@ -131,6 +132,7 @@ test('submit rejects future fine date', async () => {
       identificador: '2024100001',
       tipo_busqueda: 'codigo',
       ual_id: '21',
+      periodo: '1',
       fecha_multa: '2999-12-31',
       con_estado_multa: 'Pendiente',
     });
@@ -169,6 +171,7 @@ test('submit rejects unauthorized UAL', async () => {
       identificador: '2024100001',
       tipo_busqueda: 'codigo',
       ual_id: '21',
+      periodo: '1',
       fecha_multa: '2026-01-01',
       con_estado_multa: 'Pendiente',
     });
@@ -192,6 +195,7 @@ test('submit rejects when sanctioned user is not found', async () => {
       identificador: '2024100001',
       tipo_busqueda: 'codigo',
       ual_id: '21',
+      periodo: '1',
       fecha_multa: '2026-01-01',
       con_estado_multa: 'Pendiente',
     });
@@ -216,6 +220,7 @@ test('submit inserts once and redirects to the person information screen when lo
       identificador: '2024100001',
       tipo_busqueda: 'codigo',
       ual_id: '21',
+      periodo: '1',
       fecha_multa: '2026-01-01',
       con_estado_multa: 'Pendiente',
       obs_multa: 'Observacion de prueba',
@@ -234,6 +239,7 @@ test('submit inserts once and redirects to the person information screen when lo
     const multaInsert = executedQueries.find((item) => item.sql.includes('INSERT INTO multa'));
     assert.equal(multaInsert.params[5], 'ACTIVA');
     assert.equal(multaInsert.params[7], 'Firma de compromiso de buen uso');
+    assert.equal(multaInsert.params[8], 1);
     assert.equal(
       queries.filter((sql) => sql.includes('INSERT INTO multa')).length,
       1,
@@ -259,6 +265,7 @@ test('submit rejects coordinador without selecting a delegate laboratorista', as
       identificador: '2024100001',
       tipo_busqueda: 'codigo',
       ual_id: '21',
+      periodo: '1',
       fecha_multa: '2026-01-01',
       con_estado_multa: 'Pendiente',
     });
@@ -305,6 +312,7 @@ test('submit allows coordinador to register on behalf of an assigned laboratoris
       identificador: '2024100001',
       tipo_busqueda: 'codigo',
       ual_id: '21',
+      periodo: '1',
       fecha_multa: '2026-01-01',
       con_estado_multa: 'Pendiente',
       actuar_como_laboratorista: 'lab-99',
@@ -360,6 +368,7 @@ test('submit blocks coordinador delegating outside their faculty scope', async (
       identificador: '2024100001',
       tipo_busqueda: 'codigo',
       ual_id: '21',
+      periodo: '1',
       fecha_multa: '2026-01-01',
       con_estado_multa: 'Pendiente',
       actuar_como_laboratorista: 'lab-99',
