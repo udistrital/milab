@@ -5,6 +5,308 @@ BEGIN;
 SET search_path TO milab;
 SET TIME ZONE 'America/Bogota';
 
+CREATE TEMP TABLE _milab_schema_migration_counts (
+    relation_oid OID PRIMARY KEY,
+    source_schema TEXT NOT NULL,
+    relation_name TEXT NOT NULL,
+    row_count BIGINT NOT NULL
+) ON COMMIT DROP;
+
+DO $$
+DECLARE
+    module_schemas TEXT[] := ARRAY[
+        'core', 'inventarios', 'prestamos', 'capacitacion', 'certificados',
+        'encuentros', 'hojas_vida', 'sanciones', 'auditoria'
+    ];
+    namespace_item RECORD;
+    privilege_item RECORD;
+    extension_item RECORD;
+    relation_item RECORD;
+    type_item RECORD;
+    routine_item RECORD;
+    row_count_before BIGINT;
+    grantee_sql TEXT;
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM pg_class source_relation
+        JOIN pg_namespace source_schema ON source_schema.oid = source_relation.relnamespace
+        JOIN pg_class target_relation ON target_relation.relname = source_relation.relname
+        JOIN pg_namespace target_schema ON target_schema.oid = target_relation.relnamespace
+        WHERE source_schema.nspname = ANY(module_schemas)
+          AND target_schema.nspname = 'milab'
+          AND source_relation.relkind IN ('r', 'p', 'v', 'm', 'f', 'S', 'i', 'I')
+    ) THEN
+        RAISE EXCEPTION 'No se pueden consolidar los esquemas: hay nombres de relaciones duplicados en milab.';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM pg_class relation_row
+        JOIN pg_namespace schema_row ON schema_row.oid = relation_row.relnamespace
+        WHERE schema_row.nspname = ANY(module_schemas)
+          AND relation_row.relkind IN ('r', 'p', 'v', 'm', 'f', 'S', 'i', 'I')
+        GROUP BY relation_row.relname
+        HAVING COUNT(*) > 1
+    ) THEN
+        RAISE EXCEPTION 'No se pueden consolidar los esquemas: hay nombres de relaciones duplicados entre módulos.';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM pg_proc source_routine
+        JOIN pg_namespace source_schema ON source_schema.oid = source_routine.pronamespace
+        JOIN pg_proc target_routine
+          ON target_routine.proname = source_routine.proname
+         AND target_routine.proargtypes = source_routine.proargtypes
+         AND target_routine.prokind = source_routine.prokind
+        JOIN pg_namespace target_schema ON target_schema.oid = target_routine.pronamespace
+        WHERE source_schema.nspname = ANY(module_schemas)
+          AND target_schema.nspname = 'milab'
+    ) THEN
+        RAISE EXCEPTION 'No se pueden consolidar los esquemas: hay rutinas duplicadas en milab.';
+    END IF;
+
+    FOR extension_item IN
+        SELECT extension.extname, schema_row.nspname
+        FROM pg_extension extension
+        JOIN pg_namespace schema_row ON schema_row.oid = extension.extnamespace
+        WHERE schema_row.nspname = ANY(module_schemas)
+    LOOP
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_extension extension
+            WHERE extension.extname = extension_item.extname
+              AND extension.extrelocatable
+        ) THEN
+            RAISE EXCEPTION 'La extensión % no puede trasladarse a milab.', extension_item.extname;
+        END IF;
+        EXECUTE format('ALTER EXTENSION %I SET SCHEMA milab', extension_item.extname);
+    END LOOP;
+
+    FOR namespace_item IN
+        SELECT nspname, nspowner, nspacl
+        FROM pg_namespace
+        WHERE nspname = ANY(module_schemas)
+    LOOP
+        FOR privilege_item IN
+            SELECT DISTINCT acl.grantee, acl.privilege_type, acl.is_grantable
+            FROM LATERAL aclexplode(
+                COALESCE(namespace_item.nspacl, acldefault('n', namespace_item.nspowner))
+            ) acl
+            WHERE acl.privilege_type IN ('USAGE', 'CREATE')
+        LOOP
+            grantee_sql := CASE
+                WHEN privilege_item.grantee = 0 THEN 'PUBLIC'
+                ELSE quote_ident(pg_get_userbyid(privilege_item.grantee))
+            END;
+            EXECUTE format(
+                'GRANT %s ON SCHEMA milab TO %s%s',
+                privilege_item.privilege_type,
+                grantee_sql,
+                CASE WHEN privilege_item.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END
+            );
+        END LOOP;
+    END LOOP;
+
+    FOR relation_item IN
+        SELECT relation.oid, schema_row.nspname, relation.relname, relation.relkind
+        FROM pg_class relation
+        JOIN pg_namespace schema_row ON schema_row.oid = relation.relnamespace
+        WHERE schema_row.nspname = ANY(module_schemas)
+          AND relation.relkind IN ('r', 'p')
+        ORDER BY schema_row.nspname, relation.relname
+    LOOP
+        EXECUTE format('SELECT COUNT(*) FROM %I.%I', relation_item.nspname, relation_item.relname)
+            INTO row_count_before;
+        INSERT INTO pg_temp._milab_schema_migration_counts
+            (relation_oid, source_schema, relation_name, row_count)
+        VALUES
+            (relation_item.oid, relation_item.nspname, relation_item.relname, row_count_before);
+        EXECUTE format(
+            'ALTER TABLE %I.%I SET SCHEMA milab',
+            relation_item.nspname,
+            relation_item.relname
+        );
+    END LOOP;
+
+    FOR relation_item IN
+        SELECT relation.oid, schema_row.nspname, relation.relname, relation.relkind
+        FROM pg_class relation
+        JOIN pg_namespace schema_row ON schema_row.oid = relation.relnamespace
+        WHERE schema_row.nspname = ANY(module_schemas)
+          AND relation.relkind IN ('v', 'm', 'f')
+        ORDER BY schema_row.nspname, relation.relname
+    LOOP
+        IF relation_item.relkind = 'v' THEN
+            EXECUTE format(
+                'ALTER VIEW %I.%I SET SCHEMA milab',
+                relation_item.nspname,
+                relation_item.relname
+            );
+        ELSIF relation_item.relkind = 'm' THEN
+            EXECUTE format(
+                'ALTER MATERIALIZED VIEW %I.%I SET SCHEMA milab',
+                relation_item.nspname,
+                relation_item.relname
+            );
+        ELSE
+            EXECUTE format(
+                'ALTER FOREIGN TABLE %I.%I SET SCHEMA milab',
+                relation_item.nspname,
+                relation_item.relname
+            );
+        END IF;
+    END LOOP;
+
+    FOR relation_item IN
+        SELECT relation.oid, schema_row.nspname, relation.relname
+        FROM pg_class relation
+        JOIN pg_namespace schema_row ON schema_row.oid = relation.relnamespace
+        WHERE schema_row.nspname = ANY(module_schemas)
+          AND relation.relkind = 'S'
+        ORDER BY schema_row.nspname, relation.relname
+    LOOP
+        EXECUTE format(
+            'ALTER SEQUENCE %I.%I SET SCHEMA milab',
+            relation_item.nspname,
+            relation_item.relname
+        );
+    END LOOP;
+
+    FOR type_item IN
+        SELECT type_catalog.typname, schema_row.nspname
+        FROM pg_type type_catalog
+        JOIN pg_namespace schema_row ON schema_row.oid = type_catalog.typnamespace
+        LEFT JOIN pg_class type_relation ON type_relation.oid = type_catalog.typrelid
+        WHERE schema_row.nspname = ANY(module_schemas)
+          AND (
+              type_catalog.typtype IN ('d', 'e', 'r', 'm')
+              OR (type_catalog.typtype = 'c' AND type_relation.relkind = 'c')
+          )
+        ORDER BY schema_row.nspname, type_catalog.typname
+    LOOP
+        EXECUTE format(
+            'ALTER TYPE %I.%I SET SCHEMA milab',
+            type_item.nspname,
+            type_item.typname
+        );
+    END LOOP;
+
+    FOR routine_item IN
+        SELECT routine_catalog.oid, routine_catalog.proname, routine_catalog.prokind,
+               schema_row.nspname,
+               pg_get_function_identity_arguments(routine_catalog.oid) AS identity_arguments
+        FROM pg_proc routine_catalog
+        JOIN pg_namespace schema_row ON schema_row.oid = routine_catalog.pronamespace
+        WHERE schema_row.nspname = ANY(module_schemas)
+        ORDER BY schema_row.nspname, routine_catalog.proname, routine_catalog.oid
+    LOOP
+        EXECUTE format(
+            'ALTER ROUTINE %I.%I(%s) SET SCHEMA milab',
+            routine_item.nspname,
+            routine_item.proname,
+            routine_item.identity_arguments
+        );
+    END LOOP;
+
+    FOR namespace_item IN
+        SELECT nspname
+        FROM pg_namespace
+        WHERE nspname = ANY(module_schemas)
+    LOOP
+        EXECUTE format('DROP SCHEMA %I RESTRICT', namespace_item.nspname);
+    END LOOP;
+END
+$$;
+
+DO $$
+DECLARE
+    migration_row RECORD;
+    relation_schema TEXT;
+    current_relation_name TEXT;
+    row_count_after BIGINT;
+BEGIN
+    FOR migration_row IN
+        SELECT relation_oid, source_schema, relation_name, row_count
+        FROM pg_temp._milab_schema_migration_counts
+    LOOP
+        SELECT schema_row.nspname, relation_row.relname
+        INTO relation_schema, current_relation_name
+        FROM pg_class relation_row
+        JOIN pg_namespace schema_row ON schema_row.oid = relation_row.relnamespace
+        WHERE relation_row.oid = migration_row.relation_oid;
+
+        IF relation_schema IS DISTINCT FROM 'milab' THEN
+            RAISE EXCEPTION 'La tabla %.% no terminó en milab.', migration_row.source_schema, migration_row.relation_name;
+        END IF;
+
+        EXECUTE format('SELECT COUNT(*) FROM %I.%I', relation_schema, current_relation_name)
+            INTO row_count_after;
+        IF row_count_after IS DISTINCT FROM migration_row.row_count THEN
+            RAISE EXCEPTION 'Cambió el número de filas de %.% durante la consolidación.',
+                migration_row.source_schema, migration_row.relation_name;
+        END IF;
+    END LOOP;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION milab.validar_jerarquia_dependencia_facultad()
+RETURNS TRIGGER AS $$
+DECLARE
+    padre_del_padre INTEGER;
+BEGIN
+    IF NEW.padre_id IS NULL THEN
+        RETURN NEW;
+    END IF;
+
+    SELECT padre_id INTO padre_del_padre
+    FROM milab.dependencia_facultad
+    WHERE dependencia_facultad_id = NEW.padre_id
+    FOR SHARE;
+
+    IF padre_del_padre IS NOT NULL THEN
+        RAISE EXCEPTION 'La dependencia % solo puede pertenecer a una facultad (registro sin padre)', NEW.dependencia_facultad_id
+            USING ERRCODE = 'check_violation';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM milab.dependencia_facultad
+        WHERE padre_id = NEW.dependencia_facultad_id
+    ) THEN
+        RAISE EXCEPTION 'La facultad % tiene dependencias y no puede asignarse a otra facultad', NEW.dependencia_facultad_id
+            USING ERRCODE = 'check_violation';
+    END IF;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION milab.validar_mantenimiento_equipo_hv()
+RETURNS TRIGGER AS $$
+DECLARE
+    hv_equipo_id INT;
+BEGIN
+    SELECT equipo_id INTO hv_equipo_id
+    FROM milab.hoja_vida
+    WHERE id = NEW.hoja_vida_id
+    FOR SHARE;
+
+    IF hv_equipo_id IS NULL THEN
+        RAISE EXCEPTION 'hoja_vida_id=% no existe en hoja_vida', NEW.hoja_vida_id
+            USING ERRCODE = 'foreign_key_violation';
+    END IF;
+
+    IF NEW.equipo_id IS DISTINCT FROM hv_equipo_id THEN
+        RAISE EXCEPTION
+            'Inconsistencia de equipo: mantenimiento.equipo_id=% no coincide con hoja_vida.equipo_id=% (hoja_vida_id=%)',
+            NEW.equipo_id, hv_equipo_id, NEW.hoja_vida_id
+            USING ERRCODE = 'check_violation';
+    END IF;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
 -- Encuentros conserva las rutas antiguas y guarda en BYTEA las cargas nuevas.
 ALTER TABLE encuentro_evento
     ADD COLUMN IF NOT EXISTS plantilla_pdf_data BYTEA,

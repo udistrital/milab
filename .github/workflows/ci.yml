@@ -483,7 +483,7 @@ jobs:
       - name: Actualizar estructura de inventarios en milab
         if: steps.estrategia.outputs.recreate != 'true'
         run: |
-          set -eu
+          set -euo pipefail
           cd /home/ubuntu/prod
 
           db_user=$(sudo docker inspect milabud_db_pruebas --format '{{range .Config.Env}}{{println .}}{{end}}' | awk -F= '$1=="POSTGRES_USER" {print $2; exit}')
@@ -491,6 +491,10 @@ jobs:
 
           if [ -z "$db_user" ] || [ -z "$db_name" ]; then
             echo 'No se pudieron resolver POSTGRES_USER o POSTGRES_DB para aplicar el esquema de inventarios.' >&2
+            exit 1
+          fi
+          if [ "$db_name" != 'milabud_db_pruebas' ]; then
+            echo "ERROR: la migración solo está autorizada para milabud_db_pruebas; se encontró $db_name." >&2
             exit 1
           fi
 
@@ -502,75 +506,127 @@ jobs:
           milab_schema_count=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_namespace WHERE nspname = 'milab';")
           milab_relation_count=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'milab' AND c.relkind IN ('r', 'p', 'v', 'm', 'f');")
           modular_schema_count=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_namespace WHERE nspname IN ('core', 'inventarios', 'prestamos', 'capacitacion', 'certificados', 'encuentros', 'hojas_vida', 'sanciones', 'auditoria');")
-          if [ "$milab_schema_count" != '1' ] || [ "$milab_relation_count" = '0' ] || [ "$modular_schema_count" != '0' ]; then
-            echo 'ERROR: se requiere una base ya migrada y validada con todos los objetos de aplicación en milab; no se modificó la base.' >&2
+          schema_migration_needed=false
+          if [ "$modular_schema_count" != '0' ]; then
+            if [ "$milab_relation_count" != '0' ]; then
+              echo 'ERROR: hay relaciones tanto en milab como en esquemas modulares; resuelva las colisiones antes de migrar.' >&2
+              exit 1
+            fi
+            schema_migration_needed=true
+          elif [ "$milab_schema_count" != '1' ] || [ "$milab_relation_count" = '0' ]; then
+            echo 'ERROR: la base no tiene un esquema de aplicación reconocible; no se modificó.' >&2
             exit 1
           fi
 
+          sudo docker compose --env-file /opt/.env build milabud
+
+          app_stopped=false
+          migration_committed=false
+          restore_db=''
+          restore_app_after_failure() {
+            exit_code=$?
+            if [ -n "$restore_db" ]; then
+              if ! sudo docker exec milabud_db_pruebas dropdb --if-exists -U "$db_user" "$restore_db"; then
+                echo "ERROR: no se pudo eliminar la base temporal $restore_db." >&2
+              fi
+            fi
+            if [ "$exit_code" -ne 0 ] && [ "$app_stopped" = true ]; then
+              if [ "$migration_committed" = true ]; then
+                echo 'ERROR: la migración quedó aplicada; no se inició el binario anterior, incompatible con milab.' >&2
+              elif ! sudo docker compose --env-file /opt/.env up -d milabud; then
+                echo 'ERROR: no se pudo recuperar el servicio previo tras fallar la preparación de la migración.' >&2
+              fi
+            fi
+          }
+          trap restore_app_after_failure EXIT
+
           sudo docker compose --env-file /opt/.env stop milabud
+          app_stopped=true
+
+          if [ "$schema_migration_needed" = true ]; then
+            backup_dir=/opt/milab-backups/schema-migration
+            backup_stamp=$(date -u +%Y%m%dT%H%M%SZ)
+            backup_file="$backup_dir/milab_${db_name}_${backup_stamp}_$$.dump"
+            restore_db="milab_schema_validation_${backup_stamp//[^a-zA-Z0-9_]/_}_$$"
+            sudo install -d -m 700 "$backup_dir"
+            sudo docker exec milabud_db_pruebas pg_dump --format=custom --no-owner -U "$db_user" -d "$db_name" | sudo tee "$backup_file" >/dev/null
+            sudo chmod 600 "$backup_file"
+            sudo test -s "$backup_file"
+            sudo sh -c "docker exec -i milabud_db_pruebas pg_restore --list < '$backup_file' >/dev/null"
+            echo "Respaldo verificado: $backup_file"
+
+            sudo docker exec milabud_db_pruebas createdb -U "$db_user" "$restore_db"
+            sudo sh -c "docker exec -i milabud_db_pruebas pg_restore --exit-on-error --no-owner --role='$db_user' --username='$db_user' --dbname='$restore_db' < '$backup_file'"
+            sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$restore_db" < /opt/milab/sql-scripts/preprod/db_structure_inventarios.sql
+
+            restored_milab_count=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$restore_db" -t -A -c "SELECT COUNT(*) FROM pg_namespace WHERE nspname = 'milab';")
+            restored_relations=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$restore_db" -t -A -c "SELECT COUNT(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'milab' AND c.relkind IN ('r', 'p', 'v', 'm', 'f');")
+            restored_modular_count=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$restore_db" -t -A -c "SELECT COUNT(*) FROM pg_namespace WHERE nspname IN ('core', 'inventarios', 'prestamos', 'capacitacion', 'certificados', 'encuentros', 'hojas_vida', 'sanciones', 'auditoria');")
+            restored_extension_schema=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$restore_db" -t -A -c "SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'pgcrypto';")
+            restored_bad_functions=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$restore_db" -t -A -c "SELECT COUNT(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'milab' AND p.prosrc ~* '(core|inventarios|prestamos|capacitacion|certificados|encuentros|hojas_vida|sanciones|auditoria)\\.';")
+            restored_unvalidated_fks=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$restore_db" -t -A -c "SELECT COUNT(*) FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid JOIN pg_namespace n ON n.oid = r.relnamespace WHERE c.contype = 'f' AND NOT c.convalidated AND n.nspname = 'milab';")
+            restored_invalid_indexes=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$restore_db" -t -A -c "SELECT COUNT(*) FROM pg_index i JOIN pg_class t ON t.oid = i.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname = 'milab' AND (NOT i.indisvalid OR NOT i.indisready);")
+            if [ "$restored_milab_count" != '1' ] || [ "$restored_relations" = '0' ] || [ "$restored_modular_count" != '0' ] || [ "$restored_extension_schema" != 'milab' ] || [ "$restored_bad_functions" != '0' ] || [ "$restored_unvalidated_fks" != '0' ] || [ "$restored_invalid_indexes" != '0' ]; then
+              echo 'ERROR: la restauración o migración de validación no pasó las comprobaciones; la base original sigue intacta.' >&2
+              exit 1
+            fi
+            echo 'Respaldo restaurado y consolidación validada en una base aislada.'
+          fi
+
           if ! sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < /opt/milab/sql-scripts/preprod/db_structure_inventarios.sql; then
-            echo 'Falló el DDL de inventarios; se intentará recuperar el servicio anterior.' >&2
-            sudo docker compose --env-file /opt/.env up -d milabud || true
+            echo 'ERROR: falló el DDL de inventarios; se conservaron el respaldo y la base previa.' >&2
             exit 1
           fi
+          migration_committed=true
 
           remaining_milab_schema=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_namespace WHERE nspname = 'milab';")
           if [ "$remaining_milab_schema" != '1' ]; then
             echo 'ERROR: falta el esquema de aplicación milab después de aplicar el DDL.' >&2
-            sudo docker compose --env-file /opt/.env up -d milabud || true
             exit 1
           fi
 
           modular_schema_count=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_namespace WHERE nspname IN ('core', 'inventarios', 'prestamos', 'capacitacion', 'certificados', 'encuentros', 'hojas_vida', 'sanciones', 'auditoria');")
           if [ "$modular_schema_count" != '0' ]; then
             echo 'ERROR: se detectaron esquemas modulares fuera de milab después del DDL.' >&2
-            sudo docker compose --env-file /opt/.env up -d milabud || true
             exit 1
           fi
 
           unvalidated_foreign_keys=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid JOIN pg_namespace n ON n.oid = r.relnamespace WHERE c.contype = 'f' AND NOT c.convalidated AND n.nspname = 'milab';")
           if [ "$unvalidated_foreign_keys" != '0' ]; then
             echo "ERROR: quedaron $unvalidated_foreign_keys claves foráneas sin validar." >&2
-            sudo docker compose --env-file /opt/.env up -d milabud || true
             exit 1
           fi
           invalid_indexes=$(sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -t -A -c "SELECT COUNT(*) FROM pg_index i JOIN pg_class t ON t.oid = i.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname = 'milab' AND (NOT i.indisvalid OR NOT i.indisready);")
           if [ "$invalid_indexes" != '0' ]; then
             echo "ERROR: quedaron $invalid_indexes índices inválidos o no disponibles." >&2
-            sudo docker compose --env-file /opt/.env up -d milabud || true
             exit 1
           fi
 
           coordinator_assignment_table=$(sudo docker exec -i milabud_db_pruebas psql -U "$db_user" -d "$db_name" -t -A -c "SELECT to_regclass('milab.coordinador_ual_encargado') IS NOT NULL;")
           if [ "$coordinator_assignment_table" != 't' ]; then
             echo 'ERROR: no se creó milab.coordinador_ual_encargado.' >&2
-            sudo docker compose --env-file /opt/.env up -d milabud || true
             exit 1
           fi
 
           gestor_migration=/opt/milab/sql/20261021_gestor_laboratorio.sql
           if [ ! -r "$gestor_migration" ]; then
             echo "No se encontró la migración requerida: $gestor_migration" >&2
-            sudo docker compose --env-file /opt/.env up -d milabud || true
             exit 1
           fi
 
           if ! sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$gestor_migration"; then
-            echo 'Falló la inicialización del rol Gestor de laboratorio; se intentará recuperar el servicio anterior.' >&2
-            sudo docker compose --env-file /opt/.env up -d milabud || true
+            echo 'ERROR: falló la inicialización del rol Gestor de laboratorio.' >&2
             exit 1
           fi
 
           encounters_permissions_migration=/opt/milab/sql/20261021_encuentros_permissions.sql
           if [ ! -r "$encounters_permissions_migration" ]; then
             echo "No se encontró la migración requerida: $encounters_permissions_migration" >&2
-            sudo docker compose --env-file /opt/.env up -d milabud || true
             exit 1
           fi
 
           if ! sudo docker exec -i milabud_db_pruebas psql -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" < "$encounters_permissions_migration"; then
-            echo 'Falló la migración de permisos de Encuentros; se intentará recuperar el servicio anterior.' >&2
-            sudo docker compose --env-file /opt/.env up -d milabud || true
+            echo 'ERROR: falló la migración de permisos de Encuentros.' >&2
             exit 1
           fi
 
@@ -581,7 +637,7 @@ jobs:
         run: |
           set -eu
           cd /home/ubuntu/prod
-          sudo docker compose --env-file /opt/.env up -d --build milabud
+          sudo docker compose --env-file /opt/.env up -d milabud
 
       - name: Asegurar proxy publico operativo
         run: |
