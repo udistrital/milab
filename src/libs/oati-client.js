@@ -316,7 +316,6 @@ async function requestOatiPut(pathname, body, contentType = 'application/json') 
       )
     );
   } catch (error) {
-    logOatiFailure('PUT académico', url, error);
     markOatiCircuitFailure(error);
     if (isOatiUnavailableCandidate(error)) {
       throw wrapAsOatiUnavailable(error);
