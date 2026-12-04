@@ -10,13 +10,21 @@ async function fetchSanctionCategories({ activeOnly = true, client = pool } = {}
   return result.rows;
 }
 
-async function isActiveSanctionCategory(value, client = pool) {
-  if (typeof value !== 'string' || !value.trim() || value.trim().length > 500) return false;
+async function findActiveSanctionCategory(value, client = pool) {
+  if (typeof value !== 'string' || !value.trim() || value.trim().length > 500) return null;
   const result = await client.query(
     'SELECT id FROM categoria_sancion WHERE descripcion = $1 AND activo = TRUE LIMIT 1',
     [value.trim()]
   );
-  return result.rows.length > 0;
+  return result.rows[0] || null;
 }
 
-module.exports = { fetchSanctionCategories, isActiveSanctionCategory };
+async function isActiveSanctionCategory(value, client = pool) {
+  return Boolean(await findActiveSanctionCategory(value, client));
+}
+
+module.exports = {
+  fetchSanctionCategories,
+  findActiveSanctionCategory,
+  isActiveSanctionCategory,
+};

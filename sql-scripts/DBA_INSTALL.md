@@ -161,6 +161,10 @@ asignaciones oficiales. No crea UALs nuevos.
   db_structure_hojas_vida.sql, conforme al orden indicado.
 - db_seed_inventarios.sql se ejecuta despues de db_seed_certificacion.sql porque
   crea relaciones de equipo especializado para los cursos de prueba.
+- `multa.categoria_sancion_id` referencia `categoria_sancion.id` mediante
+  `fk_multa_categoria_sancion`. La migración asocia solo descripciones coincidentes
+  tras normalizar mayúsculas y espacios; conserva `cat_multa` como texto histórico y
+  deja el FK nulo cuando el valor no se puede asociar con seguridad.
 - En una base existente, aplique `sql/20261021_gestor_laboratorio.sql` antes de
   desplegar la aplicacion. El script de instalacion completa ya crea el rol y su
   opcion administrativa desde `db_seed_system.sql`.

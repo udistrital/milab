@@ -5,6 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const {
   fetchSanctionCategories,
+  findActiveSanctionCategory,
   isActiveSanctionCategory,
 } = require('../../../src/libs/sanction-categories');
 
@@ -61,6 +62,20 @@ test('category validation rejects empty, malformed, inactive and unknown values'
   assert.equal(calls, 0);
   assert.equal(await isActiveSanctionCategory(' Daño de equipos ', client), true);
   assert.equal(await isActiveSanctionCategory('Inactiva', client), false);
+});
+
+test('active category lookup returns its primary key for sanction inserts', async () => {
+  const client = {
+    query: async (sql, values) => {
+      assert.match(
+        sql,
+        /SELECT id FROM categoria_sancion WHERE descripcion = \$1 AND activo = TRUE/
+      );
+      assert.deepEqual(values, ['Daño de equipos']);
+      return { rows: [{ id: 17 }] };
+    },
+  };
+  assert.deepEqual(await findActiveSanctionCategory(' Daño de equipos ', client), { id: 17 });
 });
 
 test('missing catalog migration is not silently replaced by static options', async () => {

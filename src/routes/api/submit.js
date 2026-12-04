@@ -3,7 +3,7 @@ require('dotenv').config();
 const express = require('express');
 
 const pool = require('../../libs/db');
-const { isActiveSanctionCategory } = require('../../libs/sanction-categories');
+const { findActiveSanctionCategory } = require('../../libs/sanction-categories');
 const { resolveUsuarioIdForStudent } = require('../../libs/user-identity');
 const { requireRoles } = require('../middlewares/auth');
 const { isValidSanctionType, normalizeSanctionType } = require('../../libs/multa-config');
@@ -293,7 +293,8 @@ router.post('/', requireFineSubmissionAccess, async (req, res) => {
       'La sanción fue activada inmediatamente y el correo de notificación fue enviado.';
     let multaIdNueva = null;
 
-    if (!(await isActiveSanctionCategory(cat_multa, pool))) {
+    const sanctionCategory = await findActiveSanctionCategory(cat_multa, pool);
+    if (!sanctionCategory) {
       return res.render('home/message_error', {
         message: 'Categoría de sanción no disponible.',
         message2: 'Selecciona una categoría activa del catálogo y vuelve a intentarlo.',
@@ -323,9 +324,10 @@ router.post('/', requireFineSubmissionAccess, async (req, res) => {
     }
 
     const inserted = await pool.query(
-      'INSERT INTO multa (cat_multa, laboratorista_documento_id, usuario_sancionado_id, ual_id, fecha_multa, con_estado_multa, obs_multa, tipo_sancion, periodo) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id',
+      'INSERT INTO multa (cat_multa, categoria_sancion_id, laboratorista_documento_id, usuario_sancionado_id, ual_id, fecha_multa, con_estado_multa, obs_multa, tipo_sancion, periodo) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id',
       [
         cat_multa,
+        sanctionCategory.id,
         laboratorista.documento,
         usuarioIdSancionado,
         idUal,

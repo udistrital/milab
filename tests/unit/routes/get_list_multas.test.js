@@ -239,7 +239,8 @@ test('sanction edit preserves its original historical category but rejects inact
         );
         const update = calls.find((call) => call.sql.includes('UPDATE multa'));
         assert.equal(update.params[0], categoria);
-        assert.equal(update.params[2], '2020-01-15');
+        assert.equal(update.params[1], categoria === 'Nueva activa' ? 1 : null);
+        assert.equal(update.params[3], '2020-01-15');
       } else {
         assert.equal(response.body.view, 'home/message_error');
         assert.ok(!calls.some((call) => call.sql.includes('UPDATE multa')));

@@ -236,8 +236,9 @@ test('submit inserts once and redirects to the person information screen when lo
     const executedQueries = loaded.getExecutedQueries();
     const queries = executedQueries.map((item) => item.sql);
     const multaInsert = executedQueries.find((item) => item.sql.includes('INSERT INTO multa'));
-    assert.equal(multaInsert.params[5], 'ACTIVA');
-    assert.equal(multaInsert.params[7], 'Firma de compromiso de buen uso');
+    assert.equal(multaInsert.params[1], 1);
+    assert.equal(multaInsert.params[6], 'ACTIVA');
+    assert.equal(multaInsert.params[8], 'Firma de compromiso de buen uso');
     assert.equal(
       queries.filter((sql) => sql.includes('INSERT INTO multa')).length,
       1,
@@ -322,7 +323,8 @@ test('submit allows coordinador to register on behalf of an assigned laboratoris
 
     const queries = loaded.getExecutedQueries();
     const multaInsert = queries.find((item) => item.sql.includes('INSERT INTO multa'));
-    assert.equal(multaInsert.params[1], 'lab-99');
+    assert.equal(multaInsert.params[1], 1);
+    assert.equal(multaInsert.params[2], 'lab-99');
 
     const logInsert = queries.find((item) => item.sql.includes('INSERT INTO log'));
     assert.equal(logInsert.params[1], 'coord-1');

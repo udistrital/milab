@@ -5,6 +5,40 @@ BEGIN;
 SET search_path TO milab;
 SET TIME ZONE 'America/Bogota';
 
+ALTER TABLE multa
+    ADD COLUMN IF NOT EXISTS categoria_sancion_id INTEGER;
+
+UPDATE multa AS multa_row
+SET categoria_sancion_id = categoria.id
+FROM categoria_sancion AS categoria
+WHERE multa_row.categoria_sancion_id IS NULL
+  AND multa_row.cat_multa IS NOT NULL
+  AND LOWER(BTRIM(multa_row.cat_multa)) = LOWER(BTRIM(categoria.descripcion));
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conrelid = 'milab.multa'::regclass
+          AND conname = 'fk_multa_categoria_sancion'
+          AND contype = 'f'
+    ) THEN
+        ALTER TABLE multa
+            ADD CONSTRAINT fk_multa_categoria_sancion
+            FOREIGN KEY (categoria_sancion_id)
+            REFERENCES categoria_sancion(id)
+            ON DELETE RESTRICT;
+    END IF;
+END
+$$;
+
+CREATE INDEX IF NOT EXISTS idx_multa_categoria_sancion_id
+    ON multa(categoria_sancion_id);
+
+COMMENT ON COLUMN milab.multa.categoria_sancion_id IS
+    'Referencia a milab.categoria_sancion.id; NULL cuando la categoría histórica no coincide con el catálogo.';
+
 CREATE TEMP TABLE _milab_schema_migration_counts (
     relation_oid OID PRIMARY KEY,
     source_schema TEXT NOT NULL,

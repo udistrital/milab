@@ -4,7 +4,7 @@ const router = express.Router();
 const pool = require('../../libs/db');
 const {
   fetchSanctionCategories,
-  isActiveSanctionCategory,
+  findActiveSanctionCategory,
 } = require('../../libs/sanction-categories');
 const { resolveCoordinatorScope } = require('../../libs/faculty-scope');
 const { requireRoles, requireJsonRoles } = require('../middlewares/auth');
@@ -1186,7 +1186,8 @@ router.post('/editar', requireMultasEditAccess, async (req, res) => {
       });
     }
 
-    if (categoria !== scope.categoria && !(await isActiveSanctionCategory(categoria, client))) {
+    const sanctionCategory = await findActiveSanctionCategory(categoria, client);
+    if (categoria !== scope.categoria && !sanctionCategory) {
       client.release();
       return res.render('home/message_error', {
         message: 'Categoría de sanción no disponible.',
@@ -1198,12 +1199,13 @@ router.post('/editar', requireMultasEditAccess, async (req, res) => {
     await client.query(
       `UPDATE multa
        SET cat_multa = $1,
-           tipo_sancion = $2,
-           fecha_multa = $3,
+           categoria_sancion_id = COALESCE($2, categoria_sancion_id),
+           tipo_sancion = $3,
+           fecha_multa = $4,
            fecha_modificacion = CURRENT_TIMESTAMP
-       WHERE id = $4
+       WHERE id = $5
          AND con_estado_multa = 'ACTIVA'`,
-      [categoria, tipoSancion, fechaValidation.fecha, multaId]
+      [categoria, sanctionCategory?.id ?? null, tipoSancion, fechaValidation.fecha, multaId]
     );
     await client.query(
       'INSERT INTO log (nombre, documento, accion, persona) VALUES ($1, $2, $3, $4)',
