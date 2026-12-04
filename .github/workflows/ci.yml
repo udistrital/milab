@@ -493,8 +493,8 @@ jobs:
             echo 'No se pudieron resolver POSTGRES_USER o POSTGRES_DB para aplicar el esquema de inventarios.' >&2
             exit 1
           fi
-          if [ "$db_name" != 'milabud_db_pruebas' ]; then
-            echo "ERROR: la migración solo está autorizada para milabud_db_pruebas; se encontró $db_name." >&2
+          if [ "$db_name" != 'dbmilab' ]; then
+            echo "ERROR: la migración solo está autorizada para dbmilab; se encontró $db_name." >&2
             exit 1
           fi
 
