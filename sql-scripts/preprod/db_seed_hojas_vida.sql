@@ -65,4 +65,36 @@ SET can_view = TRUE,
     can_use = TRUE,
     fecha_modificacion = CURRENT_TIMESTAMP;
 
+
+-- Ventana de mantenimiento (solo administradores).
+INSERT INTO menu_item (section, parent_id, label, route, icon, order_index, activo)
+SELECT
+  'secondary',
+  parent.id,
+  'Ventana de mantenimiento',
+  '/milab/api/admin/ventana-mantenimiento',
+  'bi-cone-striped',
+  4,
+  TRUE
+FROM menu_item parent
+WHERE parent.section = 'secondary'
+  AND parent.label = 'Configuración'
+  AND parent.parent_id IS NULL
+  AND NOT EXISTS (
+    SELECT 1
+    FROM menu_item
+    WHERE route = '/milab/api/admin/ventana-mantenimiento'
+  );
+
+INSERT INTO rol_permiso (rol_id, menu_item_id, can_view, can_use)
+SELECT r.id, mi.id, TRUE, TRUE
+FROM rol r
+JOIN menu_item mi
+  ON mi.route = '/milab/api/admin/ventana-mantenimiento'
+WHERE r.nombre = 'admin'
+ON CONFLICT (rol_id, menu_item_id) DO UPDATE
+SET can_view = TRUE,
+    can_use = TRUE,
+    fecha_modificacion = CURRENT_TIMESTAMP;
+
 COMMIT;

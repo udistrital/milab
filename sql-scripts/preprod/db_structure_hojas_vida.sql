@@ -315,4 +315,20 @@ ALTER TABLE milab.multa
 COMMENT ON COLUMN milab.multa.periodo IS
     'Período académico de la sanción (1, 2 o 3). Se envía como DEU_PER al crear la deuda en SGA.';
 
+
+-- Ventana de mantenimiento: bloquea el acceso a MiLab para todos los usuarios
+-- excepto los administradores. El estado se guarda en el propio ítem de menú
+-- para no depender del sistema de archivos (los ambientes EC2 no lo conservan).
+ALTER TABLE milab.menu_item
+    ADD COLUMN IF NOT EXISTS mantenimiento_activo BOOLEAN NOT NULL DEFAULT FALSE;
+
+ALTER TABLE milab.menu_item
+    ADD COLUMN IF NOT EXISTS mantenimiento_mensaje TEXT;
+
+COMMENT ON COLUMN milab.menu_item.mantenimiento_activo IS
+    'Cuando es TRUE en el ítem "Ventana de mantenimiento", bloquea el acceso a MiLab para todos los usuarios excepto los administradores.';
+
+COMMENT ON COLUMN milab.menu_item.mantenimiento_mensaje IS
+    'Mensaje mostrado a los usuarios mientras la ventana de mantenimiento está activa. Vacío = mensaje por defecto.';
+
 COMMIT;
