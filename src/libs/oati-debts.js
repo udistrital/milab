@@ -156,7 +156,7 @@ const SGA_OTHER_CONCEPT_TYPES = Object.freeze({
 
 const SGA_MILAB_CONCEPT_CODE = 9;
 const SGA_ACTIVE_DEBT_STATE = '1';
-const SGA_SETTLED_DEBT_STATE = '4';
+const SGA_SETTLED_DEBT_STATE = '5';
 // const SGA_ACADEMIC_PERIOD_SEGMENT = 'A'; // Se usaba en fetchAcademicPeriod (desactivado).
 
 // Helpers usados por fetchAcademicPeriod (desactivado). Se mantienen comentados
