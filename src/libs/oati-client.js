@@ -309,12 +309,12 @@ async function requestOatiPut(pathname, body, contentType = 'application/json') 
 }
 
 function getAcademicServicePath(servicePath) {
-  const isProductionLookupInTest =
+  const isProductionServiceInTest =
     String(config.env || '')
       .trim()
       .toLowerCase() === 'test' &&
-    /^datos_basicos_activos_cedula(?:\/|$)/.test(servicePath);
-  const serviceName = isProductionLookupInTest
+    /^(?:datos_basicos_activos_cedula|estados_codigo)(?:\/|$)/.test(servicePath);
+  const serviceName = isProductionServiceInTest
     ? config.oatiProductionServiceName
     : config.oatiServiceName;
 

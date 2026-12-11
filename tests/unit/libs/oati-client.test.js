@@ -215,7 +215,7 @@ test('getAcademicServicePath uses the service namespace configured for the envir
   }
 });
 
-test('test environment sends only student lookup paths to the production service namespace', () => {
+test('test environment sends student lookup and state paths to the production namespace', () => {
   const loaded = loadOatiClient({
     postImpl: async () => ({ data: {} }),
     getImpl: async () => ({ data: {} }),
@@ -235,12 +235,20 @@ test('test environment sends only student lookup paths to the production service
       loaded.oatiClient.getAcademicServicePath('consultar_estado_docente/12345'),
       'wso2eiserver/services/academica_pruebas/consultar_estado_docente/12345'
     );
+    assert.equal(
+      loaded.oatiClient.getAcademicServicePath('estados_codigo/A'),
+      'wso2eiserver/services/servicios_academicos_produccion/estados_codigo/A'
+    );
+    assert.equal(
+      loaded.oatiClient.getAcademicServicePath('carrera/0'),
+      'wso2eiserver/services/academica_pruebas/carrera/0'
+    );
   } finally {
     loaded.restore();
   }
 });
 
-test('production environment keeps student lookup paths in its configured namespace', () => {
+test('production environment keeps student lookup and state paths in its configured namespace', () => {
   const loaded = loadOatiClient({
     postImpl: async () => ({ data: {} }),
     getImpl: async () => ({ data: {} }),
@@ -255,6 +263,10 @@ test('production environment keeps student lookup paths in its configured namesp
     assert.equal(
       loaded.oatiClient.getAcademicServicePath('datos_basicos_activos_cedula/12345'),
       'wso2eiserver/services/academica_pruebas/datos_basicos_activos_cedula/12345'
+    );
+    assert.equal(
+      loaded.oatiClient.getAcademicServicePath('estados_codigo/A'),
+      'wso2eiserver/services/academica_pruebas/estados_codigo/A'
     );
   } finally {
     loaded.restore();
