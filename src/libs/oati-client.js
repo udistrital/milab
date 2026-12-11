@@ -309,7 +309,16 @@ async function requestOatiPut(pathname, body, contentType = 'application/json') 
 }
 
 function getAcademicServicePath(servicePath) {
-  return `wso2eiserver/services/${config.oatiServiceName}/${servicePath}`;
+  const isProductionLookupInTest =
+    String(config.env || '')
+      .trim()
+      .toLowerCase() === 'test' &&
+    /^datos_basicos_activos_cedula(?:\/|$)/.test(servicePath);
+  const serviceName = isProductionLookupInTest
+    ? config.oatiProductionServiceName
+    : config.oatiServiceName;
+
+  return `wso2eiserver/services/${serviceName}/${servicePath}`;
 }
 
 module.exports = {

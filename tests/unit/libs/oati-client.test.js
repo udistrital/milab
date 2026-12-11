@@ -31,6 +31,8 @@ function loadOatiClient({ postImpl, getImpl, configOverrides = {} }) {
         oatiBaseUrl: 'https://oati.test',
         oatiTokenUrl: 'https://oati.test/oauth2/token',
         oatiServiceName: 'servicios_academicos_produccion',
+        oatiProductionServiceName: 'servicios_academicos_produccion',
+        env: 'production',
         oatiRejectUnauthorized: false,
         ...configOverrides,
       },
@@ -207,6 +209,52 @@ test('getAcademicServicePath uses the service namespace configured for the envir
     assert.equal(
       loaded.oatiClient.getAcademicServicePath('carrera/0'),
       'wso2eiserver/services/academica_pruebas/carrera/0'
+    );
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('test environment sends only student lookup paths to the production service namespace', () => {
+  const loaded = loadOatiClient({
+    postImpl: async () => ({ data: {} }),
+    getImpl: async () => ({ data: {} }),
+    configOverrides: {
+      env: 'test',
+      oatiServiceName: 'academica_pruebas',
+      oatiProductionServiceName: 'servicios_academicos_produccion',
+    },
+  });
+
+  try {
+    assert.equal(
+      loaded.oatiClient.getAcademicServicePath('datos_basicos_activos_cedula/12345'),
+      'wso2eiserver/services/servicios_academicos_produccion/datos_basicos_activos_cedula/12345'
+    );
+    assert.equal(
+      loaded.oatiClient.getAcademicServicePath('consultar_estado_docente/12345'),
+      'wso2eiserver/services/academica_pruebas/consultar_estado_docente/12345'
+    );
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('production environment keeps student lookup paths in its configured namespace', () => {
+  const loaded = loadOatiClient({
+    postImpl: async () => ({ data: {} }),
+    getImpl: async () => ({ data: {} }),
+    configOverrides: {
+      env: 'production',
+      oatiServiceName: 'academica_pruebas',
+      oatiProductionServiceName: 'servicios_academicos_produccion',
+    },
+  });
+
+  try {
+    assert.equal(
+      loaded.oatiClient.getAcademicServicePath('datos_basicos_activos_cedula/12345'),
+      'wso2eiserver/services/academica_pruebas/datos_basicos_activos_cedula/12345'
     );
   } finally {
     loaded.restore();

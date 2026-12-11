@@ -43,6 +43,8 @@ const config = {
     process.env.OATI_PUBLIC_BASE_URL || 'https://autenticacion.portaloas.udistrital.edu.co',
   oatiUsePublic: false,
   oatiServiceName,
+  oatiProductionServiceName:
+    process.env.OATI_PRODUCTION_SERVICE_NAME || 'servicios_academicos_produccion',
   oatiDebtorsServiceName: oatiServiceName,
   edxCertApiUrl: process.env.EDX_CERT_API_URL || 'http://localhost:4000',
   edxCertTimeoutMs: Number(process.env.EDX_CERT_TIMEOUT_MS || 5000),
