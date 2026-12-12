@@ -125,15 +125,15 @@ test('fine removal updates the sanction status and renders success feedback', as
         {
           query: async (sql) => {
             if (
-              sql.includes(
-                'SELECT m.usuario_sancionado_id, m.con_estado_multa, m.ual_id, u.facultad_id'
-              )
+              sql.includes('SELECT m.usuario_sancionado_id') &&
+              sql.includes('m.con_estado_multa')
             ) {
               return {
                 rows: [
                   {
                     usuario_sancionado_id: 44,
                     con_estado_multa: 'ACTIVA',
+                    obs_multa: null,
                     ual_id: 12,
                     facultad_id: 7,
                   },
@@ -149,7 +149,7 @@ test('fine removal updates the sanction status and renders success feedback', as
               return { rows: [{ '?column?': 1 }] };
             }
 
-            if (sql.includes('UPDATE multa SET con_estado_multa')) {
+            if (sql.includes('UPDATE multa') && sql.includes('SET con_estado_multa')) {
               return { rowCount: 1, rows: [] };
             }
 
