@@ -14,6 +14,7 @@ const {
 } = require('../../libs/sanction-email');
 const { buildSanctionPersonReturnPath } = require('../../libs/sanction-person-lookup');
 const { renderModuleError } = require('../middlewares/error-handler');
+const { validateSanctionObservationLength } = require('../../libs/sga-receipt-metadata');
 
 const router = express.Router();
 
@@ -83,8 +84,15 @@ router.post('/', requireTeacherFineSubmissionAccess, async (req, res) => {
   const cat_multa = typeof rawCategory === 'string' ? rawCategory.trim() : '';
   const lookupToken = String(rawLookupToken || '').trim();
   const today = new Date().toISOString().slice(0, 10);
-
   try {
+    const observationError = validateSanctionObservationLength(obs_multa);
+    if (observationError) {
+      return res.render('home/message_error', {
+        message: 'Observación demasiado larga.',
+        message2: observationError,
+        limit: null,
+      });
+    }
     if (!fecha_multa) {
       return res.render('home/message_error', {
         message: 'Fecha de sancion obligatoria.',

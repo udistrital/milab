@@ -61,6 +61,26 @@ test('allows a text field at its configured limit', () => {
   assert.equal(res.statusCode, 200);
 });
 
+test('limits sanction observations to 350 characters', () => {
+  const allowed = runMiddleware(
+    createRequest({
+      originalUrl: '/milab/api/submit',
+      body: { obs_multa: 'x'.repeat(350) },
+    })
+  );
+  const rejected = runMiddleware(
+    createRequest({
+      originalUrl: '/milab/api/submit',
+      body: { obs_multa: 'x'.repeat(351) },
+    })
+  );
+
+  assert.equal(allowed.nextCalled, true);
+  assert.equal(rejected.nextCalled, false);
+  assert.equal(rejected.res.statusCode, 400);
+  assert.match(rejected.res.payload.message2, /350 caracteres/);
+});
+
 test('rejects oversized fields and returns JSON for API requests', () => {
   const { res, nextCalled } = runMiddleware(
     createRequest({

@@ -230,7 +230,7 @@
                   data-sancion-dependencia="<%= multa.laboratorio_dependencia || '' %>"
                   data-sancion-categoria="<%= multa.cat_multa %>"
                   data-sancion-tipo="<%= multa.tipo_sancion || 'Por definir' %>"
-                  data-sancion-observaciones="<%= multa.obs_multa || 'Sin observaciones' %>"
+                  data-sancion-observaciones="<%= displaySanctionObservation(multa.obs_multa) || 'Sin observaciones' %>"
                 >
                   <i class="bi bi-check2-circle" aria-hidden="true"></i>
                 </button>

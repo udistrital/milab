@@ -4,6 +4,7 @@ const path = require('node:path');
 const express = require('express');
 const request = require('supertest');
 const ejs = require('ejs');
+const { stripSanctionObservationMetadata } = require('../../../src/libs/sga-receipt-metadata');
 
 const routePath = path.resolve(__dirname, '../../../src/routes/api/sanciones.js');
 const dbPath = path.resolve(__dirname, '../../../src/libs/db.js');
@@ -19,6 +20,7 @@ function setup({
   notificationFailure = false,
   inactiveResponsible = false,
   updateAllowed = true,
+  claimRows = [],
 } = {}) {
   const originals = new Map();
   const calls = [];
@@ -30,6 +32,7 @@ function setup({
     if (sql.includes('SELECT id FROM usuario')) return { rows: [{ id: 7 }] };
     if (sql.includes('SELECT documento FROM laboratorista'))
       return { rows: [{ documento: '456' }] };
+    if (sql.includes('SELECT r.*')) return { rows: claimRows };
     if (sql.includes('FROM multa WHERE'))
       return {
         rows: ownSanction
@@ -292,6 +295,28 @@ test('inbox is restricted to assigned claims; admin and general coordinator can 
 
 test('laboratorista can open the claims form with no claims and receives an empty result', async () => {
   const fixture = setup({ user: lab });
+
+  test('claims view receives observations without internal SGA metadata', async () => {
+    const fixture = setup({
+      user: lab,
+      claimRows: [
+        {
+          id: 11,
+          obs_multa: 'Observación visible\n[[MILAB_SGA:v1;periodo=2;id=84721;estado=2]]',
+        },
+      ],
+    });
+
+    try {
+      const response = await request(fixture.app).get('/reclamaciones');
+
+      assert.equal(response.status, 200);
+      assert.equal(response.body.locals.claims[0].obs_multa, 'Observación visible');
+      assert.doesNotMatch(response.body.locals.claims[0].obs_multa, /MILAB_SGA/);
+    } finally {
+      fixture.restore();
+    }
+  });
   try {
     const response = await request(fixture.app).get('/reclamaciones');
     assert.equal(response.status, 200);
@@ -392,6 +417,7 @@ test('student UI exposes a claim icon only for unclaimed active sanctions and es
       csrfToken: 'token',
       feedback: null,
       sanctions: rows,
+      displaySanctionObservation: stripSanctionObservationMetadata,
     }
   );
   assert.equal((html.match(/data-claim-action="claim"/g) || []).length, 1);

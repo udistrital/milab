@@ -295,12 +295,15 @@ document.addEventListener('click', function (event) {
 
   const sgaEstadoTarget = document.querySelector('[data-detail-field="sgaEstado"]');
   if (sgaEstadoTarget) {
-    if (fields.sgaDeudaId && fields.sgaDeudaEstado === '4') {
+    if (fields.sgaDeudaId && fields.sgaDeudaEstado === '5') {
       sgaEstadoTarget.innerHTML =
-        '<span class="badge rounded-pill text-bg-secondary" title="Deuda saldada en SGA; el recibo de pago quedó desbloqueado"><i class="bi bi-shield-slash" aria-hidden="true"></i> Saldada</span>';
+        '<span class="badge rounded-pill text-bg-secondary" title="Deuda saldada en SGA"><i class="bi bi-shield-slash" aria-hidden="true"></i> Saldada</span>';
+    } else if (fields.sgaDeudaId && fields.sgaDeudaEstado === '2') {
+      sgaEstadoTarget.innerHTML =
+        '<span class="badge rounded-pill text-bg-secondary" title="Deuda inactiva temporalmente en SGA"><i class="bi bi-shield-slash" aria-hidden="true"></i> Inactiva</span>';
     } else if (fields.sgaDeudaId) {
       sgaEstadoTarget.innerHTML =
-        '<span class="badge rounded-pill text-bg-dark" title="Bloqueo de recibo de pago generado en SGA"><i class="bi bi-shield-lock" aria-hidden="true"></i> Bloqueada</span>';
+        '<span class="badge rounded-pill text-bg-dark" title="Bloqueo de recibo de pago activo en SGA"><i class="bi bi-shield-lock" aria-hidden="true"></i> Bloqueada</span>';
     } else {
       sgaEstadoTarget.innerHTML = '<span class="text-muted">Sin bloqueo</span>';
     }

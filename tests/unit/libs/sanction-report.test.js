@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const ejs = require('ejs');
+const { stripSanctionObservationMetadata } = require('../../../src/libs/sga-receipt-metadata');
 
 const templatePath = path.resolve(__dirname, '../../../src/views/home/get_list_multas.ejs');
 const cellsPath = path.resolve(__dirname, '../../../src/views/partials/sanction-report-cells.ejs');
@@ -9,6 +10,10 @@ const infoCellPath = path.resolve(__dirname, '../../../src/views/partials/sancti
 const actionsCellPath = path.resolve(
   __dirname,
   '../../../src/views/partials/sanction-actions-cell.ejs'
+);
+const receiptBlockCellPath = path.resolve(
+  __dirname,
+  '../../../src/views/partials/sanction-receipt-block-cell.ejs'
 );
 
 test('sanction report renders identity, name, laboratory, date, state and existing actions', async () => {
@@ -30,6 +35,7 @@ test('sanction report renders identity, name, laboratory, date, state and existi
     cspNonce: 'test-nonce',
     csrfToken: 'test-token',
     sgaConfigured: false,
+    displaySanctionObservation: stripSanctionObservationMetadata,
     sanctionCategories: [{ id: 1, nombre: 'Entrega', descripcion: 'Entrega tardía', activo: true }],
     sancionesEstudiantes: [sanction],
     sancionesDocentes: [{ ...sanction, id: 43, tipo_sancionado: 'docente' }],
@@ -138,6 +144,7 @@ test('sanction actions cell shows only icon actions allowed for each state', asy
     const html = await ejs.renderFile(actionsCellPath, {
       sanction: { id: 7, con_estado_multa: state, ...flags },
       sgaConfigured: false,
+      displaySanctionObservation: stripSanctionObservationMetadata,
     });
     assert.match(html, /<td class="app-sanction-actions">/);
     assert.match(html, /title="Ver detalle"\s+aria-label="Ver detalle"/);
@@ -156,7 +163,17 @@ test('sanction actions cell keeps only the detail icon when no state action is a
   const html = await ejs.renderFile(actionsCellPath, {
     sanction: { id: 8, con_estado_multa: 'SALDADA' },
     sgaConfigured: false,
+    displaySanctionObservation: stripSanctionObservationMetadata,
   });
   assert.equal((html.match(/<button/g) || []).length, 1);
   assert.match(html, /app-detail-button/);
+});
+
+test('receipt toggle explains when a new SGA debt is pending verification', async () => {
+  const html = await ejs.renderFile(receiptBlockCellPath, {
+    sanction: { id: 8, sga_deuda_estado: 'pending' },
+  });
+
+  assert.match(html, /Verificación de deuda pendiente en SGA/);
+  assert.match(html, /role="switch"[^>]*disabled/);
 });

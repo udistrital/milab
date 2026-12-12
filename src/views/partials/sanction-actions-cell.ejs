@@ -35,7 +35,7 @@
         data-sancion-dependencia="<%= sanction.laboratorio_dependencia || '' %>"
         data-sancion-categoria="<%= sanction.cat_multa %>"
         data-sancion-tipo="<%= sanction.tipo_sancion || 'Sin definir' %>"
-        data-sancion-observaciones="<%= sanction.obs_multa || 'Sin observaciones' %>"
+        data-sancion-observaciones="<%= displaySanctionObservation(sanction.obs_multa) || 'Sin observaciones' %>"
         data-sancion-action="<%= detailAction %>"
     >
         <i class="bi bi-eye" aria-hidden="true"></i>
@@ -68,7 +68,8 @@
             <i class="bi bi-pause-circle" aria-hidden="true"></i>
         </button>
     <% } else if (sanction.sga_deuda_id) { %>
-        <% const actionTitle = String(sanction.sga_deuda_estado || '') === '4' ? 'No se puede aplazar una sanción con deuda saldada en SGA' : 'No se puede aplazar una sanción con bloqueo de recibo de pago'; %>
+        <% const sgaEstado = String(sanction.sga_deuda_estado || ''); %>
+        <% const actionTitle = sgaEstado === '5' ? 'No se puede aplazar una sanción con deuda saldada en SGA' : sgaEstado === '2' ? 'No se puede aplazar una sanción con deuda inactiva en SGA' : 'No se puede aplazar una sanción con bloqueo de recibo de pago'; %>
         <span class="d-inline-flex" title="<%= actionTitle %>">
             <button
                 type="button"

@@ -24,6 +24,10 @@ const {
   sendSanctionActivationEmail,
 } = require('../../libs/sanction-email');
 const { settleSgaDebtForMultaId } = require('../../libs/sga-receipt-settlement');
+const {
+  getSanctionReceiptMetadata,
+  stripSanctionObservationMetadata,
+} = require('../../libs/sga-receipt-metadata');
 
 const router = express.Router();
 
@@ -553,7 +557,7 @@ router.post('/activar', requireDirectStateChange, async function (req, res) {
         nombre: studentInfo.nombre,
         codigo: referencia,
         tipoSancion: tipo_sancion,
-        observaciones: multaInfo.rows[0]?.obs_multa,
+        observaciones: stripSanctionObservationMetadata(multaInfo.rows[0]?.obs_multa),
         laboratorio: multaInfo.rows[0]?.ual,
         facultad: multaInfo.rows[0]?.laboratorio_facultad,
         dependencia: multaInfo.rows[0]?.laboratorio_dependencia,
@@ -704,10 +708,24 @@ router.post('/aplazar', requireApprovalAction, async function (req, res) {
     }
 
     const scopeFilter = buildMultaScopeFilter(scope, 2);
-    const blockedResult = await pool.query('SELECT sga_deuda_id FROM multa WHERE id = $1', [
-      multa_id,
-    ]);
-    if (blockedResult.rows[0]?.sga_deuda_id) {
+    const blockedResult = await pool.query(
+      `SELECT m.obs_multa,
+              to_jsonb(m)->>'sga_deuda_id' AS legacy_sga_deuda_id,
+              to_jsonb(m)->>'sga_deuda_estado' AS legacy_sga_deuda_estado,
+              to_jsonb(m)->>'periodo' AS legacy_periodo
+         FROM multa m
+        WHERE m.id = $1`,
+      [multa_id]
+    );
+    const multaMetadata = getSanctionReceiptMetadata(blockedResult.rows[0] || {});
+    if (multaMetadata.pending) {
+      return res.render('home/message_error', {
+        message: 'No se puede aplazar la sanción.',
+        message2: 'La deuda SGA está pendiente de verificación. Intenta nuevamente más tarde.',
+        limit: null,
+      });
+    }
+    if (multaMetadata.deudaId) {
       return res.render('home/message_error', {
         message: 'No se puede aplazar la sanción.',
         message2: 'La sanción tiene un bloqueo de recibo de pago generado en SGA.',
@@ -722,11 +740,11 @@ router.post('/aplazar', requireApprovalAction, async function (req, res) {
       FROM ual u
       WHERE m.id = $1
         AND m.con_estado_multa = 'ACTIVA'
-        AND m.sga_deuda_id IS NULL
+        AND m.obs_multa IS NOT DISTINCT FROM $3
         AND u.ual_id = m.ual_id
         AND ${scopeFilter.sql}
     `,
-      [multa_id, scopeFilter.value]
+      [multa_id, scopeFilter.value, blockedResult.rows[0]?.obs_multa ?? null]
     );
 
     if (result.rowCount === 0) {

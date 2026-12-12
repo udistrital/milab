@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const ejs = require('ejs');
+const { stripSanctionObservationMetadata } = require('../../../src/libs/sga-receipt-metadata');
 
 const workspaceRoot = path.resolve(__dirname, '../../../');
 const viewPath = path.join(workspaceRoot, 'src/views/home/sancion-person-actions.ejs');
@@ -56,6 +57,7 @@ function renderPaso2(overrides = {}) {
     sanctionHistoryError: '',
     sga: { configured: false, debts: [], failed: false },
     successFeedback: null,
+    displaySanctionObservation: stripSanctionObservationMetadata,
     ...overrides,
   });
 }

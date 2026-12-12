@@ -1,69 +1,120 @@
 const { sgaDebtService } = require('./oati-debts');
+const {
+  getSanctionReceiptMetadata,
+  serializeSanctionObservation,
+} = require('./sga-receipt-metadata');
 
-const SGA_DEBT_SETTLED_STATE = '4';
+const SGA_DEBT_ACTIVE_STATE = '1';
+const SGA_DEBT_INACTIVE_STATE = '2';
+const SGA_DEBT_SETTLED_STATE = '5';
+const LEGACY_SGA_DEBT_SETTLED_STATE = '4';
 
 function todayInBogota(now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(now);
 }
 
-async function settleReceiptForSanction(db, row) {
-  const periodo = Number(row?.periodo);
-  if (![1, 2, 3].includes(periodo)) {
-    throw new Error('La sanción no tiene un período académico válido para SGA.');
-  }
-  await sgaDebtService.settleStudentDebt({
-    deudaId: row.sga_deuda_id,
-    codigo: row.codigo_sancionado,
-    fechaSancion: row.fecha_multa_formateada,
-    periodo,
-    fechaPago: todayInBogota(),
+function receiptMetadata(row) {
+  const metadata = getSanctionReceiptMetadata(row);
+  if (!metadata.periodo || !metadata.deudaId) return null;
+  return metadata;
+}
+
+async function saveReceiptState(db, row, metadata, estado) {
+  const updatedObservation = serializeSanctionObservation(row.obs_multa, {
+    periodo: metadata.periodo,
+    deudaId: metadata.deudaId,
+    estado,
   });
-  const updateResult = await db.query(
-    `
-      UPDATE multa
-         SET sga_deuda_estado = $1,
-             fecha_modificacion = CURRENT_TIMESTAMP
-       WHERE id = $2
-         AND sga_deuda_id = $3
-         AND sga_deuda_estado IS DISTINCT FROM $1
-    `,
-    [SGA_DEBT_SETTLED_STATE, row.id, row.sga_deuda_id]
+  const result = await db.query(
+    `UPDATE multa
+        SET obs_multa = $1,
+            fecha_modificacion = CURRENT_TIMESTAMP
+      WHERE id = $2
+        AND obs_multa IS NOT DISTINCT FROM $3`,
+    [updatedObservation, row.id, row.obs_multa]
   );
 
-  return { deudaId: row.sga_deuda_id, updated: updateResult.rowCount > 0 };
+  if (!result.rowCount) {
+    throw new Error('La sanción cambió mientras se actualizaba su estado SGA. Vuelve a consultar.');
+  }
+
+  return { deudaId: metadata.deudaId, updated: true };
+}
+
+async function updateReceiptForSanction(db, row, estado) {
+  const metadata = receiptMetadata(row);
+  if (!metadata) {
+    throw new Error('La sanción no tiene una deuda SGA vinculada con período válido.');
+  }
+
+  const date = row.fecha_multa_formateada || row.fecha_multa;
+  await sgaDebtService.updateStudentDebtState({
+    deudaId: metadata.deudaId,
+    codigo: row.codigo_sancionado,
+    fechaSancion: date,
+    periodo: metadata.periodo,
+    estado,
+    fechaPago: estado === SGA_DEBT_SETTLED_STATE ? todayInBogota() : undefined,
+  });
+
+  return saveReceiptState(db, row, metadata, estado);
+}
+
+async function settleReceiptForSanction(db, row) {
+  return updateReceiptForSanction(db, row, SGA_DEBT_SETTLED_STATE);
+}
+
+async function setReceiptActiveForSanction(db, row) {
+  return updateReceiptForSanction(db, row, SGA_DEBT_ACTIVE_STATE);
+}
+
+async function setReceiptInactiveForSanction(db, row) {
+  return updateReceiptForSanction(db, row, SGA_DEBT_INACTIVE_STATE);
 }
 
 async function settleSgaDebtForMultaId(db, multaId) {
   const rowResult = await db.query(
     `
-      SELECT id,
-             sga_deuda_id,
-             sga_deuda_estado,
-             periodo,
-             tipo_sancionado,
-             codigo_sancionado,
-             TO_CHAR(fecha_multa, 'YYYY-MM-DD') AS fecha_multa_formateada
-        FROM multa
-       WHERE id = $1
+      SELECT m.id,
+             m.obs_multa,
+             m.fecha_multa,
+             TO_CHAR(m.fecha_multa, 'YYYY-MM-DD') AS fecha_multa_formateada,
+             COALESCE(pe.codigo::text, us.codigo::text, '') AS codigo_sancionado,
+             CASE WHEN pd.usuario_id IS NOT NULL THEN 'docente' ELSE 'estudiante' END AS tipo_sancionado,
+             to_jsonb(m)->>'sga_deuda_id' AS legacy_sga_deuda_id,
+             to_jsonb(m)->>'sga_deuda_estado' AS legacy_sga_deuda_estado,
+             to_jsonb(m)->>'periodo' AS legacy_periodo
+        FROM multa m
+        LEFT JOIN usuario us ON us.id = m.usuario_sancionado_id
+        LEFT JOIN perfil_estudiante pe ON pe.usuario_id = m.usuario_sancionado_id
+        LEFT JOIN perfil_docente pd ON pd.usuario_id = m.usuario_sancionado_id
+       WHERE m.id = $1
     `,
     [multaId]
   );
   const row = rowResult.rows[0];
-  if (!row) return null;
+  if (!row || row.tipo_sancionado !== 'estudiante') return null;
 
-  const tieneDeudaActiva =
-    Boolean(row.sga_deuda_id) &&
-    String(row.sga_deuda_estado || '') !== SGA_DEBT_SETTLED_STATE &&
-    row.tipo_sancionado === 'estudiante';
-
-  if (!tieneDeudaActiva) return null;
+  const metadata = receiptMetadata(row);
+  if (
+    !metadata ||
+    metadata.estado === SGA_DEBT_SETTLED_STATE ||
+    metadata.estado === LEGACY_SGA_DEBT_SETTLED_STATE
+  ) {
+    return null;
+  }
 
   return settleReceiptForSanction(db, row);
 }
 
 module.exports = {
+  LEGACY_SGA_DEBT_SETTLED_STATE,
+  SGA_DEBT_ACTIVE_STATE,
+  SGA_DEBT_INACTIVE_STATE,
   SGA_DEBT_SETTLED_STATE,
   settleReceiptForSanction,
   settleSgaDebtForMultaId,
+  setReceiptActiveForSanction,
+  setReceiptInactiveForSanction,
   todayInBogota,
 };

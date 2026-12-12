@@ -10,6 +10,11 @@ const facultyScopePath = path.resolve(__dirname, '../../../src/libs/faculty-scop
 const authPath = path.resolve(__dirname, '../../../src/routes/middlewares/auth.js');
 const oatiNamePath = path.resolve(__dirname, '../../../src/libs/oati-name.js');
 const oatiDebtsPath = path.resolve(__dirname, '../../../src/libs/oati-debts.js');
+const receiptSettlementPath = path.resolve(
+  __dirname,
+  '../../../src/libs/sga-receipt-settlement.js'
+);
+const { serializeSanctionObservation } = require('../../../src/libs/sga-receipt-metadata');
 
 function buildApp(route, user) {
   const app = express();
@@ -31,6 +36,8 @@ function loadRoute({
   sgaDebtServiceImpl,
 } = {}) {
   const originals = new Map();
+  originals.set(receiptSettlementPath, require.cache[receiptSettlementPath]);
+  delete require.cache[receiptSettlementPath];
   const rawSgaDebtService = sgaDebtServiceImpl || {
     isConfigured: () => false,
     async getActiveDebts() {
@@ -208,6 +215,7 @@ test('sanction edit preserves its original historical category but rejects inact
               {
                 con_estado_multa: 'ACTIVA',
                 cat_multa: 'Histórica inactiva',
+                obs_multa: null,
                 ual_id: 21,
                 facultad_id: 10,
               },
@@ -215,6 +223,7 @@ test('sanction edit preserves its original historical category but rejects inact
           };
         }
         if (sql.includes('FROM categoria_sancion')) return { rows: active ? [{ id: 1 }] : [] };
+        if (sql.includes('UPDATE multa')) return { rows: [], rowCount: 1 };
         return { rows: [] };
       },
     });
@@ -823,6 +832,43 @@ function locationAwareQuery(captured, extra) {
   };
 }
 
+function loadReceiptStateRoute({
+  sanction,
+  sgaDebtServiceImpl,
+  firstUpdateRowCount = 1,
+  secondUpdateRowCount = 1,
+}) {
+  const captured = { queries: [], updateCount: 0 };
+  const loaded = loadRoute({
+    clientQueryImpl: async (sql, params) => {
+      captured.queries.push({ sql, params });
+      if (sql.includes('UPDATE multa')) {
+        captured.updateCount += 1;
+        const rowCount =
+          captured.updateCount === 1
+            ? firstUpdateRowCount
+            : captured.updateCount === 2
+              ? secondUpdateRowCount
+              : 1;
+        return {
+          rowCount,
+          rows: [],
+        };
+      }
+      if (sql.includes('INSERT INTO log')) return { rowCount: 1, rows: [] };
+      if (sql.includes('FROM multa m')) return { rows: [{ ...sanction }] };
+      return { rows: [] };
+    },
+    sgaDebtServiceImpl: {
+      isConfigured: () => true,
+      getActiveDebts: async () => [],
+      ...sgaDebtServiceImpl,
+    },
+  });
+
+  return { ...loaded, captured };
+}
+
 test('get_list_multas admin can filter by facultad, dependencia and UAL', async () => {
   const captured = {};
   const loaded = loadRoute({ clientQueryImpl: locationAwareQuery(captured) });
@@ -932,6 +978,247 @@ test('get_list_multas laboratorista only filters assigned UALs', async () => {
 
     const invalid = await request(app).get('/?ual_id=abc');
     assert.match(invalid.body.locals.message, /Filtro de ubicación inválido/);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('blocking reactivates the linked SGA debt in state 1 without adding database columns', async () => {
+  const sanction = {
+    id: 41,
+    obs_multa: serializeSanctionObservation('Observación original', {
+      periodo: 2,
+      deudaId: '84721',
+      estado: '2',
+    }),
+    fecha_multa: '2026-09-01',
+    fecha_multa_formateada: '2026-09-01',
+    codigo_sancionado: '2024100001',
+    documento_sancionado: '12345',
+    nombre_sancionado: 'Estudiante de prueba',
+    tipo_sancionado: 'estudiante',
+    con_estado_multa: 'ACTIVA',
+  };
+  const captured = { updates: [] };
+  const loaded = loadReceiptStateRoute({
+    sanction,
+    sgaDebtServiceImpl: {
+      async updateStudentDebtState(args) {
+        captured.updates.push(args);
+        return args.deudaId;
+      },
+    },
+  });
+
+  try {
+    const app = buildApp(loaded.route, { tipo: 'admin', documento: '900' });
+    const response = await request(app).post('/41/bloquear-recibo');
+    const multaQuery = loaded.captured.queries.find(({ sql }) => sql.includes('FROM multa m'));
+    const savedObservation = loaded.captured.queries
+      .filter(({ sql }) => sql.includes('UPDATE multa'))
+      .at(-1).params[0];
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.reactivated, true);
+    assert.deepEqual(captured.updates, [
+      {
+        deudaId: '84721',
+        codigo: '2024100001',
+        fechaSancion: '2026-09-01',
+        periodo: 2,
+        estado: '1',
+        fechaPago: undefined,
+      },
+    ]);
+    assert.match(savedObservation, /;id=84721;estado=1\]\]$/);
+    assert.equal(savedObservation.startsWith('Observación original\n'), true);
+    assert.match(multaQuery.sql, /to_jsonb\(m\)->>'sga_deuda_id'/);
+    assert.doesNotMatch(multaQuery.sql, /m\.(?:sga_deuda_id|sga_deuda_estado|periodo)\b/);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('blocking creates one SGA debt and stores its returned ID beside the original observation', async () => {
+  const sanction = {
+    id: 43,
+    obs_multa: serializeSanctionObservation('Observación original', { periodo: 1 }),
+    fecha_multa: '2026-07-03',
+    fecha_multa_formateada: '2026-07-03',
+    codigo_sancionado: '2024100003',
+    documento_sancionado: '98765',
+    nombre_sancionado: 'Otra estudiante',
+    tipo_sancionado: 'estudiante',
+    con_estado_multa: 'ACTIVA',
+  };
+  const captured = { registration: null, observation: null };
+  let registrationCalls = 0;
+  const loaded = loadReceiptStateRoute({
+    sanction,
+    sgaDebtServiceImpl: {
+      buildDebtRegistrationPayload(args) {
+        captured.registration = args;
+        return { payload: true };
+      },
+      async registerStudentDebt() {
+        registrationCalls += 1;
+        return '556677';
+      },
+    },
+  });
+
+  try {
+    const app = buildApp(loaded.route, { tipo: 'admin', documento: '900' });
+    const response = await request(app).post('/43/bloquear-recibo');
+    const savedObservation = loaded.captured.queries
+      .filter(({ sql }) => sql.includes('UPDATE multa'))
+      .at(-1).params[0];
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.sga_deuda_id, '556677');
+    assert.deepEqual(captured.registration, {
+      codigo: '2024100003',
+      documento: '98765',
+      nombre: 'Otra estudiante',
+      observacion: 'Observación original',
+      fecha: '2026-07-03',
+      periodo: 1,
+    });
+    const reservation = loaded.captured.queries.filter(({ sql }) => sql.includes('UPDATE multa'))[0]
+      .params[0];
+    assert.match(reservation, /;estado=pending\]\]$/);
+    assert.equal(registrationCalls, 1);
+    assert.match(savedObservation, /;id=556677;estado=1\]\]$/);
+    assert.equal(savedObservation.startsWith('Observación original\n'), true);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('blocking does not create an SGA debt if the local reservation loses a race', async () => {
+  const sanction = {
+    id: 44,
+    obs_multa: serializeSanctionObservation('Observación original', { periodo: 1 }),
+    fecha_multa: '2026-07-04',
+    fecha_multa_formateada: '2026-07-04',
+    codigo_sancionado: '2024100004',
+    documento_sancionado: '98766',
+    tipo_sancionado: 'estudiante',
+    con_estado_multa: 'ACTIVA',
+  };
+  let registrationCalls = 0;
+  const loaded = loadReceiptStateRoute({
+    sanction,
+    firstUpdateRowCount: 0,
+    sgaDebtServiceImpl: {
+      buildDebtRegistrationPayload: () => ({}),
+      async registerStudentDebt() {
+        registrationCalls += 1;
+        return '556678';
+      },
+    },
+  });
+
+  try {
+    const app = buildApp(loaded.route, { tipo: 'admin', documento: '900' });
+    const response = await request(app).post('/44/bloquear-recibo');
+
+    assert.equal(response.status, 409);
+    assert.equal(response.body.ok, false);
+    assert.equal(registrationCalls, 0);
+    assert.equal(loaded.captured.updateCount, 1);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('a created SGA debt is inactivated and linked if saving the active marker fails', async () => {
+  const sanction = {
+    id: 45,
+    obs_multa: serializeSanctionObservation('Observación original', { periodo: 1 }),
+    fecha_multa: '2026-07-05',
+    fecha_multa_formateada: '2026-07-05',
+    codigo_sancionado: '2024100005',
+    documento_sancionado: '98767',
+    tipo_sancionado: 'estudiante',
+    con_estado_multa: 'ACTIVA',
+  };
+  const sgaUpdates = [];
+  const loaded = loadReceiptStateRoute({
+    sanction,
+    secondUpdateRowCount: 0,
+    sgaDebtServiceImpl: {
+      buildDebtRegistrationPayload: () => ({}),
+      async registerStudentDebt() {
+        return '556679';
+      },
+      async updateStudentDebtState(args) {
+        sgaUpdates.push(args);
+        return args.deudaId;
+      },
+    },
+  });
+
+  try {
+    const app = buildApp(loaded.route, { tipo: 'admin', documento: '900' });
+    const response = await request(app).post('/45/bloquear-recibo');
+    const savedObservation = loaded.captured.queries
+      .filter(({ sql }) => sql.includes('UPDATE multa'))
+      .at(-1).params[0];
+
+    assert.equal(response.status, 502);
+    assert.equal(response.body.ok, false);
+    assert.match(response.body.message, /Se inactivó y quedó vinculada/);
+    assert.deepEqual(
+      sgaUpdates.map(({ deudaId, estado }) => ({ deudaId, estado })),
+      [{ deudaId: '556679', estado: '2' }]
+    );
+    assert.match(savedObservation, /;id=556679;estado=2\]\]$/);
+    assert.equal(loaded.captured.updateCount, 3);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('turning receipt blocking off updates the same SGA debt to state 2', async () => {
+  const sanction = {
+    id: 42,
+    obs_multa: serializeSanctionObservation('Observación original', {
+      periodo: 3,
+      deudaId: '91234',
+      estado: '1',
+    }),
+    fecha_multa: '2026-08-02',
+    fecha_multa_formateada: '2026-08-02',
+    codigo_sancionado: '2024100002',
+    documento_sancionado: '67890',
+    tipo_sancionado: 'estudiante',
+    con_estado_multa: 'ACTIVA',
+  };
+  const captured = { updates: [] };
+  const loaded = loadReceiptStateRoute({
+    sanction,
+    sgaDebtServiceImpl: {
+      async updateStudentDebtState(args) {
+        captured.updates.push(args);
+        return args.deudaId;
+      },
+    },
+  });
+
+  try {
+    const app = buildApp(loaded.route, { tipo: 'admin', documento: '900' });
+    const response = await request(app).post('/42/inactivar-recibo');
+    const savedObservation = loaded.captured.queries.find(({ sql }) => sql.includes('UPDATE multa'))
+      .params[0];
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.sga_deuda_id, '91234');
+    assert.deepEqual(
+      captured.updates.map(({ deudaId, estado }) => ({ deudaId, estado })),
+      [{ deudaId: '91234', estado: '2' }]
+    );
+    assert.match(savedObservation, /;id=91234;estado=2\]\]$/);
   } finally {
     loaded.restore();
   }

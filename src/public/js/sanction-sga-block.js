@@ -105,25 +105,45 @@
           toggle.checked = false;
           toggle.disabled = false;
           await notify(
-            payload?.message || 'No fue posible generar el bloqueo de recibo de pago en SGA.'
+            payload?.message || 'No fue posible activar el bloqueo de recibo de pago en SGA.'
           );
           return;
         }
 
-        await notify('Bloqueo de recibo de pago generado en SGA.');
+        await notify(
+          payload?.reactivated
+            ? 'Bloqueo de recibo de pago reactivado en SGA.'
+            : 'Bloqueo de recibo de pago generado en SGA.'
+        );
         window.location.reload();
         return;
       }
 
-      // Al apagar el switch no se salda directamente en SGA: hay que usar
-      // "Saldar sanción" en el detalle. Se revierte el switch, se avisa y se
-      // abre el detalle de la sanción para que el usuario la salde desde allí.
-      toggle.checked = true;
-      await notify(
-        'Para saldar la deuda en SGA debes entrar al detalle de la sanción y usar "Saldar sanción". Allí se actualiza el estado en SGA.'
+      const accepted = await confirmAction(
+        '¿Inactivar temporalmente en SGA el bloqueo de recibo de pago de esta sanción?'
       );
-      const detailButton = toggle.closest('tr')?.querySelector('.app-detail-button');
-      if (detailButton) detailButton.click();
+      if (!accepted) {
+        toggle.checked = true;
+        return;
+      }
+
+      toggle.disabled = true;
+      const { ok, payload } = await postJson(
+        `${BASE}/${encodeURIComponent(multaId)}/inactivar-recibo`,
+        {}
+      );
+
+      if (!ok) {
+        toggle.checked = true;
+        toggle.disabled = false;
+        await notify(
+          payload?.message || 'No fue posible inactivar el bloqueo de recibo de pago en SGA.'
+        );
+        return;
+      }
+
+      await notify('Bloqueo de recibo de pago inactivado en SGA.');
+      window.location.reload();
     });
   });
 

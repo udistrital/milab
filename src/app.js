@@ -62,6 +62,7 @@ const { installConsoleBridge, installProcessHandlers, logger } = require('./libs
 const { requestLogger } = require('./routes/middlewares/request-logger');
 const { navigationMiddleware } = require('./routes/middlewares/navigation');
 const { validateFormTextLengths } = require('./routes/middlewares/form-text-limits');
+const { stripSanctionObservationMetadata } = require('./libs/sga-receipt-metadata');
 const {
   createApplicationErrorHandler,
   enrichErrorPayloadForAdmin,
@@ -317,6 +318,7 @@ app.use(
 );
 app.use(navigationMiddleware);
 app.use((req, res, next) => {
+  res.locals.displaySanctionObservation = stripSanctionObservationMetadata;
   res.locals.recaptchaSiteKey = process.env.RECAPTCHA_SITE_KEY || '';
   res.locals.environmentName = (process.env.NODE_ENV || 'development').trim();
   res.locals.isNonProductionEnvironment = res.locals.environmentName !== 'production';

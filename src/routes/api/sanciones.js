@@ -4,6 +4,7 @@ const { requireRoles } = require('../middlewares/auth');
 const { renderApplicationError } = require('../middlewares/error-handler');
 const { sendEmailNotification } = require('../../libs/email-notifications');
 const { buildAppUrl } = require('../../libs/app-url');
+const { sanitizeSanctionObservationTree } = require('../../libs/sga-receipt-metadata');
 const {
   claimError,
   hasClaimRole,
@@ -140,7 +141,7 @@ router.get('/reclamaciones', requireInbox, async (req, res) => {
         ).rows
       : [];
     return res.render('home/reclamaciones_sanciones', {
-      claims: result.rows,
+      claims: sanitizeSanctionObservationTree(result.rows),
       laboratoristas,
       isAdmin,
       readOnly,

@@ -18,7 +18,7 @@
               multa_id: sanction.id, cat_multa: sanction.cat_multa, laboratorio: sanction.laboratorio,
               laboratorio_facultad: sanction.laboratorio_facultad,
               laboratorio_dependencia: sanction.laboratorio_dependencia,
-              obs_multa: sanction.obs_multa, con_estado_multa: sanction.con_estado_multa,
+              obs_multa: displaySanctionObservation(sanction.obs_multa), con_estado_multa: sanction.con_estado_multa,
               fecha_multa: sanction.fecha_multa, creador: sanction.creador,
               id: sanction.reclamacion_id, texto: sanction.texto, fecha_creacion: sanction.fecha_reclamacion,
               respuesta: sanction.respuesta, decision: sanction.decision, fecha_respuesta: sanction.fecha_respuesta,

@@ -156,6 +156,7 @@ const SGA_OTHER_CONCEPT_TYPES = Object.freeze({
 
 const SGA_MILAB_CONCEPT_CODE = 9;
 const SGA_ACTIVE_DEBT_STATE = '1';
+const SGA_INACTIVE_DEBT_STATE = '2';
 const SGA_SETTLED_DEBT_STATE = '5';
 // const SGA_ACADEMIC_PERIOD_SEGMENT = 'A'; // Se usaba en fetchAcademicPeriod (desactivado).
 
@@ -404,8 +405,7 @@ class SgaDebtService {
   }
 
   // NOTA: la consulta de período académico a SGA quedó desactivada.
-  // El período (1, 2 o 3) ahora se registra al crear la sanción (columna multa.periodo)
-  // y se envía directamente como DEU_PER en el payload de la deuda.
+  // El período (1, 2 o 3) se conserva en metadata de obs_multa y se envía como DEU_PER.
   // async fetchAcademicPeriod() {
   //   if (!this.isConfigured()) {
   //     throw new Error('El servicio SGA no está configurado en este ambiente.');
@@ -476,11 +476,17 @@ class SgaDebtService {
     return deudaId;
   }
 
-  // Arma el cuerpo _putputdeudores_id para saldar (desbloquear) la deuda en SGA.
-  buildDebtSettlePayload({ deudaId, codigo, fechaSancion, periodo, fechaPago } = {}) {
+  buildDebtStatePayload({ deudaId, codigo, fechaSancion, periodo, estado, fechaPago } = {}) {
     const idDeuda = Number(deudaId);
     if (!Number.isInteger(idDeuda) || idDeuda <= 0) {
       throw new Error('La sanción no tiene un identificador de deuda válido para SGA.');
+    }
+
+    const debtState = String(estado ?? '').trim();
+    if (
+      ![SGA_ACTIVE_DEBT_STATE, SGA_INACTIVE_DEBT_STATE, SGA_SETTLED_DEBT_STATE].includes(debtState)
+    ) {
+      throw new Error('El estado solicitado para la deuda SGA no es válido.');
     }
 
     const codigoEstudiante = normalizeNumericIdentifier(codigo);
@@ -498,14 +504,17 @@ class SgaDebtService {
       throw new Error('El período académico no es válido para SGA.');
     }
 
-    const fechaDePago = String(fechaPago || '').slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaDePago)) {
-      throw new Error('La fecha de pago no es válida para SGA.');
+    let fechaDePago;
+    if (debtState === SGA_SETTLED_DEBT_STATE) {
+      fechaDePago = String(fechaPago || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaDePago)) {
+        throw new Error('La fecha de pago no es válida para SGA.');
+      }
     }
 
     return {
-      estado: SGA_SETTLED_DEBT_STATE,
-      fecha_pago: fechaDePago,
+      estado: debtState,
+      ...(fechaDePago ? { fecha_pago: fechaDePago } : {}),
       id: idDeuda,
       codigo_estudiante: Number(codigoEstudiante),
       anio: anioSancion,
@@ -513,18 +522,30 @@ class SgaDebtService {
     };
   }
 
-  // Salda (desbloquea) la deuda de la sanción en SGA. Devuelve el identificador saldado.
-  async settleStudentDebt({ deudaId, codigo, fechaSancion, periodo, fechaPago } = {}) {
+  // Arma el cuerpo _putputdeudores_id para saldar (desbloquear) la deuda en SGA.
+  buildDebtSettlePayload({ deudaId, codigo, fechaSancion, periodo, fechaPago } = {}) {
+    return this.buildDebtStatePayload({
+      deudaId,
+      codigo,
+      fechaSancion,
+      periodo,
+      estado: SGA_SETTLED_DEBT_STATE,
+      fechaPago,
+    });
+  }
+
+  async updateStudentDebtState({ deudaId, codigo, fechaSancion, periodo, estado, fechaPago } = {}) {
     if (!this.isConfigured()) {
       throw new Error('El servicio SGA no está configurado en este ambiente.');
     }
 
     const idDeuda = Number(deudaId);
-    const payload = this.buildDebtSettlePayload({
+    const payload = this.buildDebtStatePayload({
       deudaId,
       codigo,
       fechaSancion,
       periodo,
+      estado,
       fechaPago,
     });
 
@@ -535,6 +556,18 @@ class SgaDebtService {
     );
 
     return idDeuda;
+  }
+
+  // Salda (desbloquea) la deuda de la sanción en SGA. Devuelve el identificador saldado.
+  async settleStudentDebt({ deudaId, codigo, fechaSancion, periodo, fechaPago } = {}) {
+    return this.updateStudentDebtState({
+      deudaId,
+      codigo,
+      fechaSancion,
+      periodo,
+      estado: SGA_SETTLED_DEBT_STATE,
+      fechaPago,
+    });
   }
 
   parseResponse(response) {

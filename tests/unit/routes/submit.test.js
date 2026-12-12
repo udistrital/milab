@@ -238,8 +238,9 @@ test('submit inserts once and redirects to the person information screen when lo
     const queries = executedQueries.map((item) => item.sql);
     const multaInsert = executedQueries.find((item) => item.sql.includes('INSERT INTO multa'));
     assert.equal(multaInsert.params[5], 'ACTIVA');
+    assert.equal(multaInsert.params[6], 'Observacion de prueba\n[[MILAB_SGA:v1;periodo=1]]');
     assert.equal(multaInsert.params[7], 'Firma de compromiso de buen uso');
-    assert.equal(multaInsert.params[8], 1);
+    assert.doesNotMatch(multaInsert.sql, /periodo/i);
     assert.equal(
       queries.filter((sql) => sql.includes('INSERT INTO multa')).length,
       1,

@@ -15,8 +15,13 @@ const {
   resolveSgaLaboratoryConceptName,
 } = require('../../../src/libs/oati-debts');
 
-function createService({ serviceName = 'academica_pruebas', studentResponse, debtResponse } = {}) {
-  const calls = { academic: [], post: [] };
+function createService({
+  serviceName = 'academica_pruebas',
+  studentResponse,
+  debtResponse,
+  putResponse,
+} = {}) {
+  const calls = { academic: [], post: [], put: [] };
   const service = new SgaDebtService({
     serviceConfig: { oatiDebtorsServiceName: serviceName },
     academicServicePath: (servicePath) => servicePath,
@@ -31,6 +36,10 @@ function createService({ serviceName = 'academica_pruebas', studentResponse, deb
       return typeof debtResponse === 'function'
         ? debtResponse(...args)
         : debtResponse || '<deudas/>';
+    },
+    requestPut: async (...args) => {
+      calls.put.push(args);
+      return typeof putResponse === 'function' ? putResponse(...args) : putResponse || {};
     },
   });
 
@@ -169,6 +178,49 @@ test('SgaDebtService detects whether the environment configured the service', ()
   const { service } = createService({ serviceName: '' });
   assert.equal(service.isConfigured(), false);
   assert.equal(sgaDebtService.isConfigured(), Boolean(config.oatiDebtorsServiceName));
+});
+
+test('SgaDebtService updates an existing debt between active and inactive states by the same ID', async () => {
+  const { service, calls } = createService();
+  const sharedDebt = {
+    deudaId: '84721',
+    codigo: '2024100001',
+    fechaSancion: '2026-09-01',
+    periodo: 2,
+  };
+
+  await service.updateStudentDebtState({ ...sharedDebt, estado: '2' });
+  await service.updateStudentDebtState({ ...sharedDebt, estado: '1' });
+
+  assert.equal(calls.put.length, 2);
+  assert.equal(calls.put[0][0], 'wso2eiserver/services/academica_pruebas/deudores/84721');
+  assert.deepEqual(calls.put[0][1], {
+    _putputdeudores_id: {
+      estado: '2',
+      id: 84721,
+      codigo_estudiante: 2024100001,
+      anio: 2026,
+      periodo: 2,
+    },
+  });
+  assert.equal(calls.put[1][1]._putputdeudores_id.estado, '1');
+  assert.equal(calls.put[1][1]._putputdeudores_id.id, 84721);
+  assert.equal('fecha_pago' in calls.put[0][1]._putputdeudores_id, false);
+});
+
+test('SgaDebtService only includes payment date when setting the terminal settled state', async () => {
+  const { service, calls } = createService();
+
+  await service.settleStudentDebt({
+    deudaId: '84721',
+    codigo: '2024100001',
+    fechaSancion: '2026-09-01',
+    periodo: 2,
+    fechaPago: '2026-12-11',
+  });
+
+  assert.equal(calls.put[0][1]._putputdeudores_id.estado, '5');
+  assert.equal(calls.put[0][1]._putputdeudores_id.fecha_pago, '2026-12-11');
 });
 
 test('SgaDebtService resolves a document to student code and fetches active SGA debts', async () => {

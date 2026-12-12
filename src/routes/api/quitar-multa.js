@@ -9,6 +9,10 @@ const { renderModuleError } = require('../middlewares/error-handler');
 const { buildSanctionPersonReturnPath } = require('../../libs/sanction-person-lookup');
 const { buildSanctionListReturnPath } = require('../../libs/sanction-list-navigation');
 const { settleSgaDebtForMultaId } = require('../../libs/sga-receipt-settlement');
+const {
+  getSanctionReceiptMetadata,
+  serializeSanctionObservation,
+} = require('../../libs/sga-receipt-metadata');
 
 const router = express.Router();
 
@@ -77,7 +81,10 @@ router.post('/', requireFineRemovalAccess, async (req, res) => {
     // Primero obtenemos la información base y alcance de la multa
     const multaResult = await pool.query(
       `
-        SELECT m.usuario_sancionado_id, m.con_estado_multa, m.ual_id, u.facultad_id
+        SELECT m.usuario_sancionado_id, m.con_estado_multa, m.obs_multa, m.ual_id, u.facultad_id,
+               to_jsonb(m)->>'sga_deuda_id' AS legacy_sga_deuda_id,
+               to_jsonb(m)->>'sga_deuda_estado' AS legacy_sga_deuda_estado,
+               to_jsonb(m)->>'periodo' AS legacy_periodo
         FROM multa m
         INNER JOIN ual u ON u.ual_id = m.ual_id
         WHERE m.id = $1
@@ -96,6 +103,14 @@ router.post('/', requireFineRemovalAccess, async (req, res) => {
 
     const multaActual = multaResult.rows[0];
     const userType = String(req.session?.user?.tipo || '').toLowerCase();
+    const receiptMetadata = getSanctionReceiptMetadata(multaActual);
+    if (receiptMetadata.pending) {
+      return res.render('home/message_error', {
+        message: 'No se puede saldar la sanción.',
+        message2: 'La deuda SGA está pendiente de verificación. Intenta nuevamente más tarde.',
+        limit: null,
+      });
+    }
 
     if (userType === 'coordinador') {
       const coordinatorScope = await resolveCoordinatorScope(pool, getSessionDocument(req));
@@ -176,8 +191,16 @@ router.post('/', requireFineRemovalAccess, async (req, res) => {
     const referenciaSancionado = usuarioSancionado?.documento || 'desconocido';
 
     // Si la sanción tiene deuda activa en SGA, la saldamos antes de marcarla en MILAB.
+    let expectedObservation = multaActual.obs_multa;
     try {
-      await settleSgaDebtForMultaId(pool, conId);
+      const settlement = await settleSgaDebtForMultaId(pool, conId);
+      if (settlement?.updated && receiptMetadata.deudaId && receiptMetadata.periodo) {
+        expectedObservation = serializeSanctionObservation(multaActual.obs_multa, {
+          periodo: receiptMetadata.periodo,
+          deudaId: receiptMetadata.deudaId,
+          estado: '5',
+        });
+      }
     } catch (error) {
       if (error?.code === 'OATI_UNAVAILABLE') {
         return res.render('home/message_error', {
@@ -195,10 +218,22 @@ router.post('/', requireFineRemovalAccess, async (req, res) => {
     }
 
     // Actualizamos el estado de la multa
-    await pool.query('UPDATE multa SET con_estado_multa = $1 WHERE id = $2', [
-      con_estado_saldado,
-      conId,
-    ]);
+    const stateUpdate = await pool.query(
+      `UPDATE multa
+          SET con_estado_multa = $1,
+              fecha_modificacion = CURRENT_TIMESTAMP
+        WHERE id = $2
+          AND obs_multa IS NOT DISTINCT FROM $3`,
+      [con_estado_saldado, conId, expectedObservation]
+    );
+    if (!stateUpdate.rowCount) {
+      return res.render('home/message_error', {
+        message: 'No se pudo saldar la sanción.',
+        message2:
+          'La sanción cambió durante la operación. Vuelve a consultar e inténtalo nuevamente.',
+        limit: null,
+      });
+    }
 
     let documentoReal = getSessionDocument(req);
     if (userType === 'laboratorista') {

@@ -4,6 +4,7 @@ const { requireRoles } = require('../middlewares/auth');
 const { resolveSgaLaboratoryConceptName, sgaDebtService } = require('../../libs/oati-debts');
 const { getAcademicServicePath, requestOati } = require('../../libs/oati-client');
 const { renderBulkSanctionReport } = require('../../libs/bulk-sanction-report');
+const { sanitizeSanctionObservationTree } = require('../../libs/sga-receipt-metadata');
 const {
   renderApplicationError,
   respondOatiUnavailable,
@@ -191,7 +192,7 @@ async function fetchBulkStudentRows(entries) {
     ORDER BY t.orden
   `;
   const result = await pool.query(query, [entries.join(',')]);
-  return result.rows;
+  return sanitizeSanctionObservationTree(result.rows);
 }
 
 function buildBulkStudentRows(rows, sgaConfigured) {
