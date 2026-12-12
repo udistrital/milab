@@ -409,6 +409,51 @@ test('aprobacion_multa aplazar from listado redirects to sanctions list', async 
   }
 });
 
+test('aprobacion_multa lets an assigned laboratorista defer without faculty flags', async () => {
+  const loaded = loadRoute({
+    queryImpl: async (sql) => {
+      if (sql.includes('SELECT documento FROM laboratorista')) {
+        return { rows: [{ documento: 'lab-1' }] };
+      }
+
+      if (sql.includes('SELECT m.id, u.ual_id, u.facultad_id')) {
+        return { rows: [{ id: 33, ual_id: 12, facultad_id: 7 }] };
+      }
+
+      if (sql.includes('FROM laboratorista_ual')) {
+        return { rows: [{ '?column?': 1 }] };
+      }
+
+      if (sql.includes('SELECT m.obs_multa')) {
+        return { rows: [{ obs_multa: null }] };
+      }
+
+      if (sql.includes("SET con_estado_multa = 'APLAZADA'")) {
+        return { rowCount: 1, rows: [] };
+      }
+
+      if (sql.includes('SELECT u.documento FROM multa')) {
+        return { rows: [{ documento: '20241001' }] };
+      }
+
+      return { rows: [], rowCount: 1 };
+    },
+  });
+
+  try {
+    const app = buildApp(loaded.route, { tipo: 'laboratorista', documento: 'lab-user' });
+    const response = await request(app).post('/aplazar').type('form').send({
+      multa_id: '33',
+      source: 'listado',
+    });
+
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.location, '/milab/api/get_list_multas?success=aplazada');
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('aprobacion_multa does not defer a sanction while its SGA debt is pending verification', async () => {
   const calls = [];
   const loaded = loadRoute({

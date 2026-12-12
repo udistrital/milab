@@ -106,7 +106,12 @@ test('paso 2 student view keeps Agregar and removes the Retirar action', async (
   assert.match(html, /name="lookup_token" value="a{64}"/);
   assert.match(
     html,
-    /<a class="btn btn-outline-secondary" href="\/milab\/api\/get-info-multa\/get">Buscar otra persona<\/a>/
+    /id="sanctionActionsTop" data-sanction-actions-top[\s\S]*?<a class="btn btn-outline-secondary" href="\/milab\/api\/get-info-multa\/get">Buscar otro estudiante<\/a>/
+  );
+  assert.doesNotMatch(html, /Buscar otra persona/);
+  assert.match(
+    html,
+    /href="#sanctionActionsTop"[\s\S]*?aria-label="Ir al inicio del formulario"[\s\S]*?bi-arrow-up/
   );
 });
 

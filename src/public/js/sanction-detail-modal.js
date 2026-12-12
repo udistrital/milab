@@ -1,10 +1,30 @@
-/* global document, Option */
+/* global document, Option, window */
 
 let activeNameRequestController = null;
 let activeNameRequestId = 0;
 let activeNameRetryTimer = null;
 let activeSgaRequestController = null;
 let activeSgaRequestId = 0;
+
+function initializeSanctionObservationTooltips() {
+  const Tooltip = window.bootstrap?.Tooltip;
+  if (!Tooltip) {
+    return;
+  }
+
+  document.querySelectorAll('[data-sanction-observation-tooltip]').forEach((trigger) => {
+    if (!Tooltip.getInstance(trigger)) {
+      new Tooltip(trigger, {
+        container: 'body',
+        customClass: 'app-sanction-observation-tooltip',
+        placement: 'top',
+        trigger: 'hover focus',
+      });
+    }
+  });
+}
+
+initializeSanctionObservationTooltips();
 
 function todayInBogota() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });

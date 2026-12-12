@@ -83,66 +83,38 @@
   }
 
   toggles.forEach((toggle) => {
-    toggle.addEventListener('change', async function () {
-      const multaId = toggle.value;
-
-      if (toggle.checked) {
-        const accepted = await confirmAction(
-          '¿Generar el bloqueo de recibo de pago en SGA para esta sanción?'
-        );
-        if (!accepted) {
-          toggle.checked = false;
-          return;
-        }
-
-        toggle.disabled = true;
-        const { ok, payload } = await postJson(
-          `${BASE}/${encodeURIComponent(multaId)}/bloquear-recibo`,
-          {}
-        );
-
-        if (!ok) {
-          toggle.checked = false;
-          toggle.disabled = false;
-          await notify(
-            payload?.message || 'No fue posible activar el bloqueo de recibo de pago en SGA.'
-          );
-          return;
-        }
-
-        await notify(
-          payload?.reactivated
-            ? 'Bloqueo de recibo de pago reactivado en SGA.'
-            : 'Bloqueo de recibo de pago generado en SGA.'
-        );
-        window.location.reload();
-        return;
-      }
-
+    toggle.addEventListener('click', async function () {
+      const multaId = toggle.dataset.multaId;
+      const isActive = toggle.dataset.sgaBlockActive === 'true';
       const accepted = await confirmAction(
-        '¿Inactivar temporalmente en SGA el bloqueo de recibo de pago de esta sanción?'
+        isActive
+          ? '¿Inactivar temporalmente en SGA el bloqueo de recibo de pago de esta sanción?'
+          : '¿Activar el bloqueo de recibo de pago en SGA para esta sanción?'
       );
-      if (!accepted) {
-        toggle.checked = true;
-        return;
-      }
+      if (!accepted) return;
 
       toggle.disabled = true;
       const { ok, payload } = await postJson(
-        `${BASE}/${encodeURIComponent(multaId)}/inactivar-recibo`,
+        `${BASE}/${encodeURIComponent(multaId)}/${isActive ? 'inactivar-recibo' : 'bloquear-recibo'}`,
         {}
       );
 
       if (!ok) {
-        toggle.checked = true;
         toggle.disabled = false;
         await notify(
-          payload?.message || 'No fue posible inactivar el bloqueo de recibo de pago en SGA.'
+          payload?.message ||
+            `No fue posible ${isActive ? 'inactivar' : 'activar'} el bloqueo de recibo de pago en SGA.`
         );
         return;
       }
 
-      await notify('Bloqueo de recibo de pago inactivado en SGA.');
+      await notify(
+        isActive
+          ? 'Bloqueo de recibo de pago inactivado en SGA.'
+          : payload?.reactivated
+            ? 'Bloqueo de recibo de pago reactivado en SGA.'
+            : 'Bloqueo de recibo de pago generado en SGA.'
+      );
       window.location.reload();
     });
   });

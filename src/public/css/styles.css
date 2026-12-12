@@ -4211,6 +4211,65 @@ body.app-shell .app-sanction-info-list dd {
   overflow-wrap: anywhere;
 }
 
+body.app-shell [data-sanction-actions-top] {
+  scroll-margin-top: 1.5rem;
+}
+
+body.app-shell .app-sanction-person-top-link {
+  display: inline-grid;
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: 0;
+  place-items: center;
+  border-radius: 50%;
+}
+
+body.app-shell .app-sanction-observation-trigger {
+  display: inline-grid;
+  width: 1.8rem;
+  height: 1.8rem;
+  padding: 0;
+  place-items: center;
+  border: 1px solid rgba(168, 15, 18, 0.22);
+  border-radius: 50%;
+  background: rgba(168, 15, 18, 0.08);
+  color: #a80f12;
+  font-size: 0.9rem;
+  line-height: 1;
+  cursor: help;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+body.app-shell .app-sanction-observation-trigger:hover,
+body.app-shell .app-sanction-observation-trigger:focus-visible {
+  border-color: #a80f12;
+  background: #a80f12;
+  color: #fff;
+}
+
+body.app-shell .app-sanction-observation-trigger:focus-visible {
+  outline: 2px solid rgba(168, 15, 18, 0.35);
+  outline-offset: 2px;
+}
+
+body.app-shell .tooltip.app-sanction-observation-tooltip {
+  --bs-tooltip-bg: var(--bs-body-bg, #fff);
+  --bs-tooltip-color: var(--bs-body-color, #212529);
+  --bs-tooltip-max-width: min(24rem, calc(100vw - 1rem));
+  --bs-tooltip-opacity: 1;
+}
+
+body.app-shell .tooltip.app-sanction-observation-tooltip .tooltip-inner {
+  border: 1px solid var(--app-border, #dee2e6);
+  box-shadow: 0 0.5rem 1.25rem rgba(19, 30, 48, 0.18);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 body.app-shell .table-aprobacion-multas .btn {
   white-space: nowrap;
 }
@@ -4642,6 +4701,48 @@ body.app-shell .app-sanction-icon-action:hover {
 body.app-shell .app-sanction-icon-action:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 2px;
+}
+
+body.app-shell .app-sanctions-table .app-sanction-receipt-block-cell {
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+body.app-shell .app-sga-block-controls {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.5rem;
+}
+
+body.app-shell .app-sga-block-select {
+  flex: 0 0 auto;
+  float: none;
+  margin: 0 !important;
+}
+
+body.app-shell .app-sga-block-action {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  margin: 0;
+  line-height: 1;
+}
+
+body.app-shell .app-sga-block-action:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+body.app-shell .app-sga-block-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
 }
 
 body.app-shell .app-sanctions-report form > .d-flex {

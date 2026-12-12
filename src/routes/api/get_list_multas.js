@@ -779,12 +779,7 @@ async function addLaboratoristaActions(client, rows, req) {
       canActivate: state === 'PENDIENTE',
       canSaldar: state === 'POR SALDAR',
       // No se puede aplazar una sanción con bloqueo de recibo de pago vigente.
-      canAplazar:
-        state === 'ACTIVA' &&
-        !hasPendingReceiptVerification &&
-        !row.sga_deuda_id &&
-        (config?.permite_crear_multas_activas_directas === true ||
-          config?.permite_saldar_multas_directas === true),
+      canAplazar: state === 'ACTIVA' && !hasPendingReceiptVerification && !row.sga_deuda_id,
       canReactivar:
         state === 'APLAZADA' &&
         (config?.permite_crear_multas_activas_directas === true ||

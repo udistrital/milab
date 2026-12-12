@@ -263,7 +263,7 @@ async function resolveApprovalActionScope(req, multaId) {
   };
 }
 
-async function resolveAplazamientoActionScope(req, multaId) {
+async function resolveReactivationActionScope(req, multaId) {
   const role = String(req.session?.user?.tipo || '').toLowerCase();
 
   if (role === 'coordinador') {
@@ -354,7 +354,7 @@ async function resolveAplazamientoActionScope(req, multaId) {
     return {
       allowed: false,
       message2:
-        'La facultad no tiene habilitada por el coordinador la funcionalidad para aplazar o reactivar sanciones directamente.',
+        'La facultad no tiene habilitada por el coordinador la funcionalidad para reactivar sanciones directamente.',
     };
   }
 
@@ -697,7 +697,7 @@ router.post('/aplazar', requireApprovalAction, async function (req, res) {
   }
 
   try {
-    const scope = await resolveAplazamientoActionScope(req, multa_id);
+    const scope = await resolveApprovalActionScope(req, multa_id);
 
     if (!scope?.allowed) {
       return res.render('home/message_error', {
@@ -803,7 +803,7 @@ router.post('/reactivar', requireApprovalAction, async function (req, res) {
   }
 
   try {
-    const scope = await resolveAplazamientoActionScope(req, multa_id);
+    const scope = await resolveReactivationActionScope(req, multa_id);
 
     if (!scope?.allowed) {
       return res.render('home/message_error', {

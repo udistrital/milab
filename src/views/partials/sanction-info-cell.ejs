@@ -9,6 +9,7 @@
   };
   const stateStyle = stateStyles[state.toUpperCase()] || 'secondary';
   const fecha = sanction.fecha_multa_formateada || '';
+  const observation = (displaySanctionObservation(sanction.obs_multa) || 'Sin observaciones').trim();
 %>
 <td class="app-sanction-info-cell" data-order="<%= fecha %>">
   <dl class="app-sanction-info-list">
@@ -31,6 +32,23 @@
     <div>
       <dt>Estado</dt>
       <dd><span class="badge rounded-pill text-bg-<%= stateStyle %> app-sanction-state"><%= state || 'Sin estado' %></span></dd>
+    </div>
+    <div>
+      <dt>Observación</dt>
+      <dd>
+        <button
+          type="button"
+          class="app-sanction-observation-trigger"
+          data-sanction-observation-tooltip
+          data-bs-toggle="tooltip"
+          data-bs-placement="top"
+          data-bs-container="body"
+          title="Observación de la multa: <%= observation %>"
+          aria-label="Ver observación de la multa <%= sanction.id %>"
+        >
+          <i class="bi bi-receipt-cutoff" aria-hidden="true"></i>
+        </button>
+      </dd>
     </div>
     <% if (sanction.sga_deuda_id) { %>
       <% const sgaEstado = String(sanction.sga_deuda_estado || ''); %>
