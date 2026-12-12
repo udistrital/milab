@@ -110,10 +110,20 @@
   <% if (accountLinks.length) { %>
     <li><hr class="dropdown-divider"></li>
     <% accountLinks.forEach(function(item) { %>
+      <% const isStudentSanctionsLink = activeRole === 'estudiante' && item.href === '/milab/api/sanciones/mis-sanciones'; %>
       <li>
-        <a class="dropdown-item" href="<%= item.href %>">
+        <a
+          class="dropdown-item <%= isStudentSanctionsLink ? 'app-profile-sanctions-link' : '' %>"
+          href="<%= item.href %>"
+          <% if (isStudentSanctionsLink && activeSanctionsCount > 0) { %>
+            aria-label="Mis sanciones: <%= activeSanctionsCount %> sanciones activas"
+          <% } %>
+        >
           <i class="bi <%= item.icon %>" aria-hidden="true"></i>
           <span><%= item.label %></span>
+          <% if (isStudentSanctionsLink && activeSanctionsCount > 0) { %>
+            <span class="app-nav-badge ms-auto" aria-hidden="true"><%= activeSanctionsCount %></span>
+          <% } %>
         </a>
       </li>
     <% }) %>

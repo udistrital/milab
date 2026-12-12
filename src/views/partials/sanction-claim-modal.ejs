@@ -39,7 +39,7 @@
           </div>
           <button type="submit" class="btn btn-primary mt-3" data-submit-lock="true" data-claim-submit>Enviar</button>
         </form>
-        <% if (studentView) { %>
+        <% if (studentView && !readOnly) { %>
           <form method="POST" data-claim-read-form class="d-none mt-3">
             <%- include('./csrf_field') %>
             <button type="submit" class="btn btn-outline-primary" data-submit-lock="true">Marcar respuesta como leída</button>

@@ -79,6 +79,31 @@ test('sidebar footer contains four accessible icon-only user actions', () => {
   ['Andres Mendez', '1024467835', 'Admin', '26/10/2026', '2.50 / 10.00 h'].forEach((value) =>
     assert.match(renderedProfileMenu, new RegExp(value))
   );
+
+  const renderedStudentMenu = ejs.render(profileMenu, {
+    sessionName: 'Estudiante de prueba',
+    sessionDocument: '12345',
+    sessionRole: 'Estudiante',
+    shouldShowAvatarSanctionsBadge: false,
+    activeSanctionsCount: 2,
+    activeSanctionsSummary: { items: [] },
+    formatSanctionDate: () => '',
+    sanctionsActionHref: '/milab/api/sanciones/mis-sanciones',
+    studentUsageSummary: null,
+    formatUsageHours: (value) => Number(value).toFixed(2),
+    activeRole: 'estudiante',
+    accountLinks: [
+      {
+        label: 'Mis sanciones',
+        href: '/milab/api/sanciones/mis-sanciones',
+        icon: 'bi-shield-exclamation',
+      },
+    ],
+  });
+  assert.match(renderedStudentMenu, /Mis sanciones/);
+  assert.match(renderedStudentMenu, /2 sanciones activas/);
+  assert.doesNotMatch(renderedStudentMenu, /Sanciones activas|app-sanction-item/);
+
   assert.doesNotMatch(footer, /<span class="visually-hidden">/);
   assert.match(
     styles,

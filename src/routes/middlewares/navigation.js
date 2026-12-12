@@ -146,6 +146,26 @@ function ensureCoordinatorSignatureAccountLink(navigation, roles) {
   };
 }
 
+function ensureStudentSanctionsAccountLink(navigation, roles) {
+  if (!normalizeRoles(roles).includes('estudiante')) {
+    return navigation;
+  }
+
+  const accountLinks = Array.isArray(navigation.accountLinks) ? [...navigation.accountLinks] : [];
+  const sanctionsHref = '/milab/api/sanciones/mis-sanciones';
+
+  if (!accountLinks.some((item) => item?.href === sanctionsHref)) {
+    const sanctionsLink = createLink('Mis sanciones', sanctionsHref, 'bi-shield-exclamation');
+    const profileIndex = accountLinks.findIndex((item) => item?.href === '/milab/api/profile');
+    accountLinks.splice(profileIndex >= 0 ? profileIndex : accountLinks.length, 0, sanctionsLink);
+  }
+
+  return {
+    ...navigation,
+    accountLinks,
+  };
+}
+
 function ensureDashboardMonitoringLink(navigation, roles) {
   if (!normalizeRoles(roles).includes('gestor_laboratorio')) {
     return navigation;
@@ -507,13 +527,16 @@ async function buildNavigation(user) {
           ? removePrestamosNavigation(menu)
           : menu;
       return ensureDashboardMonitoringLink(
-        ensureCoordinatorSignatureAccountLink(
-          removeSanctionAuthorizationLink({
-            isAuthenticated,
-            role: getPrimaryRole(roles),
-            roleLabel: formatRoleLabel(roles),
-            ...filteredMenu,
-          }),
+        ensureStudentSanctionsAccountLink(
+          ensureCoordinatorSignatureAccountLink(
+            removeSanctionAuthorizationLink({
+              isAuthenticated,
+              role: getPrimaryRole(roles),
+              roleLabel: formatRoleLabel(roles),
+              ...filteredMenu,
+            }),
+            roles
+          ),
           roles
         ),
         roles
@@ -527,10 +550,13 @@ async function buildNavigation(user) {
         ? removePrestamosNavigation(fallback)
         : fallback;
     return ensureDashboardMonitoringLink(
-      {
-        ...removeSanctionAuthorizationLink(filteredFallback),
-        roleLabel: formatRoleLabel(roles),
-      },
+      ensureStudentSanctionsAccountLink(
+        {
+          ...removeSanctionAuthorizationLink(filteredFallback),
+          roleLabel: formatRoleLabel(roles),
+        },
+        roles
+      ),
       roles
     );
   }
@@ -542,10 +568,13 @@ async function buildNavigation(user) {
       ? removePrestamosNavigation(fallback)
       : fallback;
   return ensureDashboardMonitoringLink(
-    {
-      ...removeSanctionAuthorizationLink(filteredFallback),
-      roleLabel: formatRoleLabel(roles),
-    },
+    ensureStudentSanctionsAccountLink(
+      {
+        ...removeSanctionAuthorizationLink(filteredFallback),
+        roleLabel: formatRoleLabel(roles),
+      },
+      roles
+    ),
     roles
   );
 }

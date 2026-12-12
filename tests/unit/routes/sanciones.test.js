@@ -14,8 +14,10 @@ const lab = { tipo: 'laboratorista', documento: '456' };
 
 function setup({
   user = student,
+  impersonationAdminUser = null,
   duplicate = false,
   ownSanction = true,
+  sanctionsRows = [],
   auditFailure = false,
   notificationFailure = false,
   inactiveResponsible = false,
@@ -26,12 +28,15 @@ function setup({
   const calls = [];
   const notifications = [];
   let releases = 0;
-  const session = { user };
+  const session = { user, ...(impersonationAdminUser ? { impersonationAdminUser } : {}) };
   const query = async (sql, params) => {
     calls.push({ sql, params });
     if (sql.includes('SELECT id FROM usuario')) return { rows: [{ id: 7 }] };
     if (sql.includes('SELECT documento FROM laboratorista'))
       return { rows: [{ documento: '456' }] };
+    if (sql.includes('SELECT m.id, m.cat_multa') && sql.includes('usuario_sancionado_id = $1')) {
+      return { rows: sanctionsRows };
+    }
     if (sql.includes('SELECT r.*')) return { rows: claimRows };
     if (sql.includes('FROM multa WHERE'))
       return {
@@ -143,6 +148,36 @@ test('student submits once to the creator and sees success; claim is committed b
   }
 });
 
+test('admin impersonating a student can view sanctions read-only', async () => {
+  const fixture = setup({
+    user: { ...student, __impersonating: true, __impersonatedBy: '900' },
+    impersonationAdminUser: { tipo: 'admin', documento: '900' },
+    sanctionsRows: [{ id: 9, cat_multa: 'Sanción activa', con_estado_multa: 'ACTIVA' }],
+  });
+
+  try {
+    const response = await request(fixture.app).get('/mis-sanciones');
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.view, 'home/mis_sanciones');
+    assert.equal(response.body.locals.readOnlyImpersonation, true);
+    assert.equal(response.body.locals.sanctions[0].id, 9);
+    assert.deepEqual(
+      fixture.calls.find((call) => call.sql.includes('SELECT id FROM usuario')).params,
+      ['123']
+    );
+    assert.deepEqual(
+      fixture.calls.find(
+        (call) => call.sql.includes('FROM multa m') && call.sql.includes('usuario_sancionado_id')
+      ).params,
+      [7]
+    );
+    assert.ok(!fixture.calls.some((call) => call.sql.includes('INSERT INTO reclamacion_sancion')));
+  } finally {
+    fixture.restore();
+  }
+});
+
 test('claim uniqueness, ownership and malformed input fail without notification or commit', async () => {
   for (const [options, payload, status] of [
     [{ duplicate: true }, { texto: 'Revisión' }, 409],
@@ -183,6 +218,24 @@ test('non-student and impersonated sessions cannot submit a claim', async () => 
     } finally {
       fixture.restore();
     }
+  }
+});
+
+test('admin impersonating a student still cannot submit a claim', async () => {
+  const fixture = setup({
+    user: { ...student, __impersonating: true },
+    impersonationAdminUser: { tipo: 'admin', documento: '900' },
+  });
+  try {
+    const response = await request(fixture.app)
+      .post('/mis-sanciones/9/reclamar')
+      .send({ texto: 'Revisión' });
+
+    assert.equal(response.body.view, 'home/message_error');
+    assert.ok(!fixture.calls.some((call) => call.sql.includes('INSERT INTO reclamacion_sancion')));
+    assert.equal(fixture.notifications.length, 0);
+  } finally {
+    fixture.restore();
   }
 });
 
@@ -431,4 +484,20 @@ test('student UI exposes a claim icon only for unclaimed active sanctions and es
   assert.match(html, /Facultad: Facultad de Ingeniería/);
   assert.match(html, /Dependencia: Departamento de Física/);
   assert.match(html, /8\/10\/2026/);
+
+  const readOnlyHtml = await ejs.renderFile(
+    path.resolve(__dirname, '../../../src/views/home/mis_sanciones.ejs'),
+    {
+      tipo: 'estudiante',
+      cspNonce: 'test',
+      csrfToken: 'token',
+      feedback: null,
+      sanctions: [rows[0]],
+      readOnlyImpersonation: true,
+      displaySanctionObservation: stripSanctionObservationMetadata,
+    }
+  );
+  assert.match(readOnlyHtml, /Vista de solo lectura durante la suplantación administrativa/);
+  assert.doesNotMatch(readOnlyHtml, /data-claim-action="claim"/);
+  assert.doesNotMatch(readOnlyHtml, /data-claim-read-form/);
 });

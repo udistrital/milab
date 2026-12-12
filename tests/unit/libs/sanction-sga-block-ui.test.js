@@ -9,7 +9,7 @@ const script = fs.readFileSync(
   'utf8'
 );
 
-function createHarness({ active }) {
+function createHarness({ active, serverResponse }) {
   const listeners = new Map();
   const requests = [];
   const confirmations = [];
@@ -46,7 +46,7 @@ function createHarness({ active }) {
   };
   const fetch = async (url, options) => {
     requests.push({ url, options });
-    return { ok: true, json: async () => ({}) };
+    return serverResponse || { ok: true, json: async () => ({}) };
   };
 
   vm.runInNewContext(script, { document, window, fetch });
@@ -83,4 +83,27 @@ test('X action inactivates an active SGA receipt block', async () => {
   assert.equal(harness.requests[0].options.method, 'POST');
   assert.equal(harness.toggle.disabled, true);
   assert.equal(harness.getReloadCount(), 1);
+});
+
+test('receipt block displays server diagnostics when the API returns them', async () => {
+  const harness = createHarness({
+    active: false,
+    serverResponse: {
+      ok: false,
+      json: async () => ({
+        ok: false,
+        message: 'No fue posible generar el bloqueo de recibo de pago en SGA.',
+        adminErrorDetail:
+          'Tipo: Error\nMensaje: SGA upstream connection failed\nCodigo: ECONNRESET',
+      }),
+    },
+  });
+
+  await harness.click();
+
+  assert.match(harness.notifications[0], /No fue posible generar el bloqueo/);
+  assert.match(harness.notifications[0], /Detalle técnico \(solo visible para administradores\)/);
+  assert.match(harness.notifications[0], /SGA upstream connection failed/);
+  assert.equal(harness.toggle.disabled, false);
+  assert.equal(harness.getReloadCount(), 0);
 });

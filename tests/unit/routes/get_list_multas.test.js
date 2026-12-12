@@ -1118,6 +1118,63 @@ test('blocking creates one SGA debt and stores its returned ID beside the origin
   }
 });
 
+test('receipt block returns exception details only to administrators', async () => {
+  const sanction = {
+    id: 46,
+    obs_multa: serializeSanctionObservation('Observación original', { periodo: 1 }),
+    fecha_multa: '2026-07-06',
+    fecha_multa_formateada: '2026-07-06',
+    codigo_sancionado: '2024100006',
+    documento_sancionado: '98768',
+    nombre_sancionado: 'Estudiante de prueba',
+    tipo_sancionado: 'estudiante',
+    con_estado_multa: 'ACTIVA',
+  };
+  const createLoadedRoute = () =>
+    loadReceiptStateRoute({
+      sanction,
+      sgaDebtServiceImpl: {
+        buildDebtRegistrationPayload: () => ({}),
+        async registerStudentDebt() {
+          const error = new Error('SGA upstream connection failed');
+          error.code = 'ECONNRESET';
+          throw error;
+        },
+      },
+    });
+
+  const adminLoaded = createLoadedRoute();
+  let adminResponse;
+  try {
+    adminResponse = await request(
+      buildApp(adminLoaded.route, { tipo: 'admin', documento: '900' })
+    ).post('/46/bloquear-recibo');
+  } finally {
+    adminLoaded.restore();
+  }
+
+  assert.equal(adminResponse.status, 502);
+  assert.match(adminResponse.body.message, /No fue posible generar el bloqueo/);
+  assert.match(adminResponse.body.adminErrorDetail, /SGA upstream connection failed/);
+  assert.match(adminResponse.body.adminErrorDetail, /ECONNRESET/);
+  assert.match(adminResponse.body.adminErrorDetail, /POST \/46\/bloquear-recibo/);
+  assert.equal(adminResponse.body.error, undefined);
+
+  const nonAdminLoaded = createLoadedRoute();
+  let nonAdminResponse;
+  try {
+    nonAdminResponse = await request(
+      buildApp(nonAdminLoaded.route, { tipo: 'coordinador', documento: '900' })
+    ).post('/46/bloquear-recibo');
+  } finally {
+    nonAdminLoaded.restore();
+  }
+
+  assert.equal(nonAdminResponse.status, 502);
+  assert.equal(nonAdminResponse.body.adminErrorDetail, undefined);
+  assert.match(nonAdminResponse.body.message, /No fue posible generar el bloqueo/);
+});
+
 test('blocking does not create an SGA debt if the local reservation loses a race', async () => {
   const sanction = {
     id: 44,

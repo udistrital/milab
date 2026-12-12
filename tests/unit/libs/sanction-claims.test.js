@@ -7,6 +7,7 @@ const {
   respondToSanctionClaim,
   reassignSanctionClaim,
   fetchSanctionClaimHistory,
+  resolveClaimStudentForRead,
 } = require('../../../src/libs/sanction-claims');
 
 const student = { tipo: 'estudiante', documento: '123' };
@@ -65,6 +66,21 @@ test('claim uses the authenticated student and sanction creator, not body-suppli
   ]);
   assert.ok(db.calls.some((call) => call.sql.includes('INSERT INTO log')));
   assert.ok(!db.calls.some((call) => call.sql.includes('UPDATE multa')));
+});
+
+test('only an admin impersonating a student can resolve that student for read-only access', async () => {
+  const impersonatedStudent = { ...student, __impersonating: true };
+  const db = client();
+
+  assert.equal(await resolveClaimStudentForRead(db, impersonatedStudent, { tipo: 'admin' }), 7);
+  assert.deepEqual(db.calls[0].params, ['123']);
+
+  const unverifiedAdmin = client();
+  await assert.rejects(
+    resolveClaimStudentForRead(unverifiedAdmin, impersonatedStudent, { tipo: 'laboratorista' }),
+    { status: 403 }
+  );
+  assert.equal(unverifiedAdmin.calls.length, 0);
 });
 
 test('claim text accepts 500 characters and rejects empty, whitespace, oversized and malformed values', async () => {
