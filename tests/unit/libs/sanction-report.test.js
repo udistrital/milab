@@ -191,7 +191,7 @@ test('sanction actions cell keeps only the detail icon when no state action is a
   assert.match(html, /app-detail-button/);
 });
 
-test('receipt action displays a check button to activate an inactive SGA debt', async () => {
+test('receipt action disables activation when an inactive SGA debt is already linked', async () => {
   const html = await ejs.renderFile(receiptBlockCellPath, {
     sanction: {
       id: 8,
@@ -204,11 +204,13 @@ test('receipt action displays a check button to activate an inactive SGA debt', 
   assert.match(html, /class="app-sga-block-controls"/);
   assert.match(html, /data-sga-block-active="false"/);
   assert.match(html, /aria-pressed="false"/);
-  assert.match(html, /title="Activar el bloqueo de recibo de pago en SGA"/);
-  assert.match(html, /bi-check-lg/);
+  assert.match(html, /La deuda ya está creada en SGA/);
+  assert.match(html, /app-sga-block-toggle[^>]*disabled/);
+  assert.match(html, /bi-lock-fill/);
+  assert.doesNotMatch(html, /app-sga-block-select/);
 });
 
-test('receipt action displays an X button to inactivate an active SGA debt', async () => {
+test('receipt action disables changes when an active SGA debt is already linked', async () => {
   const html = await ejs.renderFile(receiptBlockCellPath, {
     sanction: {
       id: 9,
@@ -220,8 +222,10 @@ test('receipt action displays an X button to inactivate an active SGA debt', asy
 
   assert.match(html, /data-sga-block-active="true"/);
   assert.match(html, /aria-pressed="true"/);
-  assert.match(html, /title="Inactivar temporalmente el bloqueo de recibo de pago en SGA"/);
-  assert.match(html, /bi-x-lg/);
+  assert.match(html, /La deuda ya está creada en SGA/);
+  assert.match(html, /app-sga-block-toggle[^>]*disabled/);
+  assert.match(html, /bi-lock-fill/);
+  assert.doesNotMatch(html, /app-sga-block-select/);
 });
 
 test('receipt action remains disabled while a new SGA debt is pending verification', async () => {

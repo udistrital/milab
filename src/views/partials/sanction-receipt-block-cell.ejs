@@ -6,7 +6,7 @@
   const puedeBloquear = Boolean(sanction.canBloquearRecibo);
   const puedeInactivar = Boolean(sanction.canInactivarRecibo);
   const tieneDeudaSga = Boolean(sanction.sga_deuda_id);
-  const seleccionable = puedeBloquear;
+  const seleccionable = puedeBloquear && !tieneDeudaSga && !pendiente && !saldado;
   const toggleDisabled = pendiente || saldado || tieneDeudaSga || !puedeBloquear;
   const toggleTone = pendiente || saldado || tieneDeudaSga
     ? 'btn-outline-secondary'
@@ -34,7 +34,7 @@
         type="checkbox"
         value="<%= sanction.id %>"
         id="sga-block-select-<%= sanction.id %>"
-        data-sga-block-eligible="<%= puedeBloquear ? 'true' : 'false' %>"
+        data-sga-block-eligible="<%= seleccionable ? 'true' : 'false' %>"
         data-sga-inactivate-eligible="<%= puedeInactivar ? 'true' : 'false' %>"
         data-sga-block-period="<%= sanction.periodo || '' %>"
         title="Seleccionar para acciones masivas"
