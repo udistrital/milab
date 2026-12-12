@@ -5066,6 +5066,16 @@ dialog.app-sga-block-debug .modal-body {
   overflow-wrap: anywhere;
 }
 
+.app-sga-block-debug-request-body {
+  max-height: 24rem;
+  overflow: auto;
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+  background: #f1f5f9;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 body.app-shell .app-sanctions-report form > .d-flex {
   flex-wrap: wrap;
 }

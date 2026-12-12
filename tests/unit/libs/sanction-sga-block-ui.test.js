@@ -50,7 +50,13 @@ function createElement() {
   };
 }
 
-function createHarness({ active, serverResponse, adminDebug = false, storedPeriod = '2' }) {
+function createHarness({
+  active,
+  serverResponse,
+  adminDebug = false,
+  pendingRecovery = false,
+  storedPeriod = '2',
+}) {
   const listeners = new Map();
   const requests = [];
   const confirmations = [];
@@ -64,6 +70,12 @@ function createHarness({ active, serverResponse, adminDebug = false, storedPerio
         steps: createElement(),
         detailContainer: createElement(),
         detail: createElement(),
+        requestContainer: createElement(),
+        requestService: createElement(),
+        requestMethod: createElement(),
+        requestUrl: createElement(),
+        requestContentType: createElement(),
+        requestPayload: createElement(),
         close: createElement(),
       }
     : null;
@@ -86,6 +98,9 @@ function createHarness({ active, serverResponse, adminDebug = false, storedPerio
       listeners.set(eventName, listener);
     },
   };
+  const pendingRecoveryButton = pendingRecovery
+    ? Object.assign(createElement(), { dataset: { multaId: '342' } })
+    : null;
   const window = {
     location: {
       reload() {
@@ -103,6 +118,12 @@ function createHarness({ active, serverResponse, adminDebug = false, storedPerio
         '[data-sga-block-debug-steps]': 'steps',
         '[data-sga-block-debug-detail-container]': 'detailContainer',
         '[data-sga-block-debug-detail]': 'detail',
+        '[data-sga-block-debug-request-container]': 'requestContainer',
+        '[data-sga-block-debug-service]': 'requestService',
+        '[data-sga-block-debug-method]': 'requestMethod',
+        '[data-sga-block-debug-url]': 'requestUrl',
+        '[data-sga-block-debug-content-type]': 'requestContentType',
+        '[data-sga-block-debug-payload]': 'requestPayload',
         '[data-sga-block-debug-close]': 'close',
       };
       if (debugElements?.[debugSelectors[selector]]) return debugElements[debugSelectors[selector]];
@@ -117,6 +138,9 @@ function createHarness({ active, serverResponse, adminDebug = false, storedPerio
     },
     querySelectorAll(selector) {
       if (selector === '[data-sga-block-period-option]') return periodElements.options;
+      if (selector === '.app-sga-block-reconcile') {
+        return pendingRecoveryButton ? [pendingRecoveryButton] : [];
+      }
       return selector.includes('app-sga-block-toggle') ? [toggle] : [];
     },
     createElement,
@@ -137,6 +161,7 @@ function createHarness({ active, serverResponse, adminDebug = false, storedPerio
 
   return {
     click: () => listeners.get('click')(),
+    clickRecovery: () => pendingRecoveryButton?.click(),
     confirmations,
     notifications,
     requests,
@@ -144,6 +169,7 @@ function createHarness({ active, serverResponse, adminDebug = false, storedPerio
     toggle,
     debugElements,
     periodElements,
+    pendingRecoveryButton,
   };
 }
 
@@ -258,7 +284,106 @@ test('admin processing popup shows server steps and the stage that failed', asyn
     'SGA upstream connection failed (ECONNRESET)'
   );
   assert.equal(harness.debugElements.working.hidden, true);
+});
+
+test('an uncertain receipt creation reloads the list after the admin closes its diagnostic', async () => {
+  const harness = createHarness({
+    active: false,
+    adminDebug: true,
+    serverResponse: {
+      ok: false,
+      status: 503,
+      json: async () => ({
+        ok: false,
+        message: 'Servicios académicos no disponibles',
+        refreshAfterClose: true,
+        adminTrace: [{ label: 'Crear la deuda en el servicio SGA', status: 'failed' }],
+      }),
+    },
+  });
+
+  await harness.click();
+
   assert.equal(harness.getReloadCount(), 0);
+  assert.equal(harness.toggle.disabled, false);
+  harness.debugElements.close.click();
+  assert.equal(harness.getReloadCount(), 1);
+});
+
+test('admin processing popup renders the exact service endpoint and payload safely as text', async () => {
+  const request = {
+    serviceName: 'academica_pruebas',
+    method: 'POST',
+    url: 'https://oati.example.test/wso2eiserver/services/academica_pruebas/deudores',
+    contentType: 'application/json',
+    body: {
+      _postdeudores: {
+        DEU_EST_COD: 2024100001,
+        DEU_MATERIAL: '<dato de prueba>',
+      },
+    },
+  };
+  const harness = createHarness({
+    active: false,
+    adminDebug: true,
+    serverResponse: {
+      ok: false,
+      status: 503,
+      json: async () => ({
+        ok: false,
+        message: 'Servicios académicos no disponibles',
+        adminRequest: request,
+      }),
+    },
+  });
+
+  await harness.click();
+
+  assert.equal(harness.debugElements.requestContainer.hidden, false);
+  assert.equal(harness.debugElements.requestService.textContent, 'academica_pruebas');
+  assert.equal(harness.debugElements.requestMethod.textContent, 'POST');
+  assert.equal(harness.debugElements.requestUrl.textContent, request.url);
+  assert.equal(harness.debugElements.requestContentType.textContent, 'application/json');
+  assert.deepEqual(JSON.parse(harness.debugElements.requestPayload.textContent), request.body);
+});
+
+test('admin can reconcile a pending receipt reservation through the server', async () => {
+  const harness = createHarness({
+    active: false,
+    adminDebug: true,
+    pendingRecovery: true,
+    serverResponse: {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        message: 'SGA no reportó una deuda compatible. Se liberó la reserva.',
+        reservationCleared: true,
+        adminTrace: [
+          { label: 'Consultar deudas actuales del estudiante en SGA', status: 'completed' },
+          { label: 'Actualizar la reserva en MILAB', status: 'completed' },
+        ],
+      }),
+    },
+  });
+
+  await harness.clickRecovery();
+
+  assert.match(harness.confirmations[0], /Si se encuentra una deuda compatible/);
+  assert.equal(harness.requests[0].url, '/milab/api/get_list_multas/342/revisar-recibo-pendiente');
+  assert.equal(harness.requests[0].options.method, 'POST');
+  assert.equal(
+    harness.debugElements.summary.textContent,
+    'SGA no reportó una deuda compatible. Se liberó la reserva.'
+  );
+  assert.equal(
+    harness.debugElements.steps.children[0].children[1].textContent,
+    'Consultar deudas actuales del estudiante en SGA — Completado'
+  );
+  assert.equal(harness.getReloadCount(), 0);
+
+  harness.debugElements.close.click();
+  assert.equal(harness.getReloadCount(), 1);
 });
 
 test('admin processing popup waits for close before reloading after success', async () => {

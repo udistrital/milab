@@ -7,8 +7,9 @@
   const selectAll = document.querySelector('.app-sga-block-select-all');
   const selects = Array.from(document.querySelectorAll('.app-sga-block-select'));
   const toggles = Array.from(document.querySelectorAll('.app-sga-block-toggle:not([disabled])'));
+  const pendingRecoveries = Array.from(document.querySelectorAll('.app-sga-block-reconcile'));
 
-  if (!selects.length && !toggles.length && !bulkButton) return;
+  if (!selects.length && !toggles.length && !pendingRecoveries.length && !bulkButton) return;
 
   const BASE = '/milab/api/get_list_multas';
 
@@ -60,6 +61,12 @@
   const debugSteps = document.querySelector('[data-sga-block-debug-steps]');
   const debugDetailContainer = document.querySelector('[data-sga-block-debug-detail-container]');
   const debugDetail = document.querySelector('[data-sga-block-debug-detail]');
+  const debugRequestContainer = document.querySelector('[data-sga-block-debug-request-container]');
+  const debugRequestService = document.querySelector('[data-sga-block-debug-service]');
+  const debugRequestMethod = document.querySelector('[data-sga-block-debug-method]');
+  const debugRequestUrl = document.querySelector('[data-sga-block-debug-url]');
+  const debugRequestContentType = document.querySelector('[data-sga-block-debug-content-type]');
+  const debugRequestPayload = document.querySelector('[data-sga-block-debug-payload]');
   const debugClose = document.querySelector('[data-sga-block-debug-close]');
   const periodDialog = document.querySelector('[data-sga-block-period-dialog]');
   const periodOptions = Array.from(document.querySelectorAll('[data-sga-block-period-option]'));
@@ -176,6 +183,7 @@
     if (debugWorking) debugWorking.hidden = false;
     if (debugDetailContainer) debugDetailContainer.hidden = true;
     if (debugDetail) debugDetail.textContent = '';
+    renderAdminRequest(null);
     debugClose.disabled = true;
     debugClose.textContent = 'Procesando...';
     renderDebugSteps([
@@ -184,6 +192,34 @@
     ]);
     if (!debugDialog.open) debugDialog.showModal();
     return true;
+  }
+
+  function renderAdminRequest(request) {
+    if (!debugRequestContainer) return;
+    const available = Boolean(request && typeof request === 'object');
+    debugRequestContainer.hidden = !available;
+    if (!available) {
+      [
+        debugRequestService,
+        debugRequestMethod,
+        debugRequestUrl,
+        debugRequestContentType,
+        debugRequestPayload,
+      ].forEach((element) => {
+        if (element) element.textContent = '';
+      });
+      return;
+    }
+
+    if (debugRequestService) debugRequestService.textContent = String(request.serviceName || '');
+    if (debugRequestMethod) debugRequestMethod.textContent = String(request.method || '');
+    if (debugRequestUrl) debugRequestUrl.textContent = String(request.url || '');
+    if (debugRequestContentType) {
+      debugRequestContentType.textContent = String(request.contentType || '');
+    }
+    if (debugRequestPayload) {
+      debugRequestPayload.textContent = JSON.stringify(request.body ?? null, null, 2);
+    }
   }
 
   function finishAdminDebug({ ok, payload, status, fallback }) {
@@ -207,14 +243,15 @@
           ]
     );
     debugSummary.textContent = ok
-      ? 'El bloqueo se completó correctamente.'
+      ? payload?.message || 'El bloqueo se completó correctamente.'
       : payload?.message || fallback;
     if (debugWorking) debugWorking.hidden = true;
 
     const detail = String(payload?.adminErrorDetail || '');
     if (debugDetail) debugDetail.textContent = detail;
     if (debugDetailContainer) debugDetailContainer.hidden = !detail;
-    reloadAfterDebugClose = ok;
+    renderAdminRequest(payload?.adminRequest);
+    reloadAfterDebugClose = ok || payload?.refreshAfterClose === true;
     debugClose.disabled = false;
     debugClose.textContent = ok ? 'Cerrar y actualizar' : 'Cerrar';
     return true;
@@ -293,11 +330,16 @@
         if (showAdminDebug) {
           finishAdminDebug({
             ok: false,
-            payload: { message, adminErrorDetail: error?.message },
+            payload: {
+              message,
+              adminErrorDetail: error?.message,
+              refreshAfterClose: true,
+            },
             fallback: message,
           });
         } else {
           await notify(message);
+          window.location.reload();
         }
         return;
       }
@@ -311,6 +353,7 @@
           finishAdminDebug({ ok: false, payload, status, fallback });
         } else {
           await notify(failureMessage(payload, fallback));
+          if (payload?.refreshAfterClose) window.location.reload();
         }
         return;
       }
@@ -324,6 +367,65 @@
         finishAdminDebug({ ok: true, payload, status, fallback: successMessage });
       } else {
         await notify(successMessage);
+        window.location.reload();
+      }
+    });
+  });
+
+  pendingRecoveries.forEach((button) => {
+    button.addEventListener('click', async function () {
+      const multaId = button.dataset.multaId;
+      const accepted = await confirmAction(
+        'Se consultará SGA para esta sanción. Si se encuentra una deuda compatible, se vinculará; si la consulta confirma que no existe, se liberará la reserva para permitir un nuevo intento.'
+      );
+      if (!accepted) return;
+
+      const showAdminDebug = startAdminDebug();
+      button.disabled = true;
+      let result;
+      try {
+        result = await postJson(
+          `${BASE}/${encodeURIComponent(multaId)}/revisar-recibo-pendiente`,
+          {}
+        );
+      } catch (error) {
+        button.disabled = false;
+        console.error('No fue posible verificar la reserva pendiente de SGA:', error);
+        const message = 'No fue posible conectar con el servidor para verificar la reserva.';
+        if (showAdminDebug) {
+          finishAdminDebug({
+            ok: false,
+            payload: { message, adminErrorDetail: error?.message },
+            fallback: message,
+          });
+        } else {
+          await notify(message);
+        }
+        return;
+      }
+
+      const { ok, payload, status } = result;
+      if (!ok) {
+        button.disabled = false;
+        const fallback = 'No fue posible verificar la reserva pendiente en SGA.';
+        if (showAdminDebug) {
+          finishAdminDebug({ ok: false, payload, status, fallback });
+        } else {
+          await notify(failureMessage(payload, fallback));
+          if (payload?.refreshAfterClose) window.location.reload();
+        }
+        return;
+      }
+
+      if (showAdminDebug) {
+        finishAdminDebug({
+          ok: true,
+          payload,
+          status,
+          fallback: 'Verificación completada.',
+        });
+      } else {
+        await notify(payload?.message || 'Verificación de la reserva completada.');
         window.location.reload();
       }
     });

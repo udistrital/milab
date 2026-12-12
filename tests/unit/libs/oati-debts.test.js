@@ -69,6 +69,39 @@ test('SgaDebtService parses repeated SGA estudiante records', () => {
   assert.equal(result[1].DEU_ESTADO, '3');
 });
 
+test('student debt registration builds and sends the complete OATI request envelope', async () => {
+  const { service, calls } = createService({
+    debtResponse: {
+      deudores: {
+        id: { P_RESULTADO_SECUENCIA: '84721' },
+      },
+    },
+  });
+  const payload = {
+    DEU_EST_COD: 2024100001,
+    DEU_CPTO_COD: 9,
+    DEU_MATERIAL: 'Dato de prueba',
+    DEU_ANO: 2026,
+    DEU_PER: 2,
+    DEU_ESTADO: '1',
+    DEU_FECHA: '2026-09-28',
+    DEU_MULTA: 0,
+    DEU_USUARIO: '900000001',
+    DEU_DEUDOR_NOMBRE: 'Estudiante de prueba',
+    DEU_DEUDOR_ID: '900000001',
+  };
+  const request = service.buildDebtRegistrationRequest(payload);
+
+  assert.equal(request.serviceName, 'academica_pruebas');
+  assert.equal(request.method, 'POST');
+  assert.equal(request.path, 'wso2eiserver/services/academica_pruebas/deudores');
+  assert.equal(new URL(request.url).pathname, `/${request.path}`);
+  assert.equal(request.contentType, 'application/json');
+  assert.deepEqual(request.body, { _postdeudores: payload });
+  assert.equal(await service.registerStudentDebt(payload), '84721');
+  assert.deepEqual(calls.post[0], [request.path, request.body, request.contentType]);
+});
+
 test('SGA concept codes resolve the full catalog and keep laboratory classification separate', () => {
   const catalogCodes = [
     ...Array.from({ length: 24 }, (_, index) => String(index + 1)),

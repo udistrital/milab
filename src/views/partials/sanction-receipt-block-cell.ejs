@@ -28,6 +28,17 @@
 %>
 <td class="app-sanction-receipt-block-cell text-center">
   <div class="app-sga-block-controls">
+    <% if (pendiente && typeof adminReceiptDebug !== 'undefined' && adminReceiptDebug === true) { %>
+      <button
+        class="btn btn-sm rounded-circle app-sga-block-action app-sga-block-reconcile btn-outline-warning"
+        type="button"
+        data-multa-id="<%= sanction.id %>"
+        title="Verificar o liberar la reserva pendiente en SGA"
+        aria-label="Verificar o liberar la reserva pendiente de la sanción <%= sanction.id %> en SGA"
+      >
+        <i class="bi bi-arrow-repeat" aria-hidden="true"></i>
+      </button>
+    <% } %>
     <% if (seleccionable) { %>
       <input
         class="form-check-input app-sga-block-select"

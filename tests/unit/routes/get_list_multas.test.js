@@ -115,6 +115,7 @@ function loadRoute({
     [
       oatiDebtsPath,
       {
+        SGA_MILAB_CONCEPT_CODE: 9,
         sgaDebtService,
       },
     ],
@@ -1354,6 +1355,303 @@ test('receipt block returns exception details only to administrators', async () 
   assert.equal(nonAdminResponse.body.adminErrorDetail, undefined);
   assert.equal(nonAdminResponse.body.adminTrace, undefined);
   assert.match(nonAdminResponse.body.message, /No fue posible generar el bloqueo/);
+});
+
+test('OATI failures expose safe transport details to admins and refresh to show pending recovery', async () => {
+  const sanction = {
+    id: 46,
+    obs_multa: serializeSanctionObservation('Observación original', { periodo: 1 }),
+    fecha_multa: '2026-07-06',
+    fecha_multa_formateada: '2026-07-06',
+    codigo_sancionado: '2024100006',
+    documento_sancionado: '98768',
+    nombre_sancionado: 'Estudiante de prueba',
+    tipo_sancionado: 'estudiante',
+    con_estado_multa: 'ACTIVA',
+  };
+  const loaded = loadReceiptStateRoute({
+    sanction,
+    sgaDebtServiceImpl: {
+      buildDebtRegistrationPayload: () => ({}),
+      async registerStudentDebt() {
+        const cause = new Error('Upstream timeout');
+        cause.name = 'AxiosError';
+        cause.code = 'ETIMEDOUT';
+        cause.response = { status: 504 };
+        const error = new Error('Los servicios OATI no están disponibles temporalmente.', {
+          cause,
+        });
+        error.code = 'OATI_UNAVAILABLE';
+        throw error;
+      },
+    },
+  });
+
+  try {
+    const response = await request(
+      buildApp(loaded.route, { tipo: 'admin', documento: '900' })
+    ).post('/46/bloquear-recibo');
+
+    assert.equal(response.status, 503);
+    assert.equal(response.body.refreshAfterClose, true);
+    assert.match(response.body.adminErrorDetail, /ETIMEDOUT/);
+    assert.match(response.body.adminErrorDetail, /504/);
+    assert.equal(
+      response.body.adminTrace.find((step) => step.label === 'Crear la deuda en el servicio SGA')
+        .status,
+      'failed'
+    );
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('admin receipt diagnostics show the complete OATI request while hiding it from other roles', async () => {
+  const sanction = {
+    id: 346,
+    obs_multa: serializeSanctionObservation('Dato de prueba', { periodo: 2 }),
+    fecha_multa: '2026-09-28',
+    fecha_multa_formateada: '2026-09-28',
+    codigo_sancionado: '2024100009',
+    documento_sancionado: '900000009',
+    nombre_sancionado: 'Estudiante de prueba',
+    tipo_sancionado: 'estudiante',
+    con_estado_multa: 'ACTIVA',
+  };
+  const requestDetails = {
+    serviceName: 'academica_pruebas',
+    method: 'POST',
+    url: 'https://oati.example.test/wso2eiserver/services/academica_pruebas/deudores',
+    path: 'wso2eiserver/services/academica_pruebas/deudores',
+    contentType: 'application/json',
+    body: {
+      _postdeudores: {
+        DEU_EST_COD: 2024100009,
+        DEU_CPTO_COD: 9,
+        DEU_MATERIAL: 'Dato de prueba',
+      },
+    },
+  };
+  const createLoadedRoute = () =>
+    loadReceiptStateRoute({
+      sanction,
+      sgaDebtServiceImpl: {
+        buildDebtRegistrationPayload: () => requestDetails.body._postdeudores,
+        buildDebtRegistrationRequest: () => requestDetails,
+        async registerStudentDebt() {
+          const error = new Error('OATI unavailable');
+          error.code = 'OATI_UNAVAILABLE';
+          throw error;
+        },
+      },
+    });
+
+  const adminLoaded = createLoadedRoute();
+  let adminResponse;
+  try {
+    adminResponse = await request(
+      buildApp(adminLoaded.route, { tipo: 'admin', documento: '900' })
+    ).post('/346/bloquear-recibo');
+  } finally {
+    adminLoaded.restore();
+  }
+
+  assert.deepEqual(adminResponse.body.adminRequest, requestDetails);
+
+  const nonAdminLoaded = createLoadedRoute();
+  let nonAdminResponse;
+  try {
+    nonAdminResponse = await request(
+      buildApp(nonAdminLoaded.route, { tipo: 'coordinador', documento: '900' })
+    ).post('/346/bloquear-recibo');
+  } finally {
+    nonAdminLoaded.restore();
+  }
+
+  assert.equal(nonAdminResponse.body.adminRequest, undefined);
+  assert.equal(nonAdminResponse.body.adminTrace, undefined);
+});
+
+test('admin reconciliation links a uniquely matching debt and clears pending', async () => {
+  const sanction = {
+    id: 342,
+    obs_multa: serializeSanctionObservation('Observación original', {
+      periodo: 2,
+      estado: 'pending',
+    }),
+    fecha_multa: '2026-09-28',
+    fecha_multa_formateada: '2026-09-28',
+    codigo_sancionado: '2024100006',
+    documento_sancionado: '98768',
+    nombre_sancionado: 'Estudiante de prueba',
+    tipo_sancionado: 'estudiante',
+    con_estado_multa: 'ACTIVA',
+  };
+  let queriedCode = null;
+  const loaded = loadReceiptStateRoute({
+    sanction,
+    sgaDebtServiceImpl: {
+      async fetchDebtsByStudentCode(code) {
+        queriedCode = code;
+        return [
+          {
+            DEU_ID: '84721',
+            DEU_EST_COD: '2024100006',
+            DEU_CPTO_COD: '9',
+            DEU_ANO: '2026',
+            DEU_PER: '2',
+            DEU_FECHA: '2026-09-28T00:00:00.000+00:00',
+            DEU_ESTADO: '1',
+            DEU_MATERIAL: 'Observación original',
+          },
+        ];
+      },
+    },
+  });
+
+  try {
+    const response = await request(
+      buildApp(loaded.route, { tipo: 'admin', documento: '900' })
+    ).post('/342/revisar-recibo-pendiente');
+    const savedObservation = loaded.captured.queries.find(({ sql }) => sql.includes('UPDATE multa'))
+      .params[0];
+
+    assert.equal(response.status, 200);
+    assert.equal(queriedCode, '2024100006');
+    assert.equal(response.body.sga_deuda_id, '84721');
+    assert.equal(response.body.sga_deuda_estado, '1');
+    assert.equal(response.body.pending, false);
+    assert.equal(response.body.reservationCleared, false);
+    assert.match(savedObservation, /;id=84721;estado=1\]\]$/);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('admin reconciliation releases pending only after a complete query finds no candidate', async () => {
+  const sanction = {
+    id: 343,
+    obs_multa: serializeSanctionObservation('Observación original', {
+      periodo: 2,
+      estado: 'pending',
+    }),
+    fecha_multa: '2026-09-28',
+    fecha_multa_formateada: '2026-09-28',
+    codigo_sancionado: '2024100007',
+    documento_sancionado: '98769',
+    nombre_sancionado: 'Otra estudiante',
+    tipo_sancionado: 'estudiante',
+    con_estado_multa: 'ACTIVA',
+  };
+  const loaded = loadReceiptStateRoute({
+    sanction,
+    sgaDebtServiceImpl: {
+      async fetchDebtsByStudentCode() {
+        return [];
+      },
+    },
+  });
+
+  try {
+    const response = await request(
+      buildApp(loaded.route, { tipo: 'admin', documento: '900' })
+    ).post('/343/revisar-recibo-pendiente');
+    const savedObservation = loaded.captured.queries.find(({ sql }) => sql.includes('UPDATE multa'))
+      .params[0];
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.reservationCleared, true);
+    assert.equal(response.body.pending, false);
+    assert.match(response.body.message, /Se liberó la reserva/);
+    assert.match(savedObservation, /;periodo=2\]\]$/);
+    assert.doesNotMatch(savedObservation, /pending|;id=/);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('admin reconciliation preserves pending when SGA results are ambiguous or unavailable', async () => {
+  const sanction = {
+    id: 344,
+    obs_multa: serializeSanctionObservation('Observación original', {
+      periodo: 2,
+      estado: 'pending',
+    }),
+    fecha_multa: '2026-09-28',
+    fecha_multa_formateada: '2026-09-28',
+    codigo_sancionado: '2024100008',
+    documento_sancionado: '98770',
+    nombre_sancionado: 'Tercera estudiante',
+    tipo_sancionado: 'estudiante',
+    con_estado_multa: 'ACTIVA',
+  };
+
+  for (const fetchDebtsByStudentCode of [
+    async () => [
+      {
+        DEU_ID: '90001',
+        DEU_EST_COD: '2024100008',
+        DEU_CPTO_COD: '9',
+        DEU_ANO: '2026',
+        DEU_PER: '2',
+        DEU_FECHA: '2026-09-28',
+        DEU_ESTADO: '1',
+        DEU_MATERIAL: 'Otra observación',
+      },
+    ],
+    async () => {
+      const error = new Error('No hay servicios OATI');
+      error.code = 'OATI_UNAVAILABLE';
+      throw error;
+    },
+  ]) {
+    const loaded = loadReceiptStateRoute({
+      sanction,
+      sgaDebtServiceImpl: { fetchDebtsByStudentCode },
+    });
+
+    try {
+      const response = await request(
+        buildApp(loaded.route, { tipo: 'admin', documento: '900' })
+      ).post('/344/revisar-recibo-pendiente');
+
+      assert.equal(response.status, response.body.code === 'OATI_UNAVAILABLE' ? 503 : 409);
+      assert.equal(
+        loaded.captured.queries.some(({ sql }) => sql.includes('UPDATE multa')),
+        false
+      );
+    } finally {
+      loaded.restore();
+    }
+  }
+});
+
+test('pending receipt reconciliation is restricted to administrators', async () => {
+  const loaded = loadReceiptStateRoute({
+    sanction: {
+      id: 345,
+      obs_multa: serializeSanctionObservation('Observación original', {
+        periodo: 1,
+        estado: 'pending',
+      }),
+    },
+    sgaDebtServiceImpl: {
+      async fetchDebtsByStudentCode() {
+        assert.fail('Non-admin requests must not query SGA');
+      },
+    },
+  });
+
+  try {
+    const response = await request(
+      buildApp(loaded.route, { tipo: 'coordinador', documento: '900' })
+    ).post('/345/revisar-recibo-pendiente');
+
+    assert.equal(response.status, 403);
+    assert.equal(loaded.captured.queries.length, 0);
+  } finally {
+    loaded.restore();
+  }
 });
 
 test('blocking does not create an SGA debt if the local reservation loses a race', async () => {

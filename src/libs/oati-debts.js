@@ -458,17 +458,27 @@ class SgaDebtService {
     };
   }
 
+  buildDebtRegistrationRequest(payload) {
+    const path = this.buildDebtorsPath('deudores');
+    const endpoint = new URL(path, `${this.config.oatiBaseUrl || config.oatiBaseUrl}/`);
+    return {
+      serviceName: this.config.oatiDebtorsServiceName,
+      method: 'POST',
+      url: `${endpoint.origin}${endpoint.pathname}`,
+      path,
+      contentType: 'application/json',
+      body: { _postdeudores: payload },
+    };
+  }
+
   // Inserta la deuda en SGA y devuelve el identificador (P_RESULTADO_SECUENCIA).
   async registerStudentDebt(payload) {
     if (!this.isConfigured()) {
       throw new Error('El servicio SGA no está configurado en este ambiente.');
     }
 
-    const response = await this.requestPost(
-      this.buildDebtorsPath('deudores'),
-      { _postdeudores: payload },
-      'application/json'
-    );
+    const request = this.buildDebtRegistrationRequest(payload);
+    const response = await this.requestPost(request.path, request.body, request.contentType);
     const deudaId = extractSgaDebtSequence(parseSgaJsonResponse(response));
     if (!deudaId) {
       throw new Error('El servicio SGA no devolvió el identificador de la deuda creada.');
@@ -1037,6 +1047,7 @@ const sgaDebtService = new SgaDebtService();
 
 module.exports = {
   SgaDebtService,
+  SGA_MILAB_CONCEPT_CODE,
   getSgaConceptName,
   getSgaQueryMessage,
   isLaboratoryConceptName,
