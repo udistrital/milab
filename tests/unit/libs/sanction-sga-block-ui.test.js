@@ -70,12 +70,6 @@ function createHarness({
         steps: createElement(),
         detailContainer: createElement(),
         detail: createElement(),
-        requestContainer: createElement(),
-        requestService: createElement(),
-        requestMethod: createElement(),
-        requestUrl: createElement(),
-        requestContentType: createElement(),
-        requestPayload: createElement(),
         close: createElement(),
       }
     : null;
@@ -118,12 +112,6 @@ function createHarness({
         '[data-sga-block-debug-steps]': 'steps',
         '[data-sga-block-debug-detail-container]': 'detailContainer',
         '[data-sga-block-debug-detail]': 'detail',
-        '[data-sga-block-debug-request-container]': 'requestContainer',
-        '[data-sga-block-debug-service]': 'requestService',
-        '[data-sga-block-debug-method]': 'requestMethod',
-        '[data-sga-block-debug-url]': 'requestUrl',
-        '[data-sga-block-debug-content-type]': 'requestContentType',
-        '[data-sga-block-debug-payload]': 'requestPayload',
         '[data-sga-block-debug-close]': 'close',
       };
       if (debugElements?.[debugSelectors[selector]]) return debugElements[debugSelectors[selector]];
@@ -277,8 +265,14 @@ test('admin processing popup shows server steps and the stage that failed', asyn
 
   assert.equal(harness.debugElements.dialog.open, true);
   assert.match(harness.debugElements.summary.textContent, /No fue posible generar el bloqueo/);
-  assert.match(harness.debugElements.steps.children[1].children[1].textContent, /Crear la deuda/);
-  assert.match(harness.debugElements.steps.children[1].children[1].textContent, /Falló/);
+  assert.match(
+    harness.debugElements.steps.children[1].children[1].children[0].textContent,
+    /Crear la deuda/
+  );
+  assert.match(
+    harness.debugElements.steps.children[1].children[1].children[0].textContent,
+    /Falló/
+  );
   assert.equal(
     harness.debugElements.detail.textContent,
     'SGA upstream connection failed (ECONNRESET)'
@@ -332,6 +326,10 @@ test('admin processing popup renders the exact service endpoint and payload safe
       json: async () => ({
         ok: false,
         message: 'Servicios académicos no disponibles',
+        adminTrace: [
+          { label: 'Preparar endpoint y payload de OATI', status: 'completed' },
+          { label: 'Crear la deuda en el servicio SGA', status: 'failed' },
+        ],
         adminRequest: request,
       }),
     },
@@ -339,12 +337,16 @@ test('admin processing popup renders the exact service endpoint and payload safe
 
   await harness.click();
 
-  assert.equal(harness.debugElements.requestContainer.hidden, false);
-  assert.equal(harness.debugElements.requestService.textContent, 'academica_pruebas');
-  assert.equal(harness.debugElements.requestMethod.textContent, 'POST');
-  assert.equal(harness.debugElements.requestUrl.textContent, request.url);
-  assert.equal(harness.debugElements.requestContentType.textContent, 'application/json');
-  assert.deepEqual(JSON.parse(harness.debugElements.requestPayload.textContent), request.body);
+  const requestStep = harness.debugElements.steps.children.find((item) =>
+    item.children[1].children[0].textContent.startsWith('Preparar endpoint y payload de OATI')
+  );
+  assert.ok(requestStep);
+  const requestDetails = requestStep.children[1].children[1];
+  assert.equal(requestDetails.children[0].textContent, 'Servicio: academica_pruebas');
+  assert.equal(requestDetails.children[1].textContent, `Endpoint: POST ${request.url}`);
+  assert.equal(requestDetails.children[2].textContent, 'Contenido: application/json');
+  assert.equal(requestDetails.children[3].textContent, 'Payload enviado (JSON)');
+  assert.deepEqual(JSON.parse(requestDetails.children[4].textContent), request.body);
 });
 
 test('admin can reconcile a pending receipt reservation through the server', async () => {
@@ -377,7 +379,7 @@ test('admin can reconcile a pending receipt reservation through the server', asy
     'SGA no reportó una deuda compatible. Se liberó la reserva.'
   );
   assert.equal(
-    harness.debugElements.steps.children[0].children[1].textContent,
+    harness.debugElements.steps.children[0].children[1].children[0].textContent,
     'Consultar deudas actuales del estudiante en SGA — Completado'
   );
   assert.equal(harness.getReloadCount(), 0);
@@ -404,7 +406,10 @@ test('admin processing popup waits for close before reloading after success', as
 
   assert.equal(harness.debugElements.dialog.open, true);
   assert.equal(harness.getReloadCount(), 0);
-  assert.match(harness.debugElements.steps.children[0].children[1].textContent, /Completado/);
+  assert.match(
+    harness.debugElements.steps.children[0].children[1].children[0].textContent,
+    /Completado/
+  );
   harness.debugElements.close.click();
   assert.equal(harness.getReloadCount(), 1);
 });

@@ -451,7 +451,7 @@ class SgaDebtService {
       DEU_PER: periodoAcademico,
       DEU_ESTADO: SGA_ACTIVE_DEBT_STATE,
       DEU_FECHA: fechaSancion,
-      DEU_MULTA: 0,
+      DEU_MULTA: 1000,
       DEU_USUARIO: documentoIdentidad,
       DEU_DEUDOR_NOMBRE: String(nombre || '').trim(),
       DEU_DEUDOR_ID: documentoIdentidad,
@@ -472,13 +472,17 @@ class SgaDebtService {
   }
 
   // Inserta la deuda en SGA y devuelve el identificador (P_RESULTADO_SECUENCIA).
-  async registerStudentDebt(payload) {
+  async registerStudentDebt(payload, request) {
     if (!this.isConfigured()) {
       throw new Error('El servicio SGA no está configurado en este ambiente.');
     }
 
-    const request = this.buildDebtRegistrationRequest(payload);
-    const response = await this.requestPost(request.path, request.body, request.contentType);
+    const registrationRequest = request || this.buildDebtRegistrationRequest(payload);
+    const response = await this.requestPost(
+      registrationRequest.path,
+      registrationRequest.body,
+      registrationRequest.contentType
+    );
     const deudaId = extractSgaDebtSequence(parseSgaJsonResponse(response));
     if (!deudaId) {
       throw new Error('El servicio SGA no devolvió el identificador de la deuda creada.');

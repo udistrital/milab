@@ -61,12 +61,6 @@
   const debugSteps = document.querySelector('[data-sga-block-debug-steps]');
   const debugDetailContainer = document.querySelector('[data-sga-block-debug-detail-container]');
   const debugDetail = document.querySelector('[data-sga-block-debug-detail]');
-  const debugRequestContainer = document.querySelector('[data-sga-block-debug-request-container]');
-  const debugRequestService = document.querySelector('[data-sga-block-debug-service]');
-  const debugRequestMethod = document.querySelector('[data-sga-block-debug-method]');
-  const debugRequestUrl = document.querySelector('[data-sga-block-debug-url]');
-  const debugRequestContentType = document.querySelector('[data-sga-block-debug-content-type]');
-  const debugRequestPayload = document.querySelector('[data-sga-block-debug-payload]');
   const debugClose = document.querySelector('[data-sga-block-debug-close]');
   const periodDialog = document.querySelector('[data-sga-block-period-dialog]');
   const periodOptions = Array.from(document.querySelectorAll('[data-sga-block-period-option]'));
@@ -146,9 +140,14 @@
     });
   }
 
-  function renderDebugSteps(steps) {
+  function renderDebugSteps(steps, request = null) {
     if (!debugSteps) return;
     debugSteps.replaceChildren();
+    const requestStepLabel = 'Preparar endpoint y payload de OATI';
+    const stepsWithRequest =
+      request && !steps.some((step) => step.label === requestStepLabel)
+        ? [...steps, { label: requestStepLabel, status: 'completed' }]
+        : steps;
     const statusLabels = {
       completed: 'Completado',
       failed: 'Falló',
@@ -162,7 +161,7 @@
       needs_input: 'bi-info-circle-fill text-warning',
     };
 
-    steps.forEach((step) => {
+    stepsWithRequest.forEach((step) => {
       const status = statusLabels[step.status] ? step.status : 'failed';
       const item = document.createElement('li');
       item.className = 'list-group-item d-flex align-items-start gap-2';
@@ -171,7 +170,32 @@
       icon.setAttribute('aria-hidden', 'true');
       const label = document.createElement('span');
       label.textContent = `${String(step.label || 'Paso sin descripción')} — ${statusLabels[status]}`;
-      item.append(icon, label);
+      const content = document.createElement('div');
+      content.className = 'app-sga-block-debug-step-content';
+      content.appendChild(label);
+
+      if (request && step.label === requestStepLabel) {
+        const requestDetails = document.createElement('div');
+        requestDetails.className = 'app-sga-block-debug-request mt-2';
+        [
+          `Servicio: ${String(request.serviceName || '')}`,
+          `Endpoint: ${String(request.method || '')} ${String(request.url || '')}`,
+          `Contenido: ${String(request.contentType || '')}`,
+        ].forEach((value) => {
+          const line = document.createElement('div');
+          line.textContent = value;
+          requestDetails.appendChild(line);
+        });
+        const payloadLabel = document.createElement('strong');
+        payloadLabel.textContent = 'Payload enviado (JSON)';
+        const payload = document.createElement('pre');
+        payload.className = 'app-sga-block-debug-request-body mt-1 mb-0';
+        payload.textContent = JSON.stringify(request.body ?? null, null, 2);
+        requestDetails.append(payloadLabel, payload);
+        content.appendChild(requestDetails);
+      }
+
+      item.append(icon, content);
       debugSteps.appendChild(item);
     });
   }
@@ -183,7 +207,6 @@
     if (debugWorking) debugWorking.hidden = false;
     if (debugDetailContainer) debugDetailContainer.hidden = true;
     if (debugDetail) debugDetail.textContent = '';
-    renderAdminRequest(null);
     debugClose.disabled = true;
     debugClose.textContent = 'Procesando...';
     renderDebugSteps([
@@ -194,37 +217,10 @@
     return true;
   }
 
-  function renderAdminRequest(request) {
-    if (!debugRequestContainer) return;
-    const available = Boolean(request && typeof request === 'object');
-    debugRequestContainer.hidden = !available;
-    if (!available) {
-      [
-        debugRequestService,
-        debugRequestMethod,
-        debugRequestUrl,
-        debugRequestContentType,
-        debugRequestPayload,
-      ].forEach((element) => {
-        if (element) element.textContent = '';
-      });
-      return;
-    }
-
-    if (debugRequestService) debugRequestService.textContent = String(request.serviceName || '');
-    if (debugRequestMethod) debugRequestMethod.textContent = String(request.method || '');
-    if (debugRequestUrl) debugRequestUrl.textContent = String(request.url || '');
-    if (debugRequestContentType) {
-      debugRequestContentType.textContent = String(request.contentType || '');
-    }
-    if (debugRequestPayload) {
-      debugRequestPayload.textContent = JSON.stringify(request.body ?? null, null, 2);
-    }
-  }
-
   function finishAdminDebug({ ok, payload, status, fallback }) {
     if (!debugDialog || !debugSummary || !debugSteps || !debugClose) return false;
     const trace = Array.isArray(payload?.adminTrace) ? payload.adminTrace : [];
+    const request = payload?.adminRequest;
     renderDebugSteps(
       trace.length
         ? trace
@@ -240,7 +236,8 @@
                 'No llegó el diagnóstico del endpoint; el fallo pudo ocurrir antes de procesar la solicitud.',
               status: 'failed',
             },
-          ]
+          ],
+      request
     );
     debugSummary.textContent = ok
       ? payload?.message || 'El bloqueo se completó correctamente.'
@@ -250,7 +247,6 @@
     const detail = String(payload?.adminErrorDetail || '');
     if (debugDetail) debugDetail.textContent = detail;
     if (debugDetailContainer) debugDetailContainer.hidden = !detail;
-    renderAdminRequest(payload?.adminRequest);
     reloadAfterDebugClose = ok || payload?.refreshAfterClose === true;
     debugClose.disabled = false;
     debugClose.textContent = ok ? 'Cerrar y actualizar' : 'Cerrar';
