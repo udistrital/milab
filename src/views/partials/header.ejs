@@ -79,7 +79,7 @@
   const activeSanctionsSummary = locals.activeSanctionsSummary || { enabled: false, count: 0, items: [] };
   const activeSanctionsCount = Number(activeSanctionsSummary.count || 0);
   const shouldShowAvatarSanctionsBadge =
-    Boolean(activeSanctionsSummary.enabled) && ['estudiante', 'docente'].includes(activeRole);
+    Boolean(activeSanctionsSummary.enabled) && activeRole === 'docente';
   const sanctionsActionHref =
     activeRole === 'docente'
       ? '/milab/api/verifica_multa_docente/verificacion'

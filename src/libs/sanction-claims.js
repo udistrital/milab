@@ -36,6 +36,28 @@ async function resolveClaimStudent(client, user) {
   return result.rows[0].id;
 }
 
+async function resolveClaimStudentForRead(client, user, impersonationAdminUser) {
+  if (!user?.__impersonating) {
+    return resolveClaimStudent(client, user);
+  }
+  if (!hasClaimRole(user, 'estudiante') || !hasClaimRole(impersonationAdminUser, 'admin')) {
+    throw claimError(
+      403,
+      'Solo un administrador que suplanta a un estudiante puede consultar estas sanciones.'
+    );
+  }
+
+  const document = String(user.documento_real || user.documento || '').trim();
+  const result = await client.query(
+    'SELECT id FROM usuario WHERE documento = $1 AND activo = TRUE LIMIT 1',
+    [document]
+  );
+  if (!result.rows.length) {
+    throw claimError(403, 'No encontramos la cuenta del estudiante impersonado.');
+  }
+  return result.rows[0].id;
+}
+
 async function resolveClaimLaboratorista(client, user) {
   if (!hasClaimRole(user, 'laboratorista') || user?.__impersonating) {
     throw claimError(403, 'Solo el laboratorista responsable puede responder esta reclamación.');
@@ -167,6 +189,7 @@ module.exports = {
   hasClaimRole,
   validateClaimId,
   resolveClaimStudent,
+  resolveClaimStudentForRead,
   resolveClaimLaboratorista,
   createSanctionClaim,
   respondToSanctionClaim,

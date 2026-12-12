@@ -425,6 +425,38 @@ test('registro permite el programa en prueba academica aunque otro programa del 
   assert.equal(response.body.locals.carrera, 'PROGRAMA 673');
 });
 
+for (const [stateCode, stateName] of [
+  ['9001', 'RETIRADO'],
+  ['9002', 'VACACIONES'],
+  ['9003', 'NO ESTUDIANTE AC004'],
+  ['9004', 'NO ESTUDIANTE ACO04'],
+  ['9005', 'PRUEBA AC Y ACTIVO'],
+  ['9006', 'PRUEBA ACAD'],
+  ['9007', 'ABANDONO'],
+]) {
+  test(`registro habilita estudiantes con estado OATI ${stateName}`, async () => {
+    const stubs = buildRegistrationStubs({
+      records: [record('20240000001', stateCode, '673')],
+      estadoNames: { [stateCode]: stateName },
+      usuarioRow: {
+        id: 25,
+        documento: DOC,
+        correo: `no-email+${DOC}@placeholder.milab.local`,
+      },
+    });
+
+    const response = await postIdentify(stubs);
+
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.location, '/milab/inicio');
+    assert.equal(roleWrites(stubs.executed).includes('estudiante'), true);
+    assert.equal(
+      stubs.executed.some(({ sql }) => sql.includes('INSERT INTO perfil_estudiante')),
+      true
+    );
+  });
+}
+
 test('registro de laboratorista egresado en OATI ingresa con su rol de MILab', async () => {
   const stubs = buildRegistrationStubs({
     records: [record('20151234', 'E', '578')],

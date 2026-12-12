@@ -10,6 +10,7 @@ const {
   hasClaimRole,
   validateClaimId,
   resolveClaimStudent,
+  resolveClaimStudentForRead,
   resolveClaimLaboratorista,
   createSanctionClaim,
   respondToSanctionClaim,
@@ -63,7 +64,12 @@ function takeFeedback(req) {
 
 router.get('/mis-sanciones', requireStudent, async (req, res) => {
   try {
-    const studentId = await resolveClaimStudent(pool, req.session.user);
+    const readOnlyImpersonation = Boolean(req.session.user?.__impersonating);
+    const studentId = await resolveClaimStudentForRead(
+      pool,
+      req.session.user,
+      req.session.impersonationAdminUser
+    );
     const result = await pool.query(
       `SELECT m.id, m.cat_multa, m.tipo_sancion, m.obs_multa,
               TO_CHAR(m.fecha_multa, 'YYYY-MM-DD') AS fecha_multa, m.con_estado_multa,
@@ -90,6 +96,7 @@ router.get('/mis-sanciones', requireStudent, async (req, res) => {
     return res.render('home/mis_sanciones', {
       sanctions: result.rows,
       feedback: takeFeedback(req),
+      readOnlyImpersonation,
     });
   } catch (error) {
     return renderError(req, res, error);

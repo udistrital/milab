@@ -1333,6 +1333,12 @@ body.app-shell .app-user-menu-dropdown {
   min-width: 14rem;
 }
 
+body.app-shell .app-sidebar-profile-menu .app-profile-sanctions-link {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 body.app-shell .app-avatar-alert-badge {
   position: absolute;
   top: -0.3rem;

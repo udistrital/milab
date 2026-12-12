@@ -28,6 +28,7 @@ const {
 const { buildSanctionPersonReturnPath } = require('../../libs/sanction-person-lookup');
 const { buildSanctionListReturnPath } = require('../../libs/sanction-list-navigation');
 const {
+  enrichErrorPayloadForAdmin,
   renderApplicationError,
   renderModuleError,
   respondOatiUnavailable,
@@ -1122,13 +1123,26 @@ router.post('/:multaId/bloquear-recibo', requireReceiptBlockAccess, async (req, 
     }
     if (error?.code === 'RECEIPT_RECOVERY_REQUIRED') {
       console.error('Requiere verificación la deuda SGA creada:', error);
-      return res.status(502).json({ ok: false, message: error.message });
+      const payload = enrichErrorPayloadForAdmin(
+        req,
+        { ok: false, status: 502, message: error.message },
+        error
+      );
+      delete payload.status;
+      return res.status(502).json(payload);
     }
     console.error('Error generando bloqueo de recibo de pago SGA:', error);
-    return res.status(502).json({
-      ok: false,
-      message: 'No fue posible generar el bloqueo de recibo de pago en SGA.',
-    });
+    const payload = enrichErrorPayloadForAdmin(
+      req,
+      {
+        ok: false,
+        status: 502,
+        message: 'No fue posible generar el bloqueo de recibo de pago en SGA.',
+      },
+      error
+    );
+    delete payload.status;
+    return res.status(502).json(payload);
   }
 });
 

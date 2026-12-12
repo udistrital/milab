@@ -122,6 +122,36 @@ test('navigationMiddleware builds dynamic menu by role when DB menu is available
   }
 });
 
+test('student navigation always includes Mis sanciones before Perfil', async () => {
+  const loaded = loadNavigationModule({
+    menuImpl: async () => ({
+      primaryLinks: [{ label: 'Inicio', href: '/milab/inicio', icon: 'bi-house' }],
+      secondaryGroups: [],
+      accountLinks: [{ label: 'Perfil', href: '/milab/api/profile', icon: 'bi-person-circle' }],
+    }),
+  });
+
+  try {
+    const navigation = await loaded.buildNavigation({ tipo: 'estudiante' });
+    const sanctionsIndex = navigation.accountLinks.findIndex(
+      (item) => item.href === '/milab/api/sanciones/mis-sanciones'
+    );
+    const profileIndex = navigation.accountLinks.findIndex(
+      (item) => item.href === '/milab/api/profile'
+    );
+
+    assert.ok(sanctionsIndex >= 0);
+    assert.ok(sanctionsIndex < profileIndex);
+    assert.equal(
+      navigation.accountLinks.filter((item) => item.href === '/milab/api/sanciones/mis-sanciones')
+        .length,
+      1
+    );
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('buildNavigation falls back to static menu when dynamic menu lookup fails', async () => {
   const loaded = loadNavigationModule({
     menuImpl: async () => {

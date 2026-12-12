@@ -17,6 +17,12 @@
     return dialogs.alert ? dialogs.alert(message) : Promise.resolve();
   }
 
+  function failureMessage(payload, fallback) {
+    const message = payload?.message || fallback;
+    if (!payload?.adminErrorDetail) return message;
+    return `${message}\n\nDetalle técnico (solo visible para administradores):\n${payload.adminErrorDetail}`;
+  }
+
   function confirmAction(message) {
     return dialogs.confirm ? dialogs.confirm(message) : Promise.resolve(true);
   }
@@ -102,8 +108,10 @@
       if (!ok) {
         toggle.disabled = false;
         await notify(
-          payload?.message ||
+          failureMessage(
+            payload,
             `No fue posible ${isActive ? 'inactivar' : 'activar'} el bloqueo de recibo de pago en SGA.`
+          )
         );
         return;
       }
