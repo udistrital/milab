@@ -334,6 +334,35 @@
         })();
     </script>
 
+  <% if (adminReceiptDebug) { %>
+    <dialog class="app-sga-block-debug" data-sga-block-debug aria-labelledby="sgaBlockDebugTitle">
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h2 class="modal-title fs-5" id="sgaBlockDebugTitle">
+              <i class="bi bi-shield-lock me-2" aria-hidden="true"></i>Diagnóstico de bloqueo de recibo
+            </h2>
+          </div>
+          <div class="modal-body">
+            <p data-sga-block-debug-summary role="status" aria-live="polite">Preparando el diagnóstico...</p>
+            <div class="d-flex align-items-center gap-2 text-muted mb-3" data-sga-block-debug-working>
+              <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+              <span>El servidor está procesando la solicitud y consultando SGA.</span>
+            </div>
+            <ol class="list-group list-group-numbered" data-sga-block-debug-steps></ol>
+            <div class="mt-3" data-sga-block-debug-detail-container hidden>
+              <strong>Detalle técnico (solo administrador)</strong>
+              <pre class="app-sga-block-debug-detail mt-2 mb-0" data-sga-block-debug-detail></pre>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-primary" data-sga-block-debug-close disabled>Procesando...</button>
+          </div>
+        </div>
+      </div>
+    </dialog>
+  <% } %>
+
   <script src="/milab/public/js/sanction-claims.js"></script>
   <script src="/milab/public/js/sanction-sga-block.js"></script>
   <%- include('../partials/footer'); -%>

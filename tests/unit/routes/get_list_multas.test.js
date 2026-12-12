@@ -100,6 +100,8 @@ function loadRoute({
       {
         requireRoles: () => (req, res, next) => next(),
         requireJsonRoles: () => (req, res, next) => next(),
+        getUserRoles: (user) =>
+          Array.isArray(user?.roles) ? user.roles : user?.tipo ? [user.tipo] : [],
       },
     ],
     [
@@ -352,6 +354,7 @@ test('get_list_multas returns grouped sanctions for non-coordinator roles', asyn
     assert.equal(response.body.locals.sampleData.length, 2);
     assert.equal(response.body.locals.sancionesEstudiantes.length, 1);
     assert.equal(response.body.locals.sancionesDocentes.length, 1);
+    assert.equal(response.body.locals.adminReceiptDebug, true);
     assert.equal(sgaCalls, 0);
   } finally {
     loaded.restore();
@@ -479,6 +482,7 @@ test('get_list_multas lets laboratoristas defer active sanctions without faculty
     const rows = response.body.locals.sancionesEstudiantes;
 
     assert.equal(response.status, 200);
+    assert.equal(response.body.locals.adminReceiptDebug, false);
     assert.equal(rows[0].canActivate, true);
     assert.equal(rows[0].canSaldar, false);
     assert.equal(rows[1].canActivate, false);
@@ -1099,6 +1103,11 @@ test('blocking creates one SGA debt and stores its returned ID beside the origin
 
     assert.equal(response.status, 200);
     assert.equal(response.body.sga_deuda_id, '556677');
+    assert.equal(
+      response.body.adminTrace.find((step) => step.label === 'Crear la deuda en el servicio SGA')
+        .status,
+      'completed'
+    );
     assert.deepEqual(captured.registration, {
       codigo: '2024100003',
       documento: '98765',
@@ -1155,6 +1164,11 @@ test('receipt block returns exception details only to administrators', async () 
 
   assert.equal(adminResponse.status, 502);
   assert.match(adminResponse.body.message, /No fue posible generar el bloqueo/);
+  assert.equal(
+    adminResponse.body.adminTrace.find((step) => step.label === 'Crear la deuda en el servicio SGA')
+      .status,
+    'failed'
+  );
   assert.match(adminResponse.body.adminErrorDetail, /SGA upstream connection failed/);
   assert.match(adminResponse.body.adminErrorDetail, /ECONNRESET/);
   assert.match(adminResponse.body.adminErrorDetail, /POST \/46\/bloquear-recibo/);
@@ -1172,6 +1186,7 @@ test('receipt block returns exception details only to administrators', async () 
 
   assert.equal(nonAdminResponse.status, 502);
   assert.equal(nonAdminResponse.body.adminErrorDetail, undefined);
+  assert.equal(nonAdminResponse.body.adminTrace, undefined);
   assert.match(nonAdminResponse.body.message, /No fue posible generar el bloqueo/);
 });
 
