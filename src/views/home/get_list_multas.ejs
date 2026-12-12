@@ -1,4 +1,5 @@
 <%- include('../partials/header'); -%>
+<% const sgaReceiptBlockEnabled = locals.sgaReceiptBlockEnabled === true; %>
 <% if (locals.tipo !== 'admin' && locals.tipo !== 'laboratorista' && locals.tipo !== 'coordinador' && locals.tipo !== 'coordinador_general') { %>
     <script nonce="<%= cspNonce %>">
     window.location.href = '/milab/auth/login';
@@ -168,7 +169,7 @@
                         <div class="tab-content">
                             <div class="tab-pane fade show active" id="pane-estudiantes" role="tabpanel" aria-labelledby="tab-estudiantes">
                                 <% if (estudiantes.length > 0) { %>
-                                    <% if (sgaConfigured) { %>
+                                    <% if (sgaReceiptBlockEnabled && sgaConfigured) { %>
                                         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                                             <label class="form-check d-inline-flex align-items-center gap-2 mb-0 small text-muted">
                                                 <input
@@ -199,7 +200,9 @@
                                                     <th>Estudiante</th>
                                                     <th>Laboratorio</th>
                                                     <th class="app-sanction-info-column">Información de sanción</th>
-                                                    <th data-grid-filter="false" data-grid-orderable="false">Bloqueo de recibo</th>
+                                                    <% if (sgaReceiptBlockEnabled) { %>
+                                                        <th data-grid-filter="false" data-grid-orderable="false">Bloqueo de recibo</th>
+                                                    <% } %>
                                                     <th data-grid-filter="false" data-grid-orderable="false">Acciones</th>
                                                 </tr>
                                             </thead>
@@ -207,8 +210,10 @@
                                                 <% estudiantes.forEach(function(data) { %>
                                                     <tr>
                                                         <%- include('../partials/sanction-report-cells', { sanction: data }) %>
-                                                        <%- include('../partials/sanction-info-cell', { sanction: data }) %>
-                                                        <%- include('../partials/sanction-receipt-block-cell', { sanction: data, adminReceiptDebug: locals.adminReceiptDebug === true }) %>
+                                                        <%- include('../partials/sanction-info-cell', { sanction: data, sgaReceiptBlockEnabled }) %>
+                                                        <% if (sgaReceiptBlockEnabled) { %>
+                                                            <%- include('../partials/sanction-receipt-block-cell', { sanction: data, adminReceiptDebug: locals.adminReceiptDebug === true }) %>
+                                                        <% } %>
                                                         <%- include('../partials/sanction-actions-cell', { sanction: data, sgaConfigured: sgaConfigured }) %>
                                                     </tr>
                                                 <% }); %>
@@ -237,7 +242,7 @@
                                                 <% docentes.forEach(function(data) { %>
                                                     <tr>
                                                         <%- include('../partials/sanction-report-cells', { sanction: data }) %>
-                                                        <%- include('../partials/sanction-info-cell', { sanction: data }) %>
+                                                        <%- include('../partials/sanction-info-cell', { sanction: data, sgaReceiptBlockEnabled }) %>
                                                         <%- include('../partials/sanction-actions-cell', { sanction: data, sgaConfigured: sgaConfigured }) %>
                                                     </tr>
                                                 <% }); %>
@@ -253,7 +258,11 @@
         </section>
     </main>
 
-    <%- include('../partials/sanction-detail-modal', { returnSource: 'listado', returnFilters: filtros }); %>
+    <%- include('../partials/sanction-detail-modal', {
+        returnSource: 'listado',
+        returnFilters: filtros,
+        sgaReceiptBlockEnabled,
+    }); %>
     <script src="/milab/public/js/sanction-detail-modal.js"></script>
 
     <script nonce="<%= cspNonce %>">
@@ -334,7 +343,7 @@
         })();
     </script>
 
-  <% if (sgaConfigured) { %>
+  <% if (sgaReceiptBlockEnabled && sgaConfigured) { %>
     <dialog class="app-sga-block-period" data-sga-block-period-dialog aria-labelledby="sgaBlockPeriodTitle">
       <div class="app-sga-period-panel">
         <header class="app-sga-period-header">
@@ -394,7 +403,7 @@
     </dialog>
   <% } %>
 
-  <% if (locals.adminReceiptDebug === true) { %>
+  <% if (sgaReceiptBlockEnabled && locals.adminReceiptDebug === true) { %>
     <dialog class="app-sga-block-debug" data-sga-block-debug aria-labelledby="sgaBlockDebugTitle">
       <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
@@ -424,6 +433,8 @@
   <% } %>
 
   <script src="/milab/public/js/sanction-claims.js"></script>
-  <script src="/milab/public/js/sanction-sga-block.js"></script>
+  <% if (sgaReceiptBlockEnabled) { %>
+    <script src="/milab/public/js/sanction-sga-block.js"></script>
+  <% } %>
   <%- include('../partials/footer'); -%>
   <% } %>

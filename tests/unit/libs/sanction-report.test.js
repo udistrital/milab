@@ -61,6 +61,53 @@ test('sanction report renders identity, name, laboratory, date, state and existi
   assert.equal((html.match(/js-data-grid app-grid-contained/g) || []).length, 2);
 });
 
+test('receipt blocking controls are hidden or restored together with the feature flag', async () => {
+  const sanction = {
+    id: 42,
+    codigo_sancionado: '20260001',
+    documento_sancionado: '1000123456',
+    nombre_sancionado: 'Ana Prueba',
+    ual: 'Química',
+    fecha_multa_formateada: '2026-10-08',
+    con_estado_multa: 'ACTIVA',
+    tipo_sancionado: 'estudiante',
+    cat_multa: 'Entrega tardía',
+    canBloquearRecibo: true,
+    canInactivarRecibo: true,
+    canEdit: true,
+    sga_deuda_id: '84721',
+    sga_deuda_estado: '2',
+    periodo: 1,
+  };
+  const render = (sgaReceiptBlockEnabled) =>
+    ejs.renderFile(templatePath, {
+      tipo: 'admin',
+      cspNonce: 'test-nonce',
+      csrfToken: 'test-token',
+      sgaConfigured: true,
+      sgaReceiptBlockEnabled,
+      adminReceiptDebug: true,
+      displaySanctionObservation: stripSanctionObservationMetadata,
+      sanctionCategories: [],
+      sancionesEstudiantes: [sanction],
+      sancionesDocentes: [],
+    });
+
+  const hiddenHtml = await render(false);
+  assert.doesNotMatch(
+    hiddenHtml,
+    /Bloqueo de recibo|Estado en SGA|app-sga-block|sanction-sga-block\.js/
+  );
+  assert.match(hiddenHtml, /data-sancion-action="edit"/);
+
+  const enabledHtml = await render(true);
+  assert.match(enabledHtml, /Bloqueo de recibo/);
+  assert.match(enabledHtml, /app-sga-block-toggle/);
+  assert.match(enabledHtml, /app-sga-block-select-all/);
+  assert.match(enabledHtml, /sanction-sga-block\.js/);
+  assert.match(enabledHtml, /app-sga-block-debug/);
+});
+
 test('sanction report cells show explicit missing identity and laboratory values', async () => {
   const html = await ejs.renderFile(cellsPath, {
     sanction: { id: 1, con_estado_multa: 'ACTIVA' },

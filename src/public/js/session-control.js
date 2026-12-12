@@ -44,6 +44,19 @@
     );
   }
 
+  function isReceiptOatiHandledRequest(input) {
+    const url = new URL(
+      typeof input === 'string' || input instanceof URL ? input : input.url,
+      window.location.href
+    );
+    return (
+      url.origin === window.location.origin &&
+      /^\/milab\/api\/get_list_multas\/\d+\/(?:bloquear-recibo|inactivar-recibo|revisar-recibo-pendiente)$/.test(
+        url.pathname
+      )
+    );
+  }
+
   function scheduleExpiry(expiresInMs) {
     if (!authenticated || redirecting || !Number.isFinite(expiresInMs) || expiresInMs <= 0) {
       return;
@@ -52,10 +65,11 @@
     expiryTimer = window.setTimeout(checkSession, expiresInMs + 50);
   }
 
-  function inspectResponse(response) {
+  function inspectResponse(response, input) {
     if (response.status === 401 && response.headers.get('X-Session-Expired') === '1') {
       returnHome();
     } else if (response.status === 503 && response.headers.get('X-Oati-Unavailable') === '1') {
+      if (isReceiptOatiHandledRequest(input)) return;
       if (!oatiUnavailableDialogOpen) {
         oatiUnavailableDialogOpen = true;
         const message = 'No hay servicios OATI disponibles en este momento. Inténtalo más tarde.';
@@ -117,7 +131,7 @@
 
   window.fetch = async function sessionAwareFetch(input, options) {
     const response = await originalFetch(input, options);
-    if (isMilabRequest(input)) inspectResponse(response);
+    if (isMilabRequest(input)) inspectResponse(response, input);
     return response;
   };
 
@@ -125,10 +139,13 @@
   window.XMLHttpRequest.prototype.send = function sessionAwareSend(...args) {
     this.addEventListener('load', () => {
       if (this.responseURL && isMilabRequest(this.responseURL)) {
-        inspectResponse({
-          status: this.status,
-          headers: { get: (name) => this.getResponseHeader(name) },
-        });
+        inspectResponse(
+          {
+            status: this.status,
+            headers: { get: (name) => this.getResponseHeader(name) },
+          },
+          this.responseURL
+        );
       }
     });
     return originalSend.apply(this, args);

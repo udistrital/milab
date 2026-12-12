@@ -14,6 +14,7 @@ const receiptSettlementPath = path.resolve(
   __dirname,
   '../../../src/libs/sga-receipt-settlement.js'
 );
+const configPath = path.resolve(__dirname, '../../../src/config/config.js');
 const { serializeSanctionObservation } = require('../../../src/libs/sga-receipt-metadata');
 
 function buildApp(route, user) {
@@ -36,6 +37,7 @@ function loadRoute({
   clientQueryImpl,
   resolveOatiNameImpl,
   sgaDebtServiceImpl,
+  receiptBlockEnabled = true,
 } = {}) {
   const originals = new Map();
   originals.set(receiptSettlementPath, require.cache[receiptSettlementPath]);
@@ -119,6 +121,7 @@ function loadRoute({
         sgaDebtService,
       },
     ],
+    [configPath, { config: { sgaReceiptBlockEnabled: receiptBlockEnabled } }],
   ];
 
   delete require.cache[routePath];
@@ -1042,6 +1045,43 @@ test('get_list_multas laboratorista only filters assigned UALs', async () => {
   }
 });
 
+test('receipt blocking endpoints reject requests while the feature flag is disabled', async () => {
+  const queries = [];
+  let debtRegistrations = 0;
+  const loaded = loadRoute({
+    receiptBlockEnabled: false,
+    clientQueryImpl: async (sql) => {
+      queries.push(sql);
+      return { rows: [] };
+    },
+    sgaDebtServiceImpl: {
+      isConfigured: () => true,
+      async registerStudentDebt() {
+        debtRegistrations += 1;
+      },
+    },
+  });
+
+  try {
+    const app = buildApp(loaded.route, { tipo: 'admin', documento: '900' });
+    const responses = await Promise.all([
+      request(app).post('/41/bloquear-recibo'),
+      request(app)
+        .post('/bloquear-recibo-masivo')
+        .send({ multa_ids: [41], periodos: { 41: 2 } }),
+    ]);
+
+    for (const response of responses) {
+      assert.equal(response.status, 503);
+      assert.equal(response.body.code, 'RECEIPT_BLOCK_DISABLED');
+    }
+    assert.deepEqual(queries, []);
+    assert.equal(debtRegistrations, 0);
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('blocking reactivates the linked SGA debt in state 1 without adding database columns', async () => {
   const sanction = {
     id: 41,
@@ -1377,7 +1417,15 @@ test('OATI failures expose safe transport details to admins and refresh to show 
         const cause = new Error('Upstream timeout');
         cause.name = 'AxiosError';
         cause.code = 'ETIMEDOUT';
-        cause.response = { status: 504 };
+        cause.response = {
+          status: 504,
+          data: {
+            message: 'Backend database unavailable',
+            access_token: 'do-not-show-this-token',
+            authorization: 'Bearer do-not-show-this-secret',
+            detail: 'x'.repeat(2200),
+          },
+        };
         const error = new Error('Los servicios OATI no están disponibles temporalmente.', {
           cause,
         });
@@ -1396,6 +1444,11 @@ test('OATI failures expose safe transport details to admins and refresh to show 
     assert.equal(response.body.refreshAfterClose, true);
     assert.match(response.body.adminErrorDetail, /ETIMEDOUT/);
     assert.match(response.body.adminErrorDetail, /504/);
+    assert.match(response.body.adminErrorDetail, /OATI respuesta:/);
+    assert.match(response.body.adminErrorDetail, /Backend database unavailable/);
+    assert.match(response.body.adminErrorDetail, /\[REDACTED\]/);
+    assert.match(response.body.adminErrorDetail, /\[Respuesta truncada\]/);
+    assert.doesNotMatch(response.body.adminErrorDetail, /do-not-show-this/);
     assert.equal(
       response.body.adminTrace.find((step) => step.label === 'Crear la deuda en el servicio SGA')
         .status,
