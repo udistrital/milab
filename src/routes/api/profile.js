@@ -302,8 +302,21 @@ function toArray(value) {
   return value ? [value] : [];
 }
 
-function isEligibleStudentRecord(record) {
-  return ['A', 'B', 'U'].includes(normalizeEstadoCodigo(record?.estado));
+const ELIGIBLE_STUDENT_STATE_NAMES = new Set([
+  'RETIRADO',
+  'VACACIONES',
+  'NO ESTUDIANTE AC004',
+  'NO ESTUDIANTE ACO04',
+  'PRUEBA AC Y ACTIVO',
+  'PRUEBA ACAD',
+  'ABANDONO',
+]);
+
+function isEligibleStudentRecord(record, stateName = '') {
+  return (
+    ['A', 'B', 'U'].includes(normalizeEstadoCodigo(record?.estado)) ||
+    ELIGIBLE_STUDENT_STATE_NAMES.has(normalizeEstadoCodigo(stateName))
+  );
 }
 
 function isActiveTeacherRecord(record) {
@@ -313,7 +326,7 @@ function isActiveTeacherRecord(record) {
   return estado === 'A' || estado === 'ACTIVO';
 }
 
-// A (activo), B (prueba académica y activo) y U (NO ESTUDIANTE ACO04) habilitan el registro.
+// A, B y U, y los estados OATI habilitados por nombre, permiten el registro.
 // Un documento puede tener varios registros: los demás (por ejemplo, egresado de otro programa)
 // solo se informan.
 async function lookupEligibleStudentRecords(documento, signal) {
@@ -361,7 +374,7 @@ async function lookupEligibleStudentRecords(documento, signal) {
     }
     const stateLabel = `Estudiante: ${estado}${stateCode ? ` (${stateCode})` : ''}`;
     if (!states.includes(stateLabel)) states.push(stateLabel);
-    if (!isEligibleStudentRecord(record)) continue;
+    if (!isEligibleStudentRecord(record, estado)) continue;
 
     let carrera = '';
     try {

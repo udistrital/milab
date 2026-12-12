@@ -60,7 +60,7 @@ Implementación: [política](src/libs/session-policy.js), [control del servidor]
 
 ## Identificación durante el registro
 
-- El [registro](src/routes/api/profile.js) consulta OATI por número de documento, no por código estudiantil. Los estados `A` y `B` (`PRUEBA AC Y ACTIVO`) habilitan el perfil de estudiante; si hay varios programas, se puede elegir cualquiera de los habilitados.
+- El [registro](src/routes/api/profile.js) consulta OATI por número de documento, no por código estudiantil. Los estados `A`, `B` y `U`, además de los estados OATI `RETIRADO`, `VACACIONES`, `NO ESTUDIANTE AC004`/`ACO04`, `PRUEBA AC Y ACTIVO`, `PRUEBA ACAD` y `ABANDONO`, habilitan el perfil de estudiante; si hay varios programas, se puede elegir cualquiera de los habilitados.
 - Si no hay perfil académico activo ni roles habilitados en MILab, el registro explica que no puede usar MILab y muestra los estados reportados por OATI (estudiante o docente), incluyendo prueba académica, inactividad y egreso. Si OATI no devuelve registros, se indica que no reporta un perfil activo, sin inventar un estado.
 - El mensaje remite a los laboratorios del proyecto académico para que un laboratorista genere el paz y salvo a través de MILab. Para solicitar acceso como coordinador o laboratorista, indica escribir a `milab@udistrital.edu.co` detallando la solicitud.
 - Las consultas OATI del registro comparten un límite total de 20 segundos, incluyendo token y reintentos. Si OATI falla, se muestra un error recuperable sin cerrar la sesión de identificación. Esta regla no modifica el flujo de consulta de paz y salvo.
