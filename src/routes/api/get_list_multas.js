@@ -12,6 +12,19 @@ const { fetchSanctionClaimHistory } = require('../../libs/sanction-claims');
 const { resolveOatiName } = require('../../libs/oati-name');
 const { SANCTION_TYPES } = require('../../libs/multa-config');
 const { sgaDebtService } = require('../../libs/oati-debts');
+const {
+  SGA_DEBT_ACTIVE_STATE,
+  SGA_DEBT_INACTIVE_STATE,
+  SGA_DEBT_SETTLED_STATE,
+  settleReceiptForSanction,
+  setReceiptActiveForSanction,
+  setReceiptInactiveForSanction,
+} = require('../../libs/sga-receipt-settlement');
+const {
+  getSanctionReceiptMetadata,
+  serializeSanctionObservation,
+  stripSanctionObservationMetadata,
+} = require('../../libs/sga-receipt-metadata');
 const { buildSanctionPersonReturnPath } = require('../../libs/sanction-person-lookup');
 const { buildSanctionListReturnPath } = require('../../libs/sanction-list-navigation');
 const {
@@ -43,8 +56,19 @@ const requireMultasEditAccess = requireRoles(['admin', 'laboratorista', 'coordin
   limit: 'noSession',
 });
 
+const requireReceiptBlockAccess = requireJsonRoles(['admin', 'laboratorista', 'coordinador'], {
+  message: 'No tienes permisos para bloquear el recibo de pago.',
+});
+
+const MAX_BULK_RECEIPT_BLOCK = 100;
+
 function getSessionDocument(req) {
   return req.session?.user?.documento_real || req.session?.user?.documento || null;
+}
+
+function toNumericOrNull(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : null;
 }
 
 function normalizeDateFilter(rawValue) {
@@ -95,7 +119,7 @@ async function resolveLaboratoristaDocument(client, userDocument) {
 
 async function validateFineEditScope(req, client, multaId) {
   const result = await client.query(
-    `SELECT m.con_estado_multa, m.cat_multa, m.ual_id, u.facultad_id
+    `SELECT m.con_estado_multa, m.cat_multa, m.obs_multa, m.ual_id, u.facultad_id
      FROM multa m
      INNER JOIN ual u ON u.ual_id = m.ual_id
      WHERE m.id = $1
@@ -108,14 +132,22 @@ async function validateFineEditScope(req, client, multaId) {
   if (String(multa.con_estado_multa || '').toUpperCase() !== 'ACTIVA') {
     return { ok: false, message: 'Solo se pueden editar sanciones ACTIVAS.' };
   }
+  if (getSanctionReceiptMetadata(multa).pending) {
+    return {
+      ok: false,
+      message: 'La deuda SGA está pendiente de verificación; no se puede editar la sanción.',
+    };
+  }
 
   const userType = String(req.session?.user?.tipo || '').toLowerCase();
-  if (userType === 'admin') return { ok: true, categoria: multa.cat_multa };
+  if (userType === 'admin') {
+    return { ok: true, categoria: multa.cat_multa, obs_multa: multa.obs_multa };
+  }
 
   if (userType === 'coordinador') {
     const scope = await resolveCoordinatorScope(client, getSessionDocument(req));
     if (scope.facultyIds.includes(Number(multa.facultad_id)))
-      return { ok: true, categoria: multa.cat_multa };
+      return { ok: true, categoria: multa.cat_multa, obs_multa: multa.obs_multa };
     return { ok: false, message: 'La sanción está fuera del alcance de tu facultad.' };
   }
 
@@ -134,7 +166,7 @@ async function validateFineEditScope(req, client, multaId) {
   );
 
   return assignment.rows.length
-    ? { ok: true, categoria: multa.cat_multa }
+    ? { ok: true, categoria: multa.cat_multa, obs_multa: multa.obs_multa }
     : { ok: false, message: 'La sanción no pertenece a una UAL asignada al laboratorista.' };
 }
 
@@ -431,7 +463,10 @@ async function queryMultasRows(client, conditions, params) {
         TO_CHAR(m.fecha_multa, 'YYYY-MM-DD') AS fecha_multa_formateada,
         m.con_estado_multa,
         m.obs_multa,
-        m.tipo_sancion
+        m.tipo_sancion,
+        to_jsonb(m)->>'sga_deuda_id' AS legacy_sga_deuda_id,
+        to_jsonb(m)->>'sga_deuda_estado' AS legacy_sga_deuda_estado,
+        to_jsonb(m)->>'periodo' AS legacy_periodo
       FROM multa m
       INNER JOIN ual u ON u.ual_id = m.ual_id
       LEFT JOIN dependencia_facultad unidad ON unidad.dependencia_facultad_id = u.facultad_id
@@ -446,7 +481,250 @@ async function queryMultasRows(client, conditions, params) {
     params
   );
 
-  return result.rows;
+  return result.rows.map((row) => {
+    const metadata = getSanctionReceiptMetadata(row);
+    const sanction = { ...row };
+    delete sanction.legacy_sga_deuda_id;
+    delete sanction.legacy_sga_deuda_estado;
+    delete sanction.legacy_periodo;
+
+    return {
+      ...sanction,
+      sga_deuda_id: metadata.deudaId,
+      sga_deuda_estado: metadata.estado,
+      periodo: metadata.periodo,
+    };
+  });
+}
+
+// Una sanción puede generar bloqueo de recibo de pago si está activa, es de un
+// estudiante (SGA identifica deudas por código estudiantil) y no tiene deuda o está inactiva.
+function isReceiptBlockEligible(row) {
+  const metadata = getSanctionReceiptMetadata(row);
+  return (
+    String(row?.con_estado_multa || '').toUpperCase() === 'ACTIVA' &&
+    row?.tipo_sancionado === 'estudiante' &&
+    !metadata.pending &&
+    (!metadata.deudaId || metadata.estado === SGA_DEBT_INACTIVE_STATE)
+  );
+}
+
+function getReceiptBlockIneligibleMessage(row) {
+  const metadata = getSanctionReceiptMetadata(row);
+  if (String(row?.con_estado_multa || '').toUpperCase() !== 'ACTIVA') {
+    return 'Solo las sanciones activas pueden generar bloqueo de recibo de pago.';
+  }
+  if (row?.tipo_sancionado !== 'estudiante') {
+    return 'Solo las sanciones de estudiantes pueden generar bloqueo de recibo de pago en SGA.';
+  }
+  if (metadata.pending) {
+    return 'La actualización de la deuda SGA está pendiente de verificación.';
+  }
+  if (metadata.estado === SGA_DEBT_SETTLED_STATE) {
+    return 'La deuda ya fue saldada en SGA y no se puede reactivar.';
+  }
+  if (metadata.estado === SGA_DEBT_ACTIVE_STATE) {
+    return 'El recibo de pago ya está bloqueado en SGA.';
+  }
+  return 'La sanción ya tiene un bloqueo de recibo de pago generado.';
+}
+
+function isReceiptSettled(row) {
+  return getSanctionReceiptMetadata(row).estado === SGA_DEBT_SETTLED_STATE;
+}
+
+function isReceiptInactivateEligible(row) {
+  const metadata = getSanctionReceiptMetadata(row);
+  return (
+    Boolean(metadata.deudaId) &&
+    metadata.estado === SGA_DEBT_ACTIVE_STATE &&
+    row?.tipo_sancionado === 'estudiante'
+  );
+}
+
+function isReceiptSettlementEligible(row) {
+  const metadata = getSanctionReceiptMetadata(row);
+  return (
+    Boolean(metadata.deudaId) &&
+    [SGA_DEBT_ACTIVE_STATE, SGA_DEBT_INACTIVE_STATE].includes(metadata.estado) &&
+    row?.tipo_sancionado === 'estudiante'
+  );
+}
+
+function getReceiptInactivateIneligibleMessage(row) {
+  const metadata = getSanctionReceiptMetadata(row);
+  if (!metadata.deudaId) {
+    return 'La sanción no tiene un bloqueo de recibo de pago generado.';
+  }
+  if (isReceiptSettled(row)) {
+    return 'La deuda ya fue saldada en SGA; no se puede volver a desbloquear.';
+  }
+  if (metadata.estado === SGA_DEBT_INACTIVE_STATE) {
+    return 'El bloqueo de recibo de pago ya está inactivo en SGA.';
+  }
+  return 'Solo las sanciones de estudiantes pueden desbloquear el recibo de pago en SGA.';
+}
+
+function getReceiptSettlementIneligibleMessage(row) {
+  const metadata = getSanctionReceiptMetadata(row);
+  if (!metadata.deudaId) {
+    return 'La sanción no tiene una deuda SGA vinculada para saldar.';
+  }
+  if (isReceiptSettled(row)) {
+    return 'La deuda ya fue saldada en SGA.';
+  }
+  return 'Solo las sanciones de estudiantes pueden saldar deudas en SGA.';
+}
+
+async function failUnlinkedCreatedDebt(client, row, deudaId, periodo, pendingObservation, cause) {
+  let inactivationError = null;
+  try {
+    await sgaDebtService.updateStudentDebtState({
+      deudaId,
+      codigo: row.codigo_sancionado,
+      fechaSancion: row.fecha_multa_formateada,
+      periodo,
+      estado: SGA_DEBT_INACTIVE_STATE,
+    });
+  } catch (error) {
+    inactivationError = error;
+  }
+
+  let recoveryError = null;
+  try {
+    const recoveryObservation = serializeSanctionObservation(row.obs_multa, {
+      periodo,
+      deudaId,
+      estado: inactivationError ? 'pending' : SGA_DEBT_INACTIVE_STATE,
+    });
+    const recovery = await client.query(
+      `
+        UPDATE multa
+           SET obs_multa = $1,
+               fecha_modificacion = CURRENT_TIMESTAMP
+         WHERE id = $2
+           AND obs_multa IS NOT DISTINCT FROM $3
+      `,
+      [recoveryObservation, row.id, pendingObservation]
+    );
+    if (!recovery.rowCount) {
+      recoveryError = new Error('No fue posible guardar el identificador de la deuda SGA.');
+    }
+  } catch (error) {
+    recoveryError = error;
+  }
+
+  const causes = [cause, ...(inactivationError ? [inactivationError] : [])];
+  if (recoveryError) {
+    const error = new AggregateError(
+      [...causes, recoveryError],
+      'La deuda SGA se creó, pero no pudo vincularse ni verificarse; requiere revisión manual.'
+    );
+    error.code = 'RECEIPT_RECOVERY_REQUIRED';
+    throw error;
+  }
+  if (inactivationError) {
+    const error = new AggregateError(
+      causes,
+      'La deuda SGA se creó y quedó vinculada como pendiente de verificación; su estado requiere revisión manual.'
+    );
+    error.code = 'RECEIPT_RECOVERY_REQUIRED';
+    throw error;
+  }
+
+  const error = new Error(
+    'La deuda SGA se creó, pero no se pudo activar el bloqueo localmente. Se inactivó y quedó vinculada para que pueda reactivarse.',
+    { cause }
+  );
+  error.code = 'RECEIPT_RECOVERY_REQUIRED';
+  throw error;
+}
+
+// Crea una deuda nueva o reactiva la deuda SGA ya asociada a la sanción.
+async function blockReceiptForSanction(client, row) {
+  const metadata = getSanctionReceiptMetadata(row);
+  const periodo = Number(metadata.periodo);
+  if (![1, 2, 3].includes(periodo)) {
+    throw new Error('La sanción no tiene un período académico válido para SGA.');
+  }
+  if (metadata.deudaId) {
+    const result = await setReceiptActiveForSanction(client, {
+      ...row,
+      periodo,
+      obs_multa: row.obs_multa,
+      legacy_sga_deuda_id: metadata.deudaId,
+      legacy_sga_deuda_estado: metadata.estado === '5' ? '4' : metadata.estado,
+    });
+    return { deudaId: result.deudaId, linked: true, reactivated: true };
+  }
+
+  const payload = sgaDebtService.buildDebtRegistrationPayload({
+    codigo: row.codigo_sancionado,
+    documento: row.documento_sancionado,
+    nombre: row.nombre_sancionado,
+    observacion: stripSanctionObservationMetadata(row.obs_multa),
+    fecha: row.fecha_multa_formateada,
+    periodo,
+  });
+  const pendingObservation = serializeSanctionObservation(row.obs_multa, {
+    periodo,
+    estado: 'pending',
+  });
+  const reservation = await client.query(
+    `
+      UPDATE multa
+         SET obs_multa = $1,
+             fecha_modificacion = CURRENT_TIMESTAMP
+       WHERE id = $2
+         AND obs_multa IS NOT DISTINCT FROM $3
+    `,
+    [pendingObservation, row.id, row.obs_multa]
+  );
+  if (!reservation.rowCount) {
+    const error = new Error('La sanción cambió antes de crear la deuda SGA. Vuelve a consultar.');
+    error.code = 'RECEIPT_CONFLICT';
+    throw error;
+  }
+
+  const deudaId = await sgaDebtService.registerStudentDebt(payload);
+  let storedObservation;
+  try {
+    storedObservation = serializeSanctionObservation(row.obs_multa, {
+      periodo,
+      deudaId,
+      estado: SGA_DEBT_ACTIVE_STATE,
+    });
+  } catch (error) {
+    return failUnlinkedCreatedDebt(client, row, deudaId, periodo, pendingObservation, error);
+  }
+  let updateResult;
+  try {
+    updateResult = await client.query(
+      `
+        UPDATE multa
+           SET obs_multa = $1,
+               fecha_modificacion = CURRENT_TIMESTAMP
+         WHERE id = $2
+           AND obs_multa IS NOT DISTINCT FROM $3
+      `,
+      [storedObservation, row.id, pendingObservation]
+    );
+  } catch (error) {
+    return failUnlinkedCreatedDebt(client, row, deudaId, periodo, pendingObservation, error);
+  }
+
+  if (!updateResult.rowCount) {
+    return failUnlinkedCreatedDebt(
+      client,
+      row,
+      deudaId,
+      periodo,
+      pendingObservation,
+      new Error('La sanción cambió mientras se vinculaba la deuda SGA.')
+    );
+  }
+
+  return { deudaId, linked: true };
 }
 
 async function addLaboratoristaActions(client, rows, req) {
@@ -455,7 +733,12 @@ async function addLaboratoristaActions(client, rows, req) {
     const readOnly = userType === 'coordinador_general' || userType === 'coordinador general';
     return rows.map((row) => ({
       ...row,
-      canEdit: !readOnly && String(row.con_estado_multa || '').toUpperCase() === 'ACTIVA',
+      canEdit:
+        !readOnly &&
+        String(row.con_estado_multa || '').toUpperCase() === 'ACTIVA' &&
+        !getSanctionReceiptMetadata(row).pending,
+      canBloquearRecibo: !readOnly && isReceiptBlockEligible(row),
+      canInactivarRecibo: !readOnly && isReceiptInactivateEligible(row),
     }));
   }
 
@@ -463,7 +746,11 @@ async function addLaboratoristaActions(client, rows, req) {
     ...new Set(rows.map((row) => Number(row.facultad_id)).filter((id) => Number.isFinite(id))),
   ];
   if (facultyIds.length === 0) {
-    return rows;
+    return rows.map((row) => ({
+      ...row,
+      canBloquearRecibo: isReceiptBlockEligible(row),
+      canInactivarRecibo: isReceiptInactivateEligible(row),
+    }));
   }
 
   const configResult = await client.query(
@@ -481,6 +768,7 @@ async function addLaboratoristaActions(client, rows, req) {
   return rows.map((row) => {
     const state = String(row.con_estado_multa || '').toUpperCase();
     const config = configMap.get(Number(row.facultad_id));
+    const hasPendingReceiptVerification = getSanctionReceiptMetadata(row).pending;
 
     return {
       ...row,
@@ -490,16 +778,21 @@ async function addLaboratoristaActions(client, rows, req) {
       // canRemove: state === 'ACTIVA' && config?.permite_saldar_multas_directas === true,
       canActivate: state === 'PENDIENTE',
       canSaldar: state === 'POR SALDAR',
+      // No se puede aplazar una sanción con bloqueo de recibo de pago vigente.
       canAplazar:
         state === 'ACTIVA' &&
+        !hasPendingReceiptVerification &&
+        !row.sga_deuda_id &&
         (config?.permite_crear_multas_activas_directas === true ||
           config?.permite_saldar_multas_directas === true),
       canReactivar:
         state === 'APLAZADA' &&
         (config?.permite_crear_multas_activas_directas === true ||
           config?.permite_saldar_multas_directas === true),
-      canRemove: state === 'ACTIVA',
-      canEdit: state === 'ACTIVA',
+      canRemove: state === 'ACTIVA' && !hasPendingReceiptVerification,
+      canEdit: state === 'ACTIVA' && !hasPendingReceiptVerification,
+      canBloquearRecibo: isReceiptBlockEligible(row),
+      canInactivarRecibo: isReceiptInactivateEligible(row),
     };
   });
 }
@@ -633,6 +926,496 @@ router.get('/:multaId/sga-multas', requireMultasAccess, async (req, res) => {
   }
 });
 
+// POST: genera el bloqueo de recibo de pago en SGA para varias sanciones activas.
+router.post('/bloquear-recibo-masivo', requireReceiptBlockAccess, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const rawIds = Array.isArray(req.body?.multa_ids) ? req.body.multa_ids : [];
+  const multaIds = [
+    ...new Set(
+      rawIds.map((value) => Number(value)).filter((value) => Number.isInteger(value) && value > 0)
+    ),
+  ];
+
+  if (!multaIds.length) {
+    return res.status(400).json({ ok: false, message: 'Selecciona al menos una sanción activa.' });
+  }
+  if (multaIds.length > MAX_BULK_RECEIPT_BLOCK) {
+    return res.status(400).json({
+      ok: false,
+      message: `Puedes bloquear hasta ${MAX_BULK_RECEIPT_BLOCK} sanciones a la vez.`,
+    });
+  }
+  if (!sgaDebtService.isConfigured()) {
+    return res
+      .status(503)
+      .json({ ok: false, message: 'El servicio SGA no está configurado en este ambiente.' });
+  }
+
+  let client;
+  try {
+    client = await pool.connect();
+    const queryContext = await buildMultasQueryContext(req, client);
+    if (queryContext.error) {
+      client.release();
+      return res.status(403).json({
+        ok: false,
+        message: queryContext.error.message2 || queryContext.error.message,
+      });
+    }
+
+    const idsParameter = `$${queryContext.params.length + 1}`;
+    const rows = await queryMultasRows(
+      client,
+      [...queryContext.conditions, `m.id = ANY(${idsParameter}::int[])`],
+      [...queryContext.params, multaIds]
+    );
+    const rowsById = new Map(rows.map((row) => [Number(row.id), row]));
+
+    const results = [];
+    for (const multaId of multaIds) {
+      const sanction = rowsById.get(multaId);
+      if (!sanction) {
+        results.push({
+          multa_id: multaId,
+          ok: false,
+          message: 'La sanción no existe o está fuera de tu alcance.',
+        });
+        continue;
+      }
+      if (!isReceiptBlockEligible(sanction)) {
+        results.push({
+          multa_id: multaId,
+          ok: false,
+          message: getReceiptBlockIneligibleMessage(sanction),
+        });
+        continue;
+      }
+
+      try {
+        const { deudaId, reactivated } = await blockReceiptForSanction(client, sanction);
+        results.push({ multa_id: multaId, ok: true, sga_deuda_id: deudaId, reactivated });
+      } catch (error) {
+        if (error?.code === 'OATI_UNAVAILABLE') {
+          results.push({
+            multa_id: multaId,
+            ok: false,
+            message: 'Los servicios SGA no están disponibles temporalmente.',
+          });
+        } else if (error?.code === 'RECEIPT_CONFLICT') {
+          results.push({ multa_id: multaId, ok: false, message: error.message });
+        } else if (error?.code === 'RECEIPT_RECOVERY_REQUIRED') {
+          console.error(`Requiere verificación la deuda SGA de la sanción ${multaId}:`, error);
+          results.push({ multa_id: multaId, ok: false, message: error.message });
+        } else {
+          console.error(`Error generando bloqueo SGA para la sanción ${multaId}:`, error);
+          results.push({
+            multa_id: multaId,
+            ok: false,
+            message: 'No fue posible generar el bloqueo de recibo de pago en SGA.',
+          });
+        }
+      }
+    }
+
+    const applied = results.filter((result) => result.ok);
+    if (applied.length) {
+      await client.query(
+        `INSERT INTO log (nombre, documento, accion, persona) VALUES ($1, $2, $3, $4)`,
+        [
+          req.session?.user?.tipo || '',
+          toNumericOrNull(getSessionDocument(req)),
+          'Bloqueo de recibo de pago SGA masivo',
+          `${applied.length} sanciones`,
+        ]
+      );
+    }
+
+    client.release();
+    client = null;
+
+    return res.json({
+      ok: true,
+      total: multaIds.length,
+      applied: applied.length,
+      failed: results.length - applied.length,
+      results,
+    });
+  } catch (error) {
+    if (client) client.release();
+    if (error?.code === 'OATI_UNAVAILABLE') {
+      return respondOatiUnavailable(req, res);
+    }
+    console.error('Error generando bloqueo de recibo de pago SGA masivo:', error);
+    return res.status(502).json({
+      ok: false,
+      message: 'No fue posible generar los bloqueos de recibo de pago en SGA.',
+    });
+  }
+});
+
+// POST: genera el bloqueo de recibo de pago en SGA para una sanción activa.
+router.post('/:multaId/bloquear-recibo', requireReceiptBlockAccess, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const multaId = Number(req.params.multaId);
+  if (!Number.isInteger(multaId) || multaId <= 0) {
+    return res.status(400).json({ ok: false, message: 'El ID de la sanción no es válido.' });
+  }
+  if (!sgaDebtService.isConfigured()) {
+    return res
+      .status(503)
+      .json({ ok: false, message: 'El servicio SGA no está configurado en este ambiente.' });
+  }
+
+  let client;
+  try {
+    client = await pool.connect();
+    const queryContext = await buildMultasQueryContext(req, client);
+    if (queryContext.error) {
+      client.release();
+      return res.status(403).json({
+        ok: false,
+        message: queryContext.error.message2 || queryContext.error.message,
+      });
+    }
+
+    const idParameter = `$${queryContext.params.length + 1}`;
+    const rows = await queryMultasRows(
+      client,
+      [...queryContext.conditions, `m.id = ${idParameter}`],
+      [...queryContext.params, multaId]
+    );
+    const sanction = rows[0];
+
+    if (!sanction) {
+      client.release();
+      client = null;
+      return res
+        .status(404)
+        .json({ ok: false, message: 'La sanción no existe o está fuera de tu alcance.' });
+    }
+    if (!isReceiptBlockEligible(sanction)) {
+      client.release();
+      client = null;
+      return res
+        .status(409)
+        .json({ ok: false, message: getReceiptBlockIneligibleMessage(sanction) });
+    }
+
+    const { deudaId, linked, reactivated } = await blockReceiptForSanction(client, sanction);
+
+    await client.query(
+      `INSERT INTO log (nombre, documento, accion, persona) VALUES ($1, $2, $3, $4)`,
+      [
+        req.session?.user?.tipo || '',
+        toNumericOrNull(getSessionDocument(req)),
+        reactivated ? 'Reactivación de recibo de pago SGA' : 'Bloqueo de recibo de pago SGA',
+        sanction.documento_sancionado || String(multaId),
+      ]
+    );
+
+    client.release();
+    client = null;
+
+    return res.json({ ok: true, multa_id: multaId, sga_deuda_id: deudaId, linked, reactivated });
+  } catch (error) {
+    if (client) client.release();
+    if (error?.code === 'OATI_UNAVAILABLE') {
+      return respondOatiUnavailable(req, res);
+    }
+    if (error?.code === 'RECEIPT_CONFLICT') {
+      return res.status(409).json({ ok: false, message: error.message });
+    }
+    if (error?.code === 'RECEIPT_RECOVERY_REQUIRED') {
+      console.error('Requiere verificación la deuda SGA creada:', error);
+      return res.status(502).json({ ok: false, message: error.message });
+    }
+    console.error('Error generando bloqueo de recibo de pago SGA:', error);
+    return res.status(502).json({
+      ok: false,
+      message: 'No fue posible generar el bloqueo de recibo de pago en SGA.',
+    });
+  }
+});
+
+// POST: salda (desbloquea) en SGA la deuda de las sanciones seleccionadas.
+router.post('/desbloquear-recibo-masivo', requireReceiptBlockAccess, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const rawIds = Array.isArray(req.body?.multa_ids) ? req.body.multa_ids : [];
+  const multaIds = [
+    ...new Set(
+      rawIds.map((value) => Number(value)).filter((value) => Number.isInteger(value) && value > 0)
+    ),
+  ];
+
+  if (!multaIds.length) {
+    return res.status(400).json({ ok: false, message: 'Selecciona al menos una sanción.' });
+  }
+  if (multaIds.length > MAX_BULK_RECEIPT_BLOCK) {
+    return res.status(400).json({
+      ok: false,
+      message: `Puedes desbloquear hasta ${MAX_BULK_RECEIPT_BLOCK} sanciones a la vez.`,
+    });
+  }
+  if (!sgaDebtService.isConfigured()) {
+    return res
+      .status(503)
+      .json({ ok: false, message: 'El servicio SGA no está configurado en este ambiente.' });
+  }
+
+  let client;
+  try {
+    client = await pool.connect();
+    const queryContext = await buildMultasQueryContext(req, client);
+    if (queryContext.error) {
+      client.release();
+      return res.status(403).json({
+        ok: false,
+        message: queryContext.error.message2 || queryContext.error.message,
+      });
+    }
+
+    const idsParameter = `$${queryContext.params.length + 1}`;
+    const rows = await queryMultasRows(
+      client,
+      [...queryContext.conditions, `m.id = ANY(${idsParameter}::int[])`],
+      [...queryContext.params, multaIds]
+    );
+    const rowsById = new Map(rows.map((row) => [Number(row.id), row]));
+
+    const results = [];
+    for (const multaId of multaIds) {
+      const sanction = rowsById.get(multaId);
+      if (!sanction) {
+        results.push({
+          multa_id: multaId,
+          ok: false,
+          message: 'La sanción no existe o está fuera de tu alcance.',
+        });
+        continue;
+      }
+      if (!isReceiptSettlementEligible(sanction)) {
+        results.push({
+          multa_id: multaId,
+          ok: false,
+          message: getReceiptSettlementIneligibleMessage(sanction),
+        });
+        continue;
+      }
+
+      try {
+        await settleReceiptForSanction(client, sanction);
+        results.push({ multa_id: multaId, ok: true, sga_deuda_id: sanction.sga_deuda_id });
+      } catch (error) {
+        if (error?.code === 'OATI_UNAVAILABLE') {
+          results.push({
+            multa_id: multaId,
+            ok: false,
+            message: 'Los servicios SGA no están disponibles temporalmente.',
+          });
+        } else {
+          console.error(`Error saldando deuda SGA para la sanción ${multaId}:`, error);
+          results.push({
+            multa_id: multaId,
+            ok: false,
+            message: 'No fue posible desbloquear el recibo de pago en SGA.',
+          });
+        }
+      }
+    }
+
+    const applied = results.filter((result) => result.ok);
+    if (applied.length) {
+      await client.query(
+        `INSERT INTO log (nombre, documento, accion, persona) VALUES ($1, $2, $3, $4)`,
+        [
+          req.session?.user?.tipo || '',
+          toNumericOrNull(getSessionDocument(req)),
+          'Desbloqueo de recibo de pago SGA masivo',
+          `${applied.length} sanciones`,
+        ]
+      );
+    }
+
+    client.release();
+    client = null;
+
+    return res.json({
+      ok: true,
+      total: multaIds.length,
+      applied: applied.length,
+      failed: results.length - applied.length,
+      results,
+    });
+  } catch (error) {
+    if (client) client.release();
+    if (error?.code === 'OATI_UNAVAILABLE') {
+      return respondOatiUnavailable(req, res);
+    }
+    console.error('Error desbloqueando el recibo de pago SGA masivo:', error);
+    return res.status(502).json({
+      ok: false,
+      message: 'No fue posible desbloquear los recibos de pago en SGA.',
+    });
+  }
+});
+
+// POST: inactiva temporalmente en SGA la deuda de una sanción.
+router.post('/:multaId/inactivar-recibo', requireReceiptBlockAccess, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const multaId = Number(req.params.multaId);
+  if (!Number.isInteger(multaId) || multaId <= 0) {
+    return res.status(400).json({ ok: false, message: 'El ID de la sanción no es válido.' });
+  }
+  if (!sgaDebtService.isConfigured()) {
+    return res
+      .status(503)
+      .json({ ok: false, message: 'El servicio SGA no está configurado en este ambiente.' });
+  }
+
+  let client;
+  try {
+    client = await pool.connect();
+    const queryContext = await buildMultasQueryContext(req, client);
+    if (queryContext.error) {
+      client.release();
+      return res.status(403).json({
+        ok: false,
+        message: queryContext.error.message2 || queryContext.error.message,
+      });
+    }
+
+    const idParameter = `$${queryContext.params.length + 1}`;
+    const rows = await queryMultasRows(
+      client,
+      [...queryContext.conditions, `m.id = ${idParameter}`],
+      [...queryContext.params, multaId]
+    );
+    const sanction = rows[0];
+
+    if (!sanction) {
+      client.release();
+      client = null;
+      return res
+        .status(404)
+        .json({ ok: false, message: 'La sanción no existe o está fuera de tu alcance.' });
+    }
+    if (!isReceiptInactivateEligible(sanction)) {
+      client.release();
+      client = null;
+      return res
+        .status(409)
+        .json({ ok: false, message: getReceiptInactivateIneligibleMessage(sanction) });
+    }
+
+    const { deudaId } = await setReceiptInactiveForSanction(client, sanction);
+    await client.query(
+      `INSERT INTO log (nombre, documento, accion, persona) VALUES ($1, $2, $3, $4)`,
+      [
+        req.session?.user?.tipo || '',
+        toNumericOrNull(getSessionDocument(req)),
+        'Inactivación temporal de recibo de pago SGA',
+        sanction.documento_sancionado || String(multaId),
+      ]
+    );
+
+    client.release();
+    client = null;
+    return res.json({
+      ok: true,
+      multa_id: multaId,
+      sga_deuda_id: deudaId,
+      estado_sga: SGA_DEBT_INACTIVE_STATE,
+    });
+  } catch (error) {
+    if (client) client.release();
+    if (error?.code === 'OATI_UNAVAILABLE') {
+      return respondOatiUnavailable(req, res);
+    }
+    console.error('Error inactivando deuda SGA:', error);
+    return res.status(502).json({
+      ok: false,
+      message: 'No fue posible inactivar el bloqueo de recibo de pago en SGA.',
+    });
+  }
+});
+
+// POST: salda (desbloquea) en SGA la deuda de una sanción.
+router.post('/:multaId/desbloquear-recibo', requireReceiptBlockAccess, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const multaId = Number(req.params.multaId);
+  if (!Number.isInteger(multaId) || multaId <= 0) {
+    return res.status(400).json({ ok: false, message: 'El ID de la sanción no es válido.' });
+  }
+  if (!sgaDebtService.isConfigured()) {
+    return res
+      .status(503)
+      .json({ ok: false, message: 'El servicio SGA no está configurado en este ambiente.' });
+  }
+
+  let client;
+  try {
+    client = await pool.connect();
+    const queryContext = await buildMultasQueryContext(req, client);
+    if (queryContext.error) {
+      client.release();
+      return res.status(403).json({
+        ok: false,
+        message: queryContext.error.message2 || queryContext.error.message,
+      });
+    }
+
+    const idParameter = `$${queryContext.params.length + 1}`;
+    const rows = await queryMultasRows(
+      client,
+      [...queryContext.conditions, `m.id = ${idParameter}`],
+      [...queryContext.params, multaId]
+    );
+    const sanction = rows[0];
+
+    if (!sanction) {
+      client.release();
+      client = null;
+      return res
+        .status(404)
+        .json({ ok: false, message: 'La sanción no existe o está fuera de tu alcance.' });
+    }
+    if (!isReceiptSettlementEligible(sanction)) {
+      client.release();
+      client = null;
+      return res
+        .status(409)
+        .json({ ok: false, message: getReceiptSettlementIneligibleMessage(sanction) });
+    }
+
+    const { deudaId, updated } = await settleReceiptForSanction(client, sanction);
+
+    await client.query(
+      `INSERT INTO log (nombre, documento, accion, persona) VALUES ($1, $2, $3, $4)`,
+      [
+        req.session?.user?.tipo || '',
+        toNumericOrNull(getSessionDocument(req)),
+        'Desbloqueo de recibo de pago SGA',
+        sanction.documento_sancionado || String(multaId),
+      ]
+    );
+
+    client.release();
+    client = null;
+
+    return res.json({ ok: true, multa_id: multaId, sga_deuda_id: deudaId, updated });
+  } catch (error) {
+    if (client) client.release();
+    if (error?.code === 'OATI_UNAVAILABLE') {
+      return respondOatiUnavailable(req, res);
+    }
+    console.error('Error desbloqueando el recibo de pago SGA:', error);
+    return res.status(502).json({
+      ok: false,
+      message: 'No fue posible desbloquear el recibo de pago en SGA.',
+    });
+  }
+});
+
 router.post('/editar', requireMultasEditAccess, async (req, res) => {
   const multaId = Number(req.body?.multa_id);
   const categoria = String(req.body?.cat_multa || '').trim();
@@ -690,16 +1473,26 @@ router.post('/editar', requireMultasEditAccess, async (req, res) => {
       });
     }
 
-    await client.query(
+    const updateResult = await client.query(
       `UPDATE multa
        SET cat_multa = $1,
            tipo_sancion = $2,
            fecha_multa = $3,
            fecha_modificacion = CURRENT_TIMESTAMP
        WHERE id = $4
-         AND con_estado_multa = 'ACTIVA'`,
-      [categoria, tipoSancion, fechaValidation.fecha, multaId]
+         AND con_estado_multa = 'ACTIVA'
+         AND obs_multa IS NOT DISTINCT FROM $5`,
+      [categoria, tipoSancion, fechaValidation.fecha, multaId, scope.obs_multa]
     );
+    if (!updateResult.rowCount) {
+      client.release();
+      return res.render('home/message_error', {
+        message: 'No se pudo editar la sanción.',
+        message2:
+          'La sanción cambió durante la edición. Vuelve a consultar e inténtalo nuevamente.',
+        limit: null,
+      });
+    }
     await client.query(
       'INSERT INTO log (nombre, documento, accion, persona) VALUES ($1, $2, $3, $4)',
       [
@@ -838,7 +1631,7 @@ router.get('/export/excel', requireMultasAccess, async (req, res) => {
         tipo_sancion: row.tipo_sancion || '',
         nombre_laboratorista: row.nombre_laboratorista || '',
         cc_laboratorista: row.cc_laboratorista || '',
-        obs_multa: row.obs_multa || '',
+        obs_multa: stripSanctionObservationMetadata(row.obs_multa || ''),
       });
     });
 
@@ -884,5 +1677,6 @@ module.exports.listingHelpers = {
   buildMultasQueryContext,
   normalizeListSuccessFeedback,
   queryMultasRows,
+  settleReceiptForSanction,
   validateFineEditDate,
 };

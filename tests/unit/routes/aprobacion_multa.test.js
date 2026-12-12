@@ -12,6 +12,7 @@ const facultyScopePath = path.resolve(__dirname, '../../../src/libs/faculty-scop
 const authPath = path.resolve(__dirname, '../../../src/routes/middlewares/auth.js');
 const multaConfigPath = path.resolve(__dirname, '../../../src/libs/multa-config.js');
 const sanctionEmailPath = path.resolve(__dirname, '../../../src/libs/sanction-email.js');
+const { serializeSanctionObservation } = require('../../../src/libs/sga-receipt-metadata');
 
 function buildApp(route, userOverrides = {}) {
   const app = express();
@@ -403,6 +404,43 @@ test('aprobacion_multa aplazar from listado redirects to sanctions list', async 
 
     assert.equal(response.status, 302);
     assert.equal(response.headers.location, '/milab/api/get_list_multas?success=aplazada');
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('aprobacion_multa does not defer a sanction while its SGA debt is pending verification', async () => {
+  const calls = [];
+  const loaded = loadRoute({
+    queryImpl: async (sql, params) => {
+      calls.push({ sql, params });
+      if (sql.includes('SELECT m.obs_multa')) {
+        return {
+          rows: [
+            {
+              obs_multa: serializeSanctionObservation('Detalle', {
+                periodo: 2,
+                estado: 'pending',
+              }),
+            },
+          ],
+        };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+  });
+
+  try {
+    const app = buildApp(loaded.route);
+    const response = await request(app).post('/aplazar').type('form').send({ multa_id: '33' });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.view, 'home/message_error');
+    assert.match(response.body.locals.message2, /pendiente de verificación/);
+    assert.equal(
+      calls.some(({ sql }) => sql.includes("SET con_estado_multa = 'APLAZADA'")),
+      false
+    );
   } finally {
     loaded.restore();
   }

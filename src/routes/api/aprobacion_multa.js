@@ -23,6 +23,11 @@ const {
   resolveStudentContactByUsuarioId,
   sendSanctionActivationEmail,
 } = require('../../libs/sanction-email');
+const { settleSgaDebtForMultaId } = require('../../libs/sga-receipt-settlement');
+const {
+  getSanctionReceiptMetadata,
+  stripSanctionObservationMetadata,
+} = require('../../libs/sga-receipt-metadata');
 
 const router = express.Router();
 
@@ -552,7 +557,7 @@ router.post('/activar', requireDirectStateChange, async function (req, res) {
         nombre: studentInfo.nombre,
         codigo: referencia,
         tipoSancion: tipo_sancion,
-        observaciones: multaInfo.rows[0]?.obs_multa,
+        observaciones: stripSanctionObservationMetadata(multaInfo.rows[0]?.obs_multa),
         laboratorio: multaInfo.rows[0]?.ual,
         facultad: multaInfo.rows[0]?.laboratorio_facultad,
         dependencia: multaInfo.rows[0]?.laboratorio_dependencia,
@@ -605,6 +610,25 @@ router.post('/saldar', requireDirectStateChange, async function (req, res) {
     }
 
     const scopeFilter = buildMultaScopeFilter(scope, 2);
+
+    try {
+      await settleSgaDebtForMultaId(pool, multa_id);
+    } catch (error) {
+      if (error?.code === 'OATI_UNAVAILABLE') {
+        return res.render('home/message_error', {
+          message: 'No se pudo saldar en SGA.',
+          message2: 'Los servicios SGA no están disponibles temporalmente. Intenta nuevamente.',
+          limit: null,
+        });
+      }
+      console.error('Error al saldar la deuda en SGA:', error);
+      return res.render('home/message_error', {
+        message: 'No se pudo saldar la deuda en SGA.',
+        message2: error?.message || 'Verifica que la sanción tenga período académico válido.',
+        limit: null,
+      });
+    }
+
     const result = await pool.query(
       `
       UPDATE multa AS m
@@ -684,6 +708,31 @@ router.post('/aplazar', requireApprovalAction, async function (req, res) {
     }
 
     const scopeFilter = buildMultaScopeFilter(scope, 2);
+    const blockedResult = await pool.query(
+      `SELECT m.obs_multa,
+              to_jsonb(m)->>'sga_deuda_id' AS legacy_sga_deuda_id,
+              to_jsonb(m)->>'sga_deuda_estado' AS legacy_sga_deuda_estado,
+              to_jsonb(m)->>'periodo' AS legacy_periodo
+         FROM multa m
+        WHERE m.id = $1`,
+      [multa_id]
+    );
+    const multaMetadata = getSanctionReceiptMetadata(blockedResult.rows[0] || {});
+    if (multaMetadata.pending) {
+      return res.render('home/message_error', {
+        message: 'No se puede aplazar la sanción.',
+        message2: 'La deuda SGA está pendiente de verificación. Intenta nuevamente más tarde.',
+        limit: null,
+      });
+    }
+    if (multaMetadata.deudaId) {
+      return res.render('home/message_error', {
+        message: 'No se puede aplazar la sanción.',
+        message2: 'La sanción tiene un bloqueo de recibo de pago generado en SGA.',
+        limit: null,
+      });
+    }
+
     const result = await pool.query(
       `
       UPDATE multa AS m
@@ -691,10 +740,11 @@ router.post('/aplazar', requireApprovalAction, async function (req, res) {
       FROM ual u
       WHERE m.id = $1
         AND m.con_estado_multa = 'ACTIVA'
+        AND m.obs_multa IS NOT DISTINCT FROM $3
         AND u.ual_id = m.ual_id
         AND ${scopeFilter.sql}
     `,
-      [multa_id, scopeFilter.value]
+      [multa_id, scopeFilter.value, blockedResult.rows[0]?.obs_multa ?? null]
     );
 
     if (result.rowCount === 0) {

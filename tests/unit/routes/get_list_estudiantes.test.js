@@ -473,6 +473,7 @@ test('get_list_estudiantes consulta_masiva appends active SGA fines after MILab 
     cat_multa: 'Daño de equipo',
     con_estado_multa: 'ACTIVA',
     ual: 'Laboratorio A',
+    obs_multa: 'Detalle de sanción\n[[MILAB_SGA:v1;periodo=2;id=84721;estado=2]]',
   };
   let requestedCode;
   const loaded = loadRoute({
@@ -524,6 +525,8 @@ test('get_list_estudiantes consulta_masiva appends active SGA fines after MILab 
       multas.map((multa) => multa.origen),
       ['MILab', 'SGA']
     );
+    assert.equal(multas[0].obs_multa, 'Detalle de sanción');
+    assert.doesNotMatch(multas[0].obs_multa, /MILAB_SGA/);
     assert.equal(multas[1].cat_multa, 'Tablet pendiente');
     assert.equal(multas[1].ual, 'LABORATORIO DE QUIMICA');
     assert.equal(multas[1].codigo_ubicacion_sga, '4');

@@ -8,6 +8,7 @@ const {
   TIPOS_MANTENIMIENTO,
   ESTADOS_MANTENIMIENTO,
 } = require('../../../src/libs/hojas-vida-mantenimientos');
+const { stripSanctionObservationMetadata } = require('../../../src/libs/sga-receipt-metadata');
 
 const workspaceRoot = path.resolve(__dirname, '../../../');
 
@@ -40,6 +41,7 @@ function buildBaseViewLocals(overrides = {}) {
     pendingInventoryApprovalsCount: 0,
     environmentName: 'test',
     isNonProductionEnvironment: true,
+    displaySanctionObservation: stripSanctionObservationMetadata,
     ...overrides,
   };
 }

@@ -154,7 +154,7 @@ const FORM_TEXT_LIMIT_RULES = [
     path: /^\/api\/(?:submit|submit_docente)$/,
     fields: {
       ual_id: 10,
-      obs_multa: 500,
+      obs_multa: 350,
       con_estado_multa: 50,
       con_nombre: 200,
       con_documento: 50,

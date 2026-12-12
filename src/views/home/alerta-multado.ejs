@@ -53,7 +53,7 @@
                   <td><%= data.ual %></td>
                   <td><%- include('../partials/sanction-location', { sanction: data }) %></td>
                   <td><%= data.fecha_multa %></td>
-                  <td><%= data.obs_multa %></td>
+                  <td><%= displaySanctionObservation(data.obs_multa) %></td>
                 </tr>
               <% }); %>
             <% } else { %>

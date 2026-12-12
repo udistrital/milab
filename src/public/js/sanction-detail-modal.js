@@ -281,14 +281,33 @@ document.addEventListener('click', function (event) {
     categoria: source.getAttribute('data-sancion-categoria'),
     tipo: source.getAttribute('data-sancion-tipo'),
     observaciones: source.getAttribute('data-sancion-observaciones'),
+    sgaDeudaId: source.getAttribute('data-sancion-sga-deuda-id') || '',
+    sgaDeudaEstado: source.getAttribute('data-sancion-sga-deuda-estado') || '',
   };
 
   Object.keys(fields).forEach(function (key) {
+    if (key === 'sgaDeudaId' || key === 'sgaDeudaEstado') return;
     const target = document.querySelector(`[data-detail-field="${key}"]`);
     if (target) {
       target.textContent = fields[key] || '-';
     }
   });
+
+  const sgaEstadoTarget = document.querySelector('[data-detail-field="sgaEstado"]');
+  if (sgaEstadoTarget) {
+    if (fields.sgaDeudaId && fields.sgaDeudaEstado === '5') {
+      sgaEstadoTarget.innerHTML =
+        '<span class="badge rounded-pill text-bg-secondary" title="Deuda saldada en SGA"><i class="bi bi-shield-slash" aria-hidden="true"></i> Saldada</span>';
+    } else if (fields.sgaDeudaId && fields.sgaDeudaEstado === '2') {
+      sgaEstadoTarget.innerHTML =
+        '<span class="badge rounded-pill text-bg-secondary" title="Deuda inactiva temporalmente en SGA"><i class="bi bi-shield-slash" aria-hidden="true"></i> Inactiva</span>';
+    } else if (fields.sgaDeudaId) {
+      sgaEstadoTarget.innerHTML =
+        '<span class="badge rounded-pill text-bg-dark" title="Bloqueo de recibo de pago activo en SGA"><i class="bi bi-shield-lock" aria-hidden="true"></i> Bloqueada</span>';
+    } else {
+      sgaEstadoTarget.innerHTML = '<span class="text-muted">Sin bloqueo</span>';
+    }
+  }
 
   const documento = fields.documento || '';
   const nombreLocal = String(fields.nombre || '').trim();

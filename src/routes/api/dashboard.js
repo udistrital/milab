@@ -9,6 +9,7 @@ const {
 } = require('../../libs/account-email');
 const { sendEmailNotification } = require('../../libs/email-notifications');
 const { buildAppUrl } = require('../../libs/app-url');
+const { sanitizeSanctionObservationTree } = require('../../libs/sga-receipt-metadata');
 const {
   resolveFacultyKeyFromName,
   resolveStudentFacultyKey,
@@ -2169,7 +2170,7 @@ router.post('/usuarios/:id/correo', requireDashboardAdminJson, async (req, res) 
          ORDER BY m.fecha_multa DESC NULLS LAST, m.id DESC`,
         [usuarioId]
       );
-      sanciones = sanctionsResult.rows;
+      sanciones = sanitizeSanctionObservationTree(sanctionsResult.rows);
     }
     await client.query(
       'INSERT INTO log (nombre, documento, accion, persona) VALUES ($1, $2, $3, $4)',

@@ -9,6 +9,7 @@ const dbPath = path.resolve(__dirname, '../../../src/libs/db.js');
 const userIdentityPath = path.resolve(__dirname, '../../../src/libs/user-identity.js');
 const facultyScopePath = path.resolve(__dirname, '../../../src/libs/faculty-scope.js');
 const authPath = path.resolve(__dirname, '../../../src/routes/middlewares/auth.js');
+const { serializeSanctionObservation } = require('../../../src/libs/sga-receipt-metadata');
 
 function buildApp(route, user = { tipo: 'coordinador', documento: 'coord-user' }) {
   const app = express();
@@ -48,7 +49,7 @@ function loadRoute({ queryImpl, resolveScopeImpl } = {}) {
             };
           }
 
-          if (sql.includes('UPDATE multa SET con_estado_multa')) {
+          if (sql.includes('UPDATE multa') && sql.includes('con_estado_multa')) {
             return { rows: [], rowCount: 1 };
           }
 
@@ -185,6 +186,51 @@ test('quitar-multa laboratorista fails when not assigned to multa UAL', async ()
   }
 });
 
+test('quitar-multa refuses to settle a sanction while its SGA debt is pending verification', async () => {
+  const calls = [];
+  const loaded = loadRoute({
+    queryImpl: async (sql, params = []) => {
+      calls.push({ sql, params });
+      if (sql.includes('SELECT m.usuario_sancionado_id')) {
+        return {
+          rows: [
+            {
+              usuario_sancionado_id: 88,
+              con_estado_multa: 'ACTIVA',
+              obs_multa: serializeSanctionObservation('Detalle', {
+                periodo: 2,
+                estado: 'pending',
+              }),
+              ual_id: 10,
+              facultad_id: 7,
+            },
+          ],
+        };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+  });
+
+  try {
+    const app = buildApp(loaded.route);
+    const response = await request(app).post('/').type('form').send({ con_id: '9' });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.view, 'home/message_error');
+    assert.match(response.body.locals.message2, /pendiente de verificación/);
+    assert.equal(
+      calls.some(({ sql }) => sql.includes('UPDATE multa')),
+      false
+    );
+    assert.equal(
+      calls.some(({ sql }) => sql.includes('SET con_estado_multa')),
+      false
+    );
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('quitar-multa laboratorista salda assigned sanctions directly', async () => {
   let updateParams;
   const loaded = loadRoute({
@@ -195,6 +241,7 @@ test('quitar-multa laboratorista salda assigned sanctions directly', async () =>
             {
               usuario_sancionado_id: 88,
               con_estado_multa: 'ACTIVA',
+              obs_multa: '',
               ual_id: 22,
               facultad_id: 7,
             },
@@ -210,7 +257,7 @@ test('quitar-multa laboratorista salda assigned sanctions directly', async () =>
         return { rows: [{ '?column?': 1 }] };
       }
 
-      if (sql.includes('UPDATE multa SET con_estado_multa')) {
+      if (sql.includes('UPDATE multa') && sql.includes('con_estado_multa')) {
         updateParams = params;
         return { rows: [], rowCount: 1 };
       }
@@ -234,7 +281,7 @@ test('quitar-multa laboratorista salda assigned sanctions directly', async () =>
       response.headers.location,
       '/milab/api/get_list_multas?fecha_desde=2026-01-01&estado_multa=Pendiente&facultad_id=10&success=saldada'
     );
-    assert.deepEqual(updateParams, ['SALDADA', 9]);
+    assert.deepEqual(updateParams, ['SALDADA', 9, '']);
   } finally {
     loaded.restore();
   }

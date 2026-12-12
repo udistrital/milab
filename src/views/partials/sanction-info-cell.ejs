@@ -32,5 +32,21 @@
       <dt>Estado</dt>
       <dd><span class="badge rounded-pill text-bg-<%= stateStyle %> app-sanction-state"><%= state || 'Sin estado' %></span></dd>
     </div>
+    <% if (sanction.sga_deuda_id) { %>
+      <% const sgaEstado = String(sanction.sga_deuda_estado || ''); %>
+      <% const sgaSaldada = sgaEstado === '5'; %>
+      <% const sgaInactiva = sgaEstado === '2'; %>
+    <div>
+      <dt>Bloqueo de recibo</dt>
+      <dd>
+        <span
+          class="badge rounded-pill text-bg-<%= sgaSaldada || sgaInactiva ? 'secondary' : 'dark' %> app-sanction-sga-block"
+          title="<%= sgaSaldada ? 'Deuda saldada en SGA' : sgaInactiva ? 'Deuda inactiva en SGA' : 'Bloqueo de recibo de pago activo en SGA' %>"
+        >
+          <i class="bi bi-shield-<%= sgaSaldada || sgaInactiva ? 'slash' : 'lock' %>" aria-hidden="true"></i> SGA<%= sgaSaldada ? ' (saldada)' : sgaInactiva ? ' (inactiva)' : '' %>
+        </span>
+      </dd>
+    </div>
+    <% } %>
   </dl>
 </td>

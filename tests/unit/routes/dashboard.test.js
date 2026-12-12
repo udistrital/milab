@@ -688,7 +688,7 @@ test('dashboard admin email edit optionally notifies the user with current sanct
               id: 9,
               tipo_sancion: 'Daño de equipo',
               cat_multa: 'Equipos',
-              obs_multa: 'Revisar con el laboratorio',
+              obs_multa: 'Revisar con el laboratorio\n[[MILAB_SGA:v1;periodo=2;id=84721;estado=2]]',
               fecha_multa: '2026-09-10',
               con_estado_multa: 'ACTIVA',
               laboratorio: 'Laboratorio de Física',
@@ -724,6 +724,10 @@ test('dashboard admin email edit optionally notifies the user with current sanct
     assert.equal(notificationCalls[0].templateName, 'dashboard/user-account-notification');
     assert.equal(notificationCalls[0].variables.tipoUsuario, 'estudiante');
     assert.equal(notificationCalls[0].variables.sanciones[0].tipo_sancion, 'Daño de equipo');
+    assert.equal(
+      notificationCalls[0].variables.sanciones[0].obs_multa,
+      'Revisar con el laboratorio'
+    );
     assert.equal(notificationCalls[0].variables.sanciones[0].laboratorio, 'Laboratorio de Física');
     assert.equal(notificationCalls[0].variables.registrationUrl, 'https://milab.test/register');
   } finally {

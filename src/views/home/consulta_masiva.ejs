@@ -203,7 +203,7 @@
                                                 </td>
                                                 <td class="text-light"><%= multa.con_estado_multa %></td>
                                                 <td class="text-light"><%= multa.fecha_multa %></td>
-                                                <td class="text-light"><%= resumirTexto(multa.obs_multa, 52) %></td>
+                                                <td class="text-light"><%= resumirTexto(displaySanctionObservation(multa.obs_multa), 52) %></td>
                                                 <td class="text-light"><%= multa.nombre_laboratorista %></td>
                                                 <td class="text-light">
                                                     <%= multa.ual %>
@@ -224,7 +224,7 @@
                                                         data-detalle-categoria="<%= multa.cat_multa || '-' %>"
                                                         data-detalle-estado="<%= multa.con_estado_multa || '-' %>"
                                                         data-detalle-fecha="<%= multa.fecha_multa || '-' %>"
-                                                        data-detalle-observacion="<%= multa.obs_multa || 'Sin observaciones' %>"
+                                                        data-detalle-observacion="<%= displaySanctionObservation(multa.obs_multa) || 'Sin observaciones' %>"
                                                         data-detalle-laboratorista="<%= multa.nombre_laboratorista || '-' %>"
                                                         data-detalle-ual="<%= multa.ual || '-' %>"
                                                         data-detalle-codigo-sga="<%= multa.codigo_ubicacion_sga || '' %>"

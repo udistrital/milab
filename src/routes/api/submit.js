@@ -14,6 +14,10 @@ const {
 } = require('../../libs/sanction-email');
 const { buildSanctionPersonReturnPath } = require('../../libs/sanction-person-lookup');
 const { renderModuleError } = require('../middlewares/error-handler');
+const {
+  serializeSanctionObservation,
+  validateSanctionObservationLength,
+} = require('../../libs/sga-receipt-metadata');
 
 const router = express.Router();
 
@@ -80,6 +84,7 @@ router.post('/', requireFineSubmissionAccess, async (req, res) => {
     ual_id,
     fecha_multa,
     obs_multa,
+    periodo,
     lookup_token: rawLookupToken,
   } = requestBody;
   const lookupToken = String(rawLookupToken || '').trim();
@@ -104,8 +109,18 @@ router.post('/', requireFineSubmissionAccess, async (req, res) => {
   const documentoMultado = effectiveTipo === 'documento' ? rawDocumento || rawCodigo : null;
   const codigoMultado = effectiveTipo === 'codigo' ? rawCodigo : null;
   const referenciaSancionado = documentoMultado || rawCodigo || rawDocumento || '';
+  const observacion = typeof obs_multa === 'string' ? obs_multa : '';
   const today = new Date().toISOString().slice(0, 10);
   try {
+    const observationError = validateSanctionObservationLength(observacion);
+    if (observationError) {
+      return res.render('home/message_error', {
+        message: 'Observación demasiado larga.',
+        message2: observationError,
+        limit: null,
+      });
+    }
+
     if (!fecha_multa) {
       return res.render('home/message_error', {
         message: 'Fecha de sancion obligatoria.',
@@ -121,6 +136,18 @@ router.post('/', requireFineSubmissionAccess, async (req, res) => {
         limit: null,
       });
     }
+
+    const periodoNumero = Number(periodo);
+    if (![1, 2, 3].includes(periodoNumero)) {
+      return res.render('home/message_error', {
+        message: 'Periodo academico invalido.',
+        message2: 'Selecciona un periodo academico valido (1, 2 o 3).',
+        limit: null,
+      });
+    }
+    const storedObservation = serializeSanctionObservation(observacion, {
+      periodo: periodoNumero,
+    });
 
     const usuarioIdSancionado = await resolveUsuarioIdForStudent({
       documento: documentoMultado,
@@ -298,7 +325,7 @@ router.post('/', requireFineSubmissionAccess, async (req, res) => {
       ualId: idUal,
       fecha: fecha_multa,
       categoria: cat_multa,
-      observaciones: obs_multa,
+      observaciones: observacion,
       estado: finalEstado,
       tipoSancion: tipoSancionFinal,
     });
@@ -321,7 +348,7 @@ router.post('/', requireFineSubmissionAccess, async (req, res) => {
         idUal,
         fecha_multa,
         finalEstado,
-        obs_multa,
+        storedObservation,
         tipoSancionFinal,
       ]
     );
@@ -347,7 +374,7 @@ router.post('/', requireFineSubmissionAccess, async (req, res) => {
             nombre: contacto.nombre,
             codigo: contacto.codigo || contacto.documento || referenciaSancionado,
             tipoSancion: tipoSancionFinal,
-            observaciones: obs_multa,
+            observaciones: observacion,
             laboratorio: ualRes.rows[0]?.nombre,
             facultad: ualRes.rows[0]?.facultad,
             dependencia: ualRes.rows[0]?.dependencia,
