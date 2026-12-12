@@ -1432,13 +1432,15 @@ test('admin receipt diagnostics show the complete OATI request while hiding it f
       },
     },
   };
+  const registrationRequests = [];
   const createLoadedRoute = () =>
     loadReceiptStateRoute({
       sanction,
       sgaDebtServiceImpl: {
         buildDebtRegistrationPayload: () => requestDetails.body._postdeudores,
         buildDebtRegistrationRequest: () => requestDetails,
-        async registerStudentDebt() {
+        async registerStudentDebt(_payload, request) {
+          registrationRequests.push(request);
           const error = new Error('OATI unavailable');
           error.code = 'OATI_UNAVAILABLE';
           throw error;
@@ -1457,6 +1459,7 @@ test('admin receipt diagnostics show the complete OATI request while hiding it f
   }
 
   assert.deepEqual(adminResponse.body.adminRequest, requestDetails);
+  assert.equal(registrationRequests[0], requestDetails);
 
   const nonAdminLoaded = createLoadedRoute();
   let nonAdminResponse;
@@ -1470,6 +1473,7 @@ test('admin receipt diagnostics show the complete OATI request while hiding it f
 
   assert.equal(nonAdminResponse.body.adminRequest, undefined);
   assert.equal(nonAdminResponse.body.adminTrace, undefined);
+  assert.equal(registrationRequests[1], requestDetails);
 });
 
 test('admin reconciliation links a uniquely matching debt and clears pending', async () => {

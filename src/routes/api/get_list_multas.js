@@ -819,15 +819,16 @@ async function blockReceiptForSanction(
     }
   });
 
+  let registrationRequest;
   if (typeof sgaDebtService.buildDebtRegistrationRequest === 'function') {
-    const request = await runStep('Preparar endpoint y payload de OATI', () =>
+    registrationRequest = await runStep('Preparar endpoint y payload de OATI', () =>
       sgaDebtService.buildDebtRegistrationRequest(payload)
     );
-    setAdminRequest?.(request);
+    setAdminRequest?.(registrationRequest);
   }
 
   const deudaId = await runStep('Crear la deuda en el servicio SGA', () =>
-    sgaDebtService.registerStudentDebt(payload)
+    sgaDebtService.registerStudentDebt(payload, registrationRequest)
   );
   let storedObservation;
   try {

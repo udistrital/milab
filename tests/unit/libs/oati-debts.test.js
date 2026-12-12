@@ -85,7 +85,7 @@ test('student debt registration builds and sends the complete OATI request envel
     DEU_PER: 2,
     DEU_ESTADO: '1',
     DEU_FECHA: '2026-09-28',
-    DEU_MULTA: 0,
+    DEU_MULTA: 1000,
     DEU_USUARIO: '900000001',
     DEU_DEUDOR_NOMBRE: 'Estudiante de prueba',
     DEU_DEUDOR_ID: '900000001',
@@ -98,7 +98,10 @@ test('student debt registration builds and sends the complete OATI request envel
   assert.equal(new URL(request.url).pathname, `/${request.path}`);
   assert.equal(request.contentType, 'application/json');
   assert.deepEqual(request.body, { _postdeudores: payload });
-  assert.equal(await service.registerStudentDebt(payload), '84721');
+  service.buildDebtRegistrationRequest = () => {
+    throw new Error('The prepared request should be reused');
+  };
+  assert.equal(await service.registerStudentDebt(payload, request), '84721');
   assert.deepEqual(calls.post[0], [request.path, request.body, request.contentType]);
 });
 
