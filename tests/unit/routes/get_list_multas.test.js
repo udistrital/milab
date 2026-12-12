@@ -419,7 +419,7 @@ test('get_list_multas applies laboratorista UAL assignment scope in query', asyn
   }
 });
 
-test('get_list_multas exposes direct state actions regardless of faculty authorization flags', async () => {
+test('get_list_multas lets laboratoristas defer active sanctions without faculty flags', async () => {
   const loaded = loadRoute({
     clientQueryImpl: async (sql, params) => {
       if (sql.includes('SELECT documento FROM laboratorista')) {
@@ -447,6 +447,27 @@ test('get_list_multas exposes direct state actions regardless of faculty authori
           { id: 3, tipo_sancionado: 'estudiante', con_estado_multa: 'ACTIVA', facultad_id: 5 },
           { id: 4, tipo_sancionado: 'estudiante', con_estado_multa: 'APLAZADA', facultad_id: 5 },
           { id: 5, tipo_sancionado: 'estudiante', con_estado_multa: 'SALDADA', facultad_id: 5 },
+          {
+            id: 6,
+            tipo_sancionado: 'estudiante',
+            con_estado_multa: 'ACTIVA',
+            facultad_id: 5,
+            obs_multa: serializeSanctionObservation('Bloqueo SGA', {
+              periodo: 2,
+              deudaId: 84721,
+              estado: '1',
+            }),
+          },
+          {
+            id: 7,
+            tipo_sancionado: 'estudiante',
+            con_estado_multa: 'ACTIVA',
+            facultad_id: 5,
+            obs_multa: serializeSanctionObservation('Verificación pendiente', {
+              periodo: 2,
+              estado: 'pending',
+            }),
+          },
         ],
       };
     },
@@ -462,7 +483,7 @@ test('get_list_multas exposes direct state actions regardless of faculty authori
     assert.equal(rows[0].canSaldar, false);
     assert.equal(rows[1].canActivate, false);
     assert.equal(rows[1].canSaldar, true);
-    assert.equal(rows[2].canAplazar, false);
+    assert.equal(rows[2].canAplazar, true);
     assert.equal(rows[2].canRemove, true);
     assert.equal(rows[3].canReactivar, false);
     assert.equal(rows[3].canActivate, false);
@@ -471,6 +492,8 @@ test('get_list_multas exposes direct state actions regardless of faculty authori
     assert.equal(rows[4].canActivate, false);
     assert.equal(rows[4].canSaldar, false);
     assert.equal(rows[4].canRemove, false);
+    assert.equal(rows[5].canAplazar, false);
+    assert.equal(rows[6].canAplazar, false);
   } finally {
     loaded.restore();
   }

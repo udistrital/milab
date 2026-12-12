@@ -1,26 +1,35 @@
 <%
   const estado = sanction.sga_deuda_estado ? String(sanction.sga_deuda_estado) : '';
   const bloqueado = Boolean(sanction.sga_deuda_id) && estado === '1';
-  const inactivo = Boolean(sanction.sga_deuda_id) && estado === '2';
   const saldado = Boolean(sanction.sga_deuda_id) && estado === '5';
   const pendiente = estado === 'pending';
   const puedeBloquear = Boolean(sanction.canBloquearRecibo);
   const puedeInactivar = Boolean(sanction.canInactivarRecibo);
   const seleccionable = puedeBloquear;
-  const toggleDisabled = saldado || (bloqueado ? !puedeInactivar : !puedeBloquear);
+  const toggleDisabled = pendiente || saldado || (bloqueado ? !puedeInactivar : !puedeBloquear);
+  const toggleTone = pendiente || saldado
+    ? 'btn-outline-secondary'
+    : bloqueado
+      ? 'btn-outline-danger'
+      : 'btn-outline-success';
+  const toggleIcon = pendiente
+    ? 'bi-hourglass-split'
+    : saldado
+      ? 'bi-check2-all'
+      : bloqueado
+        ? 'bi-x-lg'
+        : 'bi-check-lg';
   const toggleTitle = saldado
     ? 'Deuda saldada en SGA; no se puede volver a activar'
     : pendiente
       ? 'Verificación de deuda pendiente en SGA'
-    : inactivo
-      ? 'Bloqueo de recibo de pago inactivo en SGA'
       : bloqueado
-        ? 'Bloqueo de recibo de pago activo en SGA'
-        : 'Bloqueo de recibo de pago en SGA';
+        ? 'Inactivar temporalmente el bloqueo de recibo de pago en SGA'
+        : 'Activar el bloqueo de recibo de pago en SGA';
 %>
 <td class="app-sanction-receipt-block-cell text-center">
-  <% if (seleccionable) { %>
-    <div class="form-check d-inline-flex align-items-center me-2" title="Seleccionar para acciones masivas">
+  <div class="app-sga-block-controls">
+    <% if (seleccionable) { %>
       <input
         class="form-check-input app-sga-block-select"
         type="checkbox"
@@ -28,20 +37,21 @@
         id="sga-block-select-<%= sanction.id %>"
         data-sga-block-eligible="<%= puedeBloquear ? 'true' : 'false' %>"
         data-sga-inactivate-eligible="<%= puedeInactivar ? 'true' : 'false' %>"
+        title="Seleccionar para acciones masivas"
         aria-label="Seleccionar la sanción <%= sanction.id %> para acciones masivas"
       >
-    </div>
-  <% } %>
-  <div class="form-check form-switch d-inline-flex align-items-center" title="<%= toggleTitle %>">
-    <input
-      class="form-check-input app-sga-block-toggle"
-      type="checkbox"
-      role="switch"
-      id="sga-block-toggle-<%= sanction.id %>"
-      value="<%= sanction.id %>"
-      <%= bloqueado ? 'checked' : '' %>
+    <% } %>
+    <button
+      class="btn btn-sm rounded-circle app-sga-block-action app-sga-block-toggle <%= toggleTone %>"
+      type="button"
+      data-multa-id="<%= sanction.id %>"
+      data-sga-block-active="<%= bloqueado ? 'true' : 'false' %>"
+      aria-pressed="<%= bloqueado ? 'true' : 'false' %>"
+      title="<%= toggleTitle %>"
+      aria-label="<%= toggleTitle %>"
       <%= toggleDisabled ? 'disabled' : '' %>
-      aria-label="Bloqueo de recibo de pago de la sanción <%= sanction.id %>"
     >
+      <i class="bi <%= toggleIcon %>" aria-hidden="true"></i>
+    </button>
   </div>
 </td>

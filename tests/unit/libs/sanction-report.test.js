@@ -88,6 +88,7 @@ test('sanction info cell shows category, type, date, laboratorista and state wit
         cat_multa: 'Entrega tardía',
         fecha_multa_formateada: '2026-10-08',
       },
+      displaySanctionObservation: stripSanctionObservationMetadata,
     });
     assert.match(html, /<td class="app-sanction-info-cell" data-order="2026-10-08">/);
     assert.match(html, /Entrega tardía/);
@@ -101,11 +102,32 @@ test('sanction info cell shows category, type, date, laboratorista and state wit
 });
 
 test('sanction info cell shows explicit missing date and state', async () => {
-  const html = await ejs.renderFile(infoCellPath, { sanction: { id: 1 } });
+  const html = await ejs.renderFile(infoCellPath, {
+    sanction: { id: 1 },
+    displaySanctionObservation: stripSanctionObservationMetadata,
+  });
   assert.match(html, /Sin fecha/);
   assert.match(html, /Sin estado/);
   assert.match(html, /text-bg-secondary/);
   assert.match(html, /data-order=""/);
+});
+
+test('sanction info cell exposes the sanitized observation in an accessible tooltip', async () => {
+  const html = await ejs.renderFile(infoCellPath, {
+    sanction: {
+      id: 42,
+      con_estado_multa: 'ACTIVA',
+      obs_multa: 'Devolvió el equipo tarde [[MILAB_SGA:v1;periodo=2;id=84721;estado=1]]',
+    },
+    displaySanctionObservation: stripSanctionObservationMetadata,
+  });
+
+  assert.match(html, /data-sanction-observation-tooltip/);
+  assert.match(html, /data-bs-container="body"/);
+  assert.match(html, /bi-receipt-cutoff/);
+  assert.match(html, /title="Observación de la multa: Devolvió el equipo tarde"/);
+  assert.match(html, /aria-label="Ver observación de la multa 42"/);
+  assert.doesNotMatch(html, /MILAB_SGA/);
 });
 
 test('sanction actions cell shows only icon actions allowed for each state', async () => {
@@ -169,11 +191,45 @@ test('sanction actions cell keeps only the detail icon when no state action is a
   assert.match(html, /app-detail-button/);
 });
 
-test('receipt toggle explains when a new SGA debt is pending verification', async () => {
+test('receipt action displays a check button to activate an inactive SGA debt', async () => {
   const html = await ejs.renderFile(receiptBlockCellPath, {
-    sanction: { id: 8, sga_deuda_estado: 'pending' },
+    sanction: {
+      id: 8,
+      sga_deuda_id: '84721',
+      sga_deuda_estado: '2',
+      canBloquearRecibo: true,
+    },
+  });
+
+  assert.match(html, /class="app-sga-block-controls"/);
+  assert.match(html, /data-sga-block-active="false"/);
+  assert.match(html, /aria-pressed="false"/);
+  assert.match(html, /title="Activar el bloqueo de recibo de pago en SGA"/);
+  assert.match(html, /bi-check-lg/);
+});
+
+test('receipt action displays an X button to inactivate an active SGA debt', async () => {
+  const html = await ejs.renderFile(receiptBlockCellPath, {
+    sanction: {
+      id: 9,
+      sga_deuda_id: '84722',
+      sga_deuda_estado: '1',
+      canInactivarRecibo: true,
+    },
+  });
+
+  assert.match(html, /data-sga-block-active="true"/);
+  assert.match(html, /aria-pressed="true"/);
+  assert.match(html, /title="Inactivar temporalmente el bloqueo de recibo de pago en SGA"/);
+  assert.match(html, /bi-x-lg/);
+});
+
+test('receipt action remains disabled while a new SGA debt is pending verification', async () => {
+  const html = await ejs.renderFile(receiptBlockCellPath, {
+    sanction: { id: 10, sga_deuda_estado: 'pending', canBloquearRecibo: true },
   });
 
   assert.match(html, /Verificación de deuda pendiente en SGA/);
-  assert.match(html, /role="switch"[^>]*disabled/);
+  assert.match(html, /app-sga-block-toggle[^>]*disabled/);
+  assert.match(html, /bi-hourglass-split/);
 });
