@@ -12,6 +12,10 @@ const facultyScopePath = path.resolve(__dirname, '../../../src/libs/faculty-scop
 const authPath = path.resolve(__dirname, '../../../src/routes/middlewares/auth.js');
 const multaConfigPath = path.resolve(__dirname, '../../../src/libs/multa-config.js');
 const sanctionEmailPath = path.resolve(__dirname, '../../../src/libs/sanction-email.js');
+const receiptSettlementPath = path.resolve(
+  __dirname,
+  '../../../src/libs/sga-receipt-settlement.js'
+);
 const { serializeSanctionObservation } = require('../../../src/libs/sga-receipt-metadata');
 
 function buildApp(route, userOverrides = {}) {
@@ -39,6 +43,8 @@ function loadRoute({
   queryImpl,
   resolveStudentContactImpl,
   sendSanctionEmailImpl,
+  settleSgaDebtForMultaIdImpl = async () => null,
+  setSgaDebtInactiveForMultaIdImpl = async () => null,
 } = {}) {
   const originals = new Map();
 
@@ -112,6 +118,15 @@ function loadRoute({
       authPath,
       {
         requireRoles: () => (req, res, next) => next(),
+      },
+    ],
+    [
+      receiptSettlementPath,
+      {
+        SGA_DEBT_INACTIVE_STATE: '2',
+        SGA_DEBT_SETTLED_STATE: '5',
+        settleSgaDebtForMultaId: settleSgaDebtForMultaIdImpl,
+        setSgaDebtInactiveForMultaId: setSgaDebtInactiveForMultaIdImpl,
       },
     ],
   ];
@@ -344,6 +359,40 @@ test('aprobacion_multa saldar from listado redirects to sanctions list', async (
   }
 });
 
+test('aprobacion_multa saldar updates an associated SGA debt before marking the fine settled', async () => {
+  const calls = [];
+  const loaded = loadRoute({
+    settleSgaDebtForMultaIdImpl: async (_db, multaId) => {
+      calls.push(['sga', multaId]);
+      return { deudaId: '84721', updated: true };
+    },
+    queryImpl: async (sql) => {
+      if (sql.includes("SET con_estado_multa = 'SALDADA'")) {
+        calls.push(['local']);
+        return { rowCount: 1, rows: [] };
+      }
+
+      if (sql.includes('SELECT u.documento FROM multa')) {
+        return { rows: [{ documento: '20241001' }] };
+      }
+
+      return { rows: [], rowCount: 1 };
+    },
+  });
+
+  try {
+    const response = await request(buildApp(loaded.route))
+      .post('/saldar')
+      .type('form')
+      .send({ multa_id: '33', source: 'listado' });
+
+    assert.equal(response.status, 302);
+    assert.deepEqual(calls, [['sga', 33], ['local']]);
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('laboratorista can mark POR SALDAR sanctions as SALDADA without faculty authorization', async () => {
   const loaded = loadRoute({
     queryImpl: async (sql) => {
@@ -404,6 +453,99 @@ test('aprobacion_multa aplazar from listado redirects to sanctions list', async 
 
     assert.equal(response.status, 302);
     assert.equal(response.headers.location, '/milab/api/get_list_multas?success=aplazada');
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('aprobacion_multa inactivates an associated SGA debt before deferring the fine', async () => {
+  const originalObservation = serializeSanctionObservation('Bloqueo SGA', {
+    periodo: 2,
+    deudaId: '84721',
+    estado: '1',
+  });
+  const calls = [];
+  let localUpdateParams;
+  const loaded = loadRoute({
+    setSgaDebtInactiveForMultaIdImpl: async (_db, multaId) => {
+      calls.push(['sga', multaId]);
+      return { deudaId: '84721', updated: true, periodo: 2 };
+    },
+    queryImpl: async (sql, params) => {
+      if (sql.includes('SELECT m.obs_multa')) {
+        return { rows: [{ obs_multa: originalObservation }] };
+      }
+
+      if (sql.includes("SET con_estado_multa = 'APLAZADA'")) {
+        calls.push(['local']);
+        localUpdateParams = params;
+        return { rowCount: 1, rows: [] };
+      }
+
+      if (sql.includes('SELECT u.documento FROM multa')) {
+        return { rows: [{ documento: '20241001' }] };
+      }
+
+      return { rows: [], rowCount: 1 };
+    },
+  });
+
+  try {
+    const response = await request(buildApp(loaded.route))
+      .post('/aplazar')
+      .type('form')
+      .send({ multa_id: '33', source: 'listado' });
+
+    assert.equal(response.status, 302);
+    assert.deepEqual(calls, [['sga', 33], ['local']]);
+    assert.equal(
+      localUpdateParams[2],
+      serializeSanctionObservation('Bloqueo SGA', {
+        periodo: 2,
+        deudaId: '84721',
+        estado: '2',
+      })
+    );
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('aprobacion_multa does not defer locally when SGA inactivation fails', async () => {
+  let localUpdateCount = 0;
+  const loaded = loadRoute({
+    setSgaDebtInactiveForMultaIdImpl: async () => {
+      throw new Error('SGA no disponible');
+    },
+    queryImpl: async (sql) => {
+      if (sql.includes('SELECT m.obs_multa')) {
+        return {
+          rows: [
+            {
+              obs_multa: serializeSanctionObservation('Bloqueo SGA', {
+                periodo: 2,
+                deudaId: '84721',
+                estado: '1',
+              }),
+            },
+          ],
+        };
+      }
+
+      if (sql.includes("SET con_estado_multa = 'APLAZADA'")) localUpdateCount += 1;
+      return { rows: [], rowCount: 1 };
+    },
+  });
+
+  try {
+    const response = await request(buildApp(loaded.route))
+      .post('/aplazar')
+      .type('form')
+      .send({ multa_id: '33' });
+
+    assert.equal(response.status, 200);
+    assert.match(response.body.locals.message, /No se pudo aplazar la sanción en SGA/);
+    assert.equal(localUpdateCount, 0);
   } finally {
     loaded.restore();
   }

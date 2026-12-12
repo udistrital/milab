@@ -532,8 +532,7 @@ async function queryMultasRows(client, conditions, params) {
   });
 }
 
-// Una sanción puede generar bloqueo de recibo de pago si está activa, es de un
-// estudiante (SGA identifica deudas por código estudiantil) y no tiene deuda o está inactiva.
+// Una sanción activa de estudiante puede crear una deuda o reactivar una deuda inactiva.
 function isReceiptBlockEligible(row) {
   const metadata = getSanctionReceiptMetadata(row);
   return (
@@ -542,6 +541,11 @@ function isReceiptBlockEligible(row) {
     !metadata.pending &&
     (!metadata.deudaId || metadata.estado === SGA_DEBT_INACTIVE_STATE)
   );
+}
+
+function canStartReceiptBlock(row) {
+  const metadata = getSanctionReceiptMetadata(row);
+  return isReceiptBlockEligible(row) && !metadata.deudaId;
 }
 
 function getReceiptBlockIneligibleMessage(row) {
@@ -803,7 +807,7 @@ async function addLaboratoristaActions(client, rows, req) {
         !readOnly &&
         String(row.con_estado_multa || '').toUpperCase() === 'ACTIVA' &&
         !getSanctionReceiptMetadata(row).pending,
-      canBloquearRecibo: !readOnly && isReceiptBlockEligible(row),
+      canBloquearRecibo: !readOnly && canStartReceiptBlock(row),
       canInactivarRecibo: !readOnly && isReceiptInactivateEligible(row),
     }));
   }
@@ -814,7 +818,7 @@ async function addLaboratoristaActions(client, rows, req) {
   if (facultyIds.length === 0) {
     return rows.map((row) => ({
       ...row,
-      canBloquearRecibo: isReceiptBlockEligible(row),
+      canBloquearRecibo: canStartReceiptBlock(row),
       canInactivarRecibo: isReceiptInactivateEligible(row),
     }));
   }
@@ -834,7 +838,11 @@ async function addLaboratoristaActions(client, rows, req) {
   return rows.map((row) => {
     const state = String(row.con_estado_multa || '').toUpperCase();
     const config = configMap.get(Number(row.facultad_id));
-    const hasPendingReceiptVerification = getSanctionReceiptMetadata(row).pending;
+    const receiptMetadata = getSanctionReceiptMetadata(row);
+    const canDeferLinkedDebt =
+      !receiptMetadata.deudaId ||
+      ([1, 2, 3].includes(Number(receiptMetadata.periodo)) &&
+        ![SGA_DEBT_SETTLED_STATE, '4'].includes(receiptMetadata.estado));
 
     return {
       ...row,
@@ -844,15 +852,14 @@ async function addLaboratoristaActions(client, rows, req) {
       // canRemove: state === 'ACTIVA' && config?.permite_saldar_multas_directas === true,
       canActivate: state === 'PENDIENTE',
       canSaldar: state === 'POR SALDAR',
-      // No se puede aplazar una sanción con bloqueo de recibo de pago vigente.
-      canAplazar: state === 'ACTIVA' && !hasPendingReceiptVerification && !row.sga_deuda_id,
+      canAplazar: state === 'ACTIVA' && !receiptMetadata.pending && canDeferLinkedDebt,
       canReactivar:
         state === 'APLAZADA' &&
         (config?.permite_crear_multas_activas_directas === true ||
           config?.permite_saldar_multas_directas === true),
-      canRemove: state === 'ACTIVA' && !hasPendingReceiptVerification,
-      canEdit: state === 'ACTIVA' && !hasPendingReceiptVerification,
-      canBloquearRecibo: isReceiptBlockEligible(row),
+      canRemove: state === 'ACTIVA' && !receiptMetadata.pending,
+      canEdit: state === 'ACTIVA' && !receiptMetadata.pending,
+      canBloquearRecibo: canStartReceiptBlock(row),
       canInactivarRecibo: isReceiptInactivateEligible(row),
     };
   });

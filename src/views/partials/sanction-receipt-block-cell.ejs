@@ -5,26 +5,25 @@
   const pendiente = estado === 'pending';
   const puedeBloquear = Boolean(sanction.canBloquearRecibo);
   const puedeInactivar = Boolean(sanction.canInactivarRecibo);
+  const tieneDeudaSga = Boolean(sanction.sga_deuda_id);
   const seleccionable = puedeBloquear;
-  const toggleDisabled = pendiente || saldado || (bloqueado ? !puedeInactivar : !puedeBloquear);
-  const toggleTone = pendiente || saldado
+  const toggleDisabled = pendiente || saldado || tieneDeudaSga || !puedeBloquear;
+  const toggleTone = pendiente || saldado || tieneDeudaSga
     ? 'btn-outline-secondary'
-    : bloqueado
-      ? 'btn-outline-danger'
-      : 'btn-outline-success';
+    : 'btn-outline-success';
   const toggleIcon = pendiente
     ? 'bi-hourglass-split'
     : saldado
       ? 'bi-check2-all'
-      : bloqueado
-        ? 'bi-x-lg'
+      : tieneDeudaSga
+        ? 'bi-lock-fill'
         : 'bi-check-lg';
   const toggleTitle = saldado
     ? 'Deuda saldada en SGA; no se puede volver a activar'
     : pendiente
       ? 'Verificación de deuda pendiente en SGA'
-      : bloqueado
-        ? 'Inactivar temporalmente el bloqueo de recibo de pago en SGA'
+      : tieneDeudaSga
+        ? 'La deuda ya está creada en SGA; usa Aplazar o Saldar para actualizar su estado'
         : 'Activar el bloqueo de recibo de pago en SGA';
 %>
 <td class="app-sanction-receipt-block-cell text-center">

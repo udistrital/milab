@@ -25,3 +25,20 @@ test('all EJS pages and partials compile', () => {
     );
   });
 });
+
+test('receipt block control is disabled when the sanction already has an SGA debt', () => {
+  const partialPath = path.resolve(viewsPath, 'partials/sanction-receipt-block-cell.ejs');
+  const html = ejs.render(fs.readFileSync(partialPath, 'utf8'), {
+    sanction: {
+      id: 42,
+      sga_deuda_id: '84721',
+      sga_deuda_estado: '1',
+      canBloquearRecibo: false,
+      canInactivarRecibo: true,
+      periodo: 1,
+    },
+  });
+
+  assert.match(html, /data-multa-id="42"[\s\S]*disabled/);
+  assert.doesNotMatch(html, /app-sga-block-select/);
+});

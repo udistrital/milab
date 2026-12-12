@@ -473,6 +473,28 @@ test('get_list_multas lets laboratoristas defer active sanctions without faculty
               estado: 'pending',
             }),
           },
+          {
+            id: 8,
+            tipo_sancionado: 'estudiante',
+            con_estado_multa: 'ACTIVA',
+            facultad_id: 5,
+            obs_multa: serializeSanctionObservation('Deuda SGA saldada', {
+              periodo: 2,
+              deudaId: 84722,
+              estado: '5',
+            }),
+          },
+          {
+            id: 9,
+            tipo_sancionado: 'estudiante',
+            con_estado_multa: 'ACTIVA',
+            facultad_id: 5,
+            obs_multa: serializeSanctionObservation('Deuda SGA inactiva', {
+              periodo: 2,
+              deudaId: 84723,
+              estado: '2',
+            }),
+          },
         ],
       };
     },
@@ -498,8 +520,12 @@ test('get_list_multas lets laboratoristas defer active sanctions without faculty
     assert.equal(rows[4].canActivate, false);
     assert.equal(rows[4].canSaldar, false);
     assert.equal(rows[4].canRemove, false);
-    assert.equal(rows[5].canAplazar, false);
+    assert.equal(rows[5].canAplazar, true);
+    assert.equal(rows[5].canBloquearRecibo, false);
     assert.equal(rows[6].canAplazar, false);
+    assert.equal(rows[7].canAplazar, false);
+    assert.equal(rows[8].canAplazar, true);
+    assert.equal(rows[8].canBloquearRecibo, false);
   } finally {
     loaded.restore();
   }
