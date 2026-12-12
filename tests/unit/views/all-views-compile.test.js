@@ -42,3 +42,25 @@ test('receipt block control is disabled when the sanction already has an SGA deb
   assert.match(html, /data-multa-id="42"[\s\S]*disabled/);
   assert.doesNotMatch(html, /app-sga-block-select/);
 });
+
+test('only administrators receive a recovery control for pending SGA reservations', () => {
+  const partialPath = path.resolve(viewsPath, 'partials/sanction-receipt-block-cell.ejs');
+  const sanction = {
+    id: 342,
+    sga_deuda_estado: 'pending',
+    canBloquearRecibo: false,
+    canInactivarRecibo: false,
+    periodo: 2,
+  };
+  const adminHtml = ejs.render(fs.readFileSync(partialPath, 'utf8'), {
+    sanction,
+    adminReceiptDebug: true,
+  });
+  const nonAdminHtml = ejs.render(fs.readFileSync(partialPath, 'utf8'), {
+    sanction,
+    adminReceiptDebug: false,
+  });
+
+  assert.match(adminHtml, /app-sga-block-reconcile/);
+  assert.doesNotMatch(nonAdminHtml, /app-sga-block-reconcile/);
+});
