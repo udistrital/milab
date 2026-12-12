@@ -6,11 +6,18 @@ const { resolveSgaDebtorsServiceName } = require('./sga-services');
 
 const envName = (process.env.NODE_ENV || '').toLowerCase();
 const rawDbSecretEnabled = (process.env.DB_SECRET_ENABLED || '').toLowerCase();
+const rawSgaReceiptBlockEnabled = (process.env.SGA_RECEIPT_BLOCK_ENABLED || '')
+  .trim()
+  .toLowerCase();
 const dbSecretEnabledDefault = envName === 'production';
 const dbSecretEnabled =
   rawDbSecretEnabled === ''
     ? dbSecretEnabledDefault
     : ['1', 'true', 'yes', 'on'].includes(rawDbSecretEnabled);
+const sgaReceiptBlockEnabled =
+  rawSgaReceiptBlockEnabled === ''
+    ? resolveSgaDebtorsServiceName(envName) !== 'servicios_academicos_produccion'
+    : ['1', 'true', 'yes', 'on'].includes(rawSgaReceiptBlockEnabled);
 
 const config = {
   env: process.env.NODE_ENV,
@@ -39,6 +46,7 @@ const config = {
     process.env.OATI_PUBLIC_BASE_URL || 'https://autenticacion.portaloas.udistrital.edu.co',
   oatiUsePublic: envName === 'dev',
   oatiDebtorsServiceName: resolveSgaDebtorsServiceName(envName),
+  sgaReceiptBlockEnabled,
   edxCertApiUrl: process.env.EDX_CERT_API_URL || 'http://localhost:4000',
   edxCertTimeoutMs: Number(process.env.EDX_CERT_TIMEOUT_MS || 5000),
   edxCertUseMock: process.env.EDX_CERT_USE_MOCK !== 'false',

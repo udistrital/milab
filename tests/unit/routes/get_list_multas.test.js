@@ -14,6 +14,7 @@ const receiptSettlementPath = path.resolve(
   __dirname,
   '../../../src/libs/sga-receipt-settlement.js'
 );
+const configPath = path.resolve(__dirname, '../../../src/config/config.js');
 const { serializeSanctionObservation } = require('../../../src/libs/sga-receipt-metadata');
 
 function buildApp(route, user) {
@@ -36,6 +37,7 @@ function loadRoute({
   clientQueryImpl,
   resolveOatiNameImpl,
   sgaDebtServiceImpl,
+  receiptBlockEnabled = true,
 } = {}) {
   const originals = new Map();
   originals.set(receiptSettlementPath, require.cache[receiptSettlementPath]);
@@ -119,6 +121,7 @@ function loadRoute({
         sgaDebtService,
       },
     ],
+    [configPath, { config: { sgaReceiptBlockEnabled: receiptBlockEnabled } }],
   ];
 
   delete require.cache[routePath];
@@ -1037,6 +1040,43 @@ test('get_list_multas laboratorista only filters assigned UALs', async () => {
 
     const invalid = await request(app).get('/?ual_id=abc');
     assert.match(invalid.body.locals.message, /Filtro de ubicación inválido/);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('receipt blocking endpoints reject requests while the feature flag is disabled', async () => {
+  const queries = [];
+  let debtRegistrations = 0;
+  const loaded = loadRoute({
+    receiptBlockEnabled: false,
+    clientQueryImpl: async (sql) => {
+      queries.push(sql);
+      return { rows: [] };
+    },
+    sgaDebtServiceImpl: {
+      isConfigured: () => true,
+      async registerStudentDebt() {
+        debtRegistrations += 1;
+      },
+    },
+  });
+
+  try {
+    const app = buildApp(loaded.route, { tipo: 'admin', documento: '900' });
+    const responses = await Promise.all([
+      request(app).post('/41/bloquear-recibo'),
+      request(app)
+        .post('/bloquear-recibo-masivo')
+        .send({ multa_ids: [41], periodos: { 41: 2 } }),
+    ]);
+
+    for (const response of responses) {
+      assert.equal(response.status, 503);
+      assert.equal(response.body.code, 'RECEIPT_BLOCK_DISABLED');
+    }
+    assert.deepEqual(queries, []);
+    assert.equal(debtRegistrations, 0);
   } finally {
     loaded.restore();
   }
