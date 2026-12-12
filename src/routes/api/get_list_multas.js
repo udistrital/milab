@@ -532,8 +532,7 @@ async function queryMultasRows(client, conditions, params) {
   });
 }
 
-// Una sanción puede generar bloqueo de recibo de pago si está activa, es de un
-// estudiante (SGA identifica deudas por código estudiantil) y no tiene deuda o está inactiva.
+// Una sanción activa de estudiante puede crear una deuda o reactivar una deuda inactiva.
 function isReceiptBlockEligible(row) {
   const metadata = getSanctionReceiptMetadata(row);
   return (
@@ -542,6 +541,11 @@ function isReceiptBlockEligible(row) {
     !metadata.pending &&
     (!metadata.deudaId || metadata.estado === SGA_DEBT_INACTIVE_STATE)
   );
+}
+
+function canStartReceiptBlock(row) {
+  const metadata = getSanctionReceiptMetadata(row);
+  return isReceiptBlockEligible(row) && !metadata.deudaId;
 }
 
 function getReceiptBlockIneligibleMessage(row) {
@@ -691,11 +695,13 @@ async function failUnlinkedCreatedDebt(
 async function blockReceiptForSanction(
   client,
   row,
-  runStep = async (_label, operation) => operation()
+  runStep = async (_label, operation) => operation(),
+  periodOverride = null
 ) {
   const metadata = getSanctionReceiptMetadata(row);
   const periodo = await runStep('Validar el período académico requerido por SGA', () => {
-    const value = Number(metadata.periodo);
+    const storedPeriod = Number(metadata.periodo);
+    const value = [1, 2, 3].includes(storedPeriod) ? storedPeriod : Number(periodOverride);
     if (![1, 2, 3].includes(value)) {
       throw new Error('La sanción no tiene un período académico válido para SGA.');
     }
@@ -801,7 +807,7 @@ async function addLaboratoristaActions(client, rows, req) {
         !readOnly &&
         String(row.con_estado_multa || '').toUpperCase() === 'ACTIVA' &&
         !getSanctionReceiptMetadata(row).pending,
-      canBloquearRecibo: !readOnly && isReceiptBlockEligible(row),
+      canBloquearRecibo: !readOnly && canStartReceiptBlock(row),
       canInactivarRecibo: !readOnly && isReceiptInactivateEligible(row),
     }));
   }
@@ -812,7 +818,7 @@ async function addLaboratoristaActions(client, rows, req) {
   if (facultyIds.length === 0) {
     return rows.map((row) => ({
       ...row,
-      canBloquearRecibo: isReceiptBlockEligible(row),
+      canBloquearRecibo: canStartReceiptBlock(row),
       canInactivarRecibo: isReceiptInactivateEligible(row),
     }));
   }
@@ -832,7 +838,11 @@ async function addLaboratoristaActions(client, rows, req) {
   return rows.map((row) => {
     const state = String(row.con_estado_multa || '').toUpperCase();
     const config = configMap.get(Number(row.facultad_id));
-    const hasPendingReceiptVerification = getSanctionReceiptMetadata(row).pending;
+    const receiptMetadata = getSanctionReceiptMetadata(row);
+    const canDeferLinkedDebt =
+      !receiptMetadata.deudaId ||
+      ([1, 2, 3].includes(Number(receiptMetadata.periodo)) &&
+        ![SGA_DEBT_SETTLED_STATE, '4'].includes(receiptMetadata.estado));
 
     return {
       ...row,
@@ -842,15 +852,14 @@ async function addLaboratoristaActions(client, rows, req) {
       // canRemove: state === 'ACTIVA' && config?.permite_saldar_multas_directas === true,
       canActivate: state === 'PENDIENTE',
       canSaldar: state === 'POR SALDAR',
-      // No se puede aplazar una sanción con bloqueo de recibo de pago vigente.
-      canAplazar: state === 'ACTIVA' && !hasPendingReceiptVerification && !row.sga_deuda_id,
+      canAplazar: state === 'ACTIVA' && !receiptMetadata.pending && canDeferLinkedDebt,
       canReactivar:
         state === 'APLAZADA' &&
         (config?.permite_crear_multas_activas_directas === true ||
           config?.permite_saldar_multas_directas === true),
-      canRemove: state === 'ACTIVA' && !hasPendingReceiptVerification,
-      canEdit: state === 'ACTIVA' && !hasPendingReceiptVerification,
-      canBloquearRecibo: isReceiptBlockEligible(row),
+      canRemove: state === 'ACTIVA' && !receiptMetadata.pending,
+      canEdit: state === 'ACTIVA' && !receiptMetadata.pending,
+      canBloquearRecibo: canStartReceiptBlock(row),
       canInactivarRecibo: isReceiptInactivateEligible(row),
     };
   });
@@ -989,6 +998,9 @@ router.get('/:multaId/sga-multas', requireMultasAccess, async (req, res) => {
 router.post('/bloquear-recibo-masivo', requireReceiptBlockAccess, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const rawIds = Array.isArray(req.body?.multa_ids) ? req.body.multa_ids : [];
+  const rawPeriods = req.body?.periodos;
+  const periodOverrides =
+    rawPeriods && typeof rawPeriods === 'object' && !Array.isArray(rawPeriods) ? rawPeriods : {};
   const multaIds = [
     ...new Set(
       rawIds.map((value) => Number(value)).filter((value) => Number.isInteger(value) && value > 0)
@@ -1050,8 +1062,25 @@ router.post('/bloquear-recibo-masivo', requireReceiptBlockAccess, async (req, re
         continue;
       }
 
+      const storedPeriod = Number(getSanctionReceiptMetadata(sanction).periodo);
+      const periodOverride = Number(periodOverrides[String(multaId)]);
+      if (![1, 2, 3].includes(storedPeriod) && ![1, 2, 3].includes(periodOverride)) {
+        results.push({
+          multa_id: multaId,
+          ok: false,
+          code: 'RECEIPT_PERIOD_REQUIRED',
+          message: 'Selecciona el período académico de esta sanción antes de continuar.',
+        });
+        continue;
+      }
+
       try {
-        const { deudaId, reactivated } = await blockReceiptForSanction(client, sanction);
+        const { deudaId, reactivated } = await blockReceiptForSanction(
+          client,
+          sanction,
+          undefined,
+          periodOverride
+        );
         results.push({ multa_id: multaId, ok: true, sga_deuda_id: deudaId, reactivated });
       } catch (error) {
         if (error?.code === 'OATI_UNAVAILABLE') {
@@ -1188,10 +1217,31 @@ router.post('/:multaId/bloquear-recibo', requireReceiptBlockAccess, async (req, 
     }
     progress.add('Validar estado y elegibilidad de la sanción', 'completed');
 
+    const sanctionMetadata = getSanctionReceiptMetadata(sanction);
+    const storedPeriod = Number(sanctionMetadata.periodo);
+    let periodOverride = null;
+    if (![1, 2, 3].includes(storedPeriod)) {
+      periodOverride = Number(req.body?.periodo);
+      if (![1, 2, 3].includes(periodOverride)) {
+        progress.add('Solicitar el período académico requerido por SGA', 'needs_input');
+        client.release();
+        client = null;
+        return res.status(422).json(
+          progress.attach({
+            ok: false,
+            code: 'RECEIPT_PERIOD_REQUIRED',
+            message: 'Selecciona el período académico de esta sanción antes de continuar.',
+          })
+        );
+      }
+      progress.add('Recibir el período académico seleccionado', 'completed');
+    }
+
     const { deudaId, linked, reactivated } = await blockReceiptForSanction(
       client,
       sanction,
-      progress.run
+      progress.run,
+      periodOverride
     );
 
     await progress.run('Registrar la operación en la auditoría de MILab', () =>

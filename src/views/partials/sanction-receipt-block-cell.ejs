@@ -5,26 +5,25 @@
   const pendiente = estado === 'pending';
   const puedeBloquear = Boolean(sanction.canBloquearRecibo);
   const puedeInactivar = Boolean(sanction.canInactivarRecibo);
-  const seleccionable = puedeBloquear;
-  const toggleDisabled = pendiente || saldado || (bloqueado ? !puedeInactivar : !puedeBloquear);
-  const toggleTone = pendiente || saldado
+  const tieneDeudaSga = Boolean(sanction.sga_deuda_id);
+  const seleccionable = puedeBloquear && !tieneDeudaSga && !pendiente && !saldado;
+  const toggleDisabled = pendiente || saldado || tieneDeudaSga || !puedeBloquear;
+  const toggleTone = pendiente || saldado || tieneDeudaSga
     ? 'btn-outline-secondary'
-    : bloqueado
-      ? 'btn-outline-danger'
-      : 'btn-outline-success';
+    : 'btn-outline-success';
   const toggleIcon = pendiente
     ? 'bi-hourglass-split'
     : saldado
       ? 'bi-check2-all'
-      : bloqueado
-        ? 'bi-x-lg'
+      : tieneDeudaSga
+        ? 'bi-lock-fill'
         : 'bi-check-lg';
   const toggleTitle = saldado
     ? 'Deuda saldada en SGA; no se puede volver a activar'
     : pendiente
       ? 'Verificación de deuda pendiente en SGA'
-      : bloqueado
-        ? 'Inactivar temporalmente el bloqueo de recibo de pago en SGA'
+      : tieneDeudaSga
+        ? 'La deuda ya está creada en SGA; usa Aplazar o Saldar para actualizar su estado'
         : 'Activar el bloqueo de recibo de pago en SGA';
 %>
 <td class="app-sanction-receipt-block-cell text-center">
@@ -35,8 +34,9 @@
         type="checkbox"
         value="<%= sanction.id %>"
         id="sga-block-select-<%= sanction.id %>"
-        data-sga-block-eligible="<%= puedeBloquear ? 'true' : 'false' %>"
+        data-sga-block-eligible="<%= seleccionable ? 'true' : 'false' %>"
         data-sga-inactivate-eligible="<%= puedeInactivar ? 'true' : 'false' %>"
+        data-sga-block-period="<%= sanction.periodo || '' %>"
         title="Seleccionar para acciones masivas"
         aria-label="Seleccionar la sanción <%= sanction.id %> para acciones masivas"
       >
@@ -46,6 +46,7 @@
       type="button"
       data-multa-id="<%= sanction.id %>"
       data-sga-block-active="<%= bloqueado ? 'true' : 'false' %>"
+      data-sga-block-period="<%= sanction.periodo || '' %>"
       aria-pressed="<%= bloqueado ? 'true' : 'false' %>"
       title="<%= toggleTitle %>"
       aria-label="<%= toggleTitle %>"

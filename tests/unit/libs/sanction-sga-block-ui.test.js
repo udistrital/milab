@@ -22,6 +22,9 @@ function createElement() {
     addEventListener(eventName, listener) {
       listeners.set(eventName, listener);
     },
+    removeEventListener(eventName, listener) {
+      if (listeners.get(eventName) === listener) listeners.delete(eventName);
+    },
     append(...items) {
       this.children.push(...items);
     },
@@ -35,17 +38,18 @@ function createElement() {
     showModal() {
       this.open = true;
     },
+    focus() {},
     close() {
       this.open = false;
       listeners.get('close')?.();
     },
     click() {
-      listeners.get('click')?.();
+      return listeners.get('click')?.();
     },
   };
 }
 
-function createHarness({ active, serverResponse, adminDebug = false }) {
+function createHarness({ active, serverResponse, adminDebug = false, storedPeriod = '2' }) {
   const listeners = new Map();
   const requests = [];
   const confirmations = [];
@@ -62,8 +66,20 @@ function createHarness({ active, serverResponse, adminDebug = false }) {
         close: createElement(),
       }
     : null;
+  const periodElements = {
+    dialog: createElement(),
+    select: createElement(),
+    context: createElement(),
+    error: createElement(),
+    confirm: createElement(),
+    cancel: createElement(),
+  };
   const toggle = {
-    dataset: { multaId: '342', sgaBlockActive: String(active) },
+    dataset: {
+      multaId: '342',
+      sgaBlockActive: String(active),
+      sgaBlockPeriod: storedPeriod,
+    },
     disabled: false,
     addEventListener(eventName, listener) {
       listeners.set(eventName, listener);
@@ -79,7 +95,6 @@ function createHarness({ active, serverResponse, adminDebug = false }) {
   const document = {
     querySelector(selector) {
       if (selector === 'meta[name="csrf-token"]') return { content: 'token' };
-      if (!debugElements) return null;
       const debugSelectors = {
         '[data-sga-block-debug]': 'dialog',
         '[data-sga-block-debug-summary]': 'summary',
@@ -89,7 +104,16 @@ function createHarness({ active, serverResponse, adminDebug = false }) {
         '[data-sga-block-debug-detail]': 'detail',
         '[data-sga-block-debug-close]': 'close',
       };
-      return debugElements[debugSelectors[selector]] || null;
+      if (debugElements?.[debugSelectors[selector]]) return debugElements[debugSelectors[selector]];
+      const periodSelectors = {
+        '[data-sga-block-period-dialog]': 'dialog',
+        '[data-sga-block-period-select]': 'select',
+        '[data-sga-block-period-context]': 'context',
+        '[data-sga-block-period-error]': 'error',
+        '[data-sga-block-period-confirm]': 'confirm',
+        '[data-sga-block-period-cancel]': 'cancel',
+      };
+      return periodElements[periodSelectors[selector]] || null;
     },
     querySelectorAll(selector) {
       return selector.includes('app-sga-block-toggle') ? [toggle] : [];
@@ -118,6 +142,7 @@ function createHarness({ active, serverResponse, adminDebug = false }) {
     getReloadCount: () => reloadCount,
     toggle,
     debugElements,
+    periodElements,
   };
 }
 
@@ -130,6 +155,21 @@ test('check action activates an inactive SGA receipt block', async () => {
   assert.equal(harness.requests[0].url, '/milab/api/get_list_multas/342/bloquear-recibo');
   assert.equal(harness.requests[0].options.method, 'POST');
   assert.equal(harness.toggle.disabled, true);
+  assert.equal(harness.getReloadCount(), 1);
+});
+
+test('legacy sanction asks the actor for a period and sends it to the API', async () => {
+  const harness = createHarness({ active: false, storedPeriod: '' });
+  const request = harness.click();
+
+  assert.equal(harness.periodElements.dialog.open, true);
+  assert.match(harness.periodElements.context.textContent, /sanción 342/);
+  harness.periodElements.select.value = '1';
+  harness.periodElements.confirm.click();
+  await request;
+
+  assert.match(harness.confirmations[0], /Se usará el período 1/);
+  assert.deepEqual(JSON.parse(harness.requests[0].options.body), { periodo: '1' });
   assert.equal(harness.getReloadCount(), 1);
 });
 

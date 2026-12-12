@@ -116,3 +116,51 @@ test('legacy settlement lookup reads optional old columns through row JSON', asy
     loaded.restore();
   }
 });
+
+test('deferring a linked receipt inactivates the SGA debt and stores state 2', async () => {
+  const updates = [];
+  const saved = [];
+  const loaded = loadSettlement({
+    async updateStudentDebtState(args) {
+      updates.push(args);
+      return args.deudaId;
+    },
+  });
+  const db = {
+    async query(sql, params) {
+      if (sql.includes('UPDATE multa')) {
+        saved.push({ sql, params });
+        return { rowCount: 1 };
+      }
+
+      return {
+        rows: [
+          {
+            id: 8,
+            obs_multa: serializeSanctionObservation('Observación original', {
+              periodo: 2,
+              deudaId: '84721',
+              estado: '1',
+            }),
+            fecha_multa: '2026-09-01',
+            fecha_multa_formateada: '2026-09-01',
+            codigo_sancionado: '2024100001',
+            tipo_sancionado: 'estudiante',
+          },
+        ],
+      };
+    },
+  };
+
+  try {
+    const result = await loaded.settlement.setSgaDebtInactiveForMultaId(db, 8);
+
+    assert.deepEqual(result, { deudaId: '84721', updated: true, periodo: 2 });
+    assert.equal(updates[0].estado, '2');
+    assert.equal(updates[0].deudaId, '84721');
+    assert.match(saved[0].params[0], /;id=84721;estado=2\]\]$/);
+    assert.equal(saved[0].params[1], 8);
+  } finally {
+    loaded.restore();
+  }
+});

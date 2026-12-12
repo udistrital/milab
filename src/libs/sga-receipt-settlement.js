@@ -15,8 +15,14 @@ function todayInBogota(now = new Date()) {
 
 function receiptMetadata(row) {
   const metadata = getSanctionReceiptMetadata(row);
-  if (!metadata.periodo || !metadata.deudaId) return null;
-  return metadata;
+  if (metadata.pending) {
+    throw new Error('La deuda SGA está pendiente de verificación.');
+  }
+  if (!metadata.deudaId) return null;
+  if (![1, 2, 3].includes(Number(metadata.periodo))) {
+    throw new Error('La deuda SGA vinculada no tiene un período académico válido.');
+  }
+  return { ...metadata, periodo: Number(metadata.periodo) };
 }
 
 async function saveReceiptState(db, row, metadata, estado) {
@@ -72,7 +78,7 @@ async function setReceiptInactiveForSanction(db, row) {
   return updateReceiptForSanction(db, row, SGA_DEBT_INACTIVE_STATE);
 }
 
-async function settleSgaDebtForMultaId(db, multaId) {
+async function getSgaDebtRowForMultaId(db, multaId) {
   const rowResult = await db.query(
     `
       SELECT m.id,
@@ -92,12 +98,34 @@ async function settleSgaDebtForMultaId(db, multaId) {
     `,
     [multaId]
   );
-  const row = rowResult.rows[0];
-  if (!row || row.tipo_sancionado !== 'estudiante') return null;
+  return rowResult.rows[0];
+}
 
-  const metadata = receiptMetadata(row);
+function getLinkedReceiptMetadata(row) {
+  if (!row || row.tipo_sancionado !== 'estudiante') return null;
+  return receiptMetadata(row);
+}
+
+async function setSgaDebtInactiveForMultaId(db, multaId) {
+  const row = await getSgaDebtRowForMultaId(db, multaId);
+  const metadata = getLinkedReceiptMetadata(row);
+  if (!metadata) return null;
   if (
-    !metadata ||
+    metadata.estado === SGA_DEBT_SETTLED_STATE ||
+    metadata.estado === LEGACY_SGA_DEBT_SETTLED_STATE
+  ) {
+    throw new Error('La deuda SGA ya está saldada y no se puede aplazar.');
+  }
+
+  const result = await setReceiptInactiveForSanction(db, row);
+  return { ...result, periodo: metadata.periodo };
+}
+
+async function settleSgaDebtForMultaId(db, multaId) {
+  const row = await getSgaDebtRowForMultaId(db, multaId);
+  const metadata = getLinkedReceiptMetadata(row);
+  if (!metadata) return null;
+  if (
     metadata.estado === SGA_DEBT_SETTLED_STATE ||
     metadata.estado === LEGACY_SGA_DEBT_SETTLED_STATE
   ) {
@@ -114,6 +142,7 @@ module.exports = {
   SGA_DEBT_SETTLED_STATE,
   settleReceiptForSanction,
   settleSgaDebtForMultaId,
+  setSgaDebtInactiveForMultaId,
   setReceiptActiveForSanction,
   setReceiptInactiveForSanction,
   todayInBogota,

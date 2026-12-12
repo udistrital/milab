@@ -334,6 +334,34 @@
         })();
     </script>
 
+  <% if (sgaConfigured) { %>
+    <dialog class="app-sga-block-period" data-sga-block-period-dialog aria-labelledby="sgaBlockPeriodTitle">
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h2 class="modal-title fs-5" id="sgaBlockPeriodTitle">Período académico para SGA</h2>
+          </div>
+          <div class="modal-body">
+            <label class="form-label" for="sgaBlockPeriodSelect">Selecciona el período de la sanción</label>
+            <select class="form-select" id="sgaBlockPeriodSelect" data-sga-block-period-select>
+              <option value="" selected disabled>Selecciona el período</option>
+              <option value="1">1 - Primer período</option>
+              <option value="2">2 - Intersemestral</option>
+              <option value="3">3 - Segundo período</option>
+            </select>
+            <p class="form-text mb-0" data-sga-block-period-context></p>
+            <div class="form-text">Este valor se enviará a SGA como DEU_PER y quedará guardado en la observación de la sanción.</div>
+            <p class="small text-danger mt-2 mb-0" data-sga-block-period-error hidden></p>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline-secondary" data-sga-block-period-cancel>Cancelar</button>
+            <button type="button" class="btn btn-primary" data-sga-block-period-confirm>Continuar</button>
+          </div>
+        </div>
+      </div>
+    </dialog>
+  <% } %>
+
   <% if (locals.adminReceiptDebug === true) { %>
     <dialog class="app-sga-block-debug" data-sga-block-debug aria-labelledby="sgaBlockDebugTitle">
       <div class="modal-dialog modal-dialog-centered">
