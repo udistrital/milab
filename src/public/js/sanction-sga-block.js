@@ -11,10 +11,12 @@
   if (!selects.length && !toggles.length && !bulkButton) return;
 
   const BASE = '/milab/api/get_list_multas';
-  const dialogs = window.MiLabDialogs || {};
 
   function notify(message) {
-    return dialogs.alert ? dialogs.alert(message) : Promise.resolve();
+    const alertDialog = window.MiLabDialogs?.alert;
+    return typeof alertDialog === 'function'
+      ? alertDialog(message)
+      : Promise.resolve(window.alert(message));
   }
 
   function failureMessage(payload, fallback) {
@@ -24,7 +26,10 @@
   }
 
   function confirmAction(message) {
-    return dialogs.confirm ? dialogs.confirm(message) : Promise.resolve(true);
+    const confirmDialog = window.MiLabDialogs?.confirm;
+    return typeof confirmDialog === 'function'
+      ? confirmDialog(message)
+      : Promise.resolve(window.confirm(message));
   }
 
   async function postJson(path, body) {
@@ -46,7 +51,107 @@
       payload = null;
     }
 
-    return { ok: response.ok, payload };
+    return { ok: response.ok, payload, status: response.status };
+  }
+
+  const debugDialog = document.querySelector('[data-sga-block-debug]');
+  const debugSummary = document.querySelector('[data-sga-block-debug-summary]');
+  const debugWorking = document.querySelector('[data-sga-block-debug-working]');
+  const debugSteps = document.querySelector('[data-sga-block-debug-steps]');
+  const debugDetailContainer = document.querySelector('[data-sga-block-debug-detail-container]');
+  const debugDetail = document.querySelector('[data-sga-block-debug-detail]');
+  const debugClose = document.querySelector('[data-sga-block-debug-close]');
+  let reloadAfterDebugClose = false;
+
+  if (debugDialog) {
+    debugDialog.addEventListener('cancel', (event) => event.preventDefault());
+    debugDialog.addEventListener('close', () => {
+      if (!reloadAfterDebugClose) return;
+      reloadAfterDebugClose = false;
+      window.location.reload();
+    });
+  }
+  if (debugClose) {
+    debugClose.addEventListener('click', () => debugDialog?.close());
+  }
+
+  function renderDebugSteps(steps) {
+    if (!debugSteps) return;
+    debugSteps.replaceChildren();
+    const statusLabels = {
+      completed: 'Completado',
+      failed: 'Falló',
+      in_progress: 'En curso',
+    };
+    const statusIcons = {
+      completed: 'bi-check-circle-fill text-success',
+      failed: 'bi-exclamation-triangle-fill text-danger',
+      in_progress: 'spinner-border spinner-border-sm text-primary',
+    };
+
+    steps.forEach((step) => {
+      const status = statusLabels[step.status] ? step.status : 'failed';
+      const item = document.createElement('li');
+      item.className = 'list-group-item d-flex align-items-start gap-2';
+      const icon = document.createElement('i');
+      icon.className = statusIcons[status];
+      icon.setAttribute('aria-hidden', 'true');
+      const label = document.createElement('span');
+      label.textContent = `${String(step.label || 'Paso sin descripción')} — ${statusLabels[status]}`;
+      item.append(icon, label);
+      debugSteps.appendChild(item);
+    });
+  }
+
+  function startAdminDebug() {
+    if (!debugDialog || !debugSummary || !debugSteps || !debugClose) return false;
+    debugSummary.textContent =
+      'La solicitud se está procesando. Al terminar se mostrarán los pasos del servidor.';
+    if (debugWorking) debugWorking.hidden = false;
+    if (debugDetailContainer) debugDetailContainer.hidden = true;
+    if (debugDetail) debugDetail.textContent = '';
+    debugClose.disabled = true;
+    debugClose.textContent = 'Procesando...';
+    renderDebugSteps([
+      { label: 'Enviar solicitud al servidor', status: 'completed' },
+      { label: 'Esperar validación y respuesta de SGA', status: 'in_progress' },
+    ]);
+    if (!debugDialog.open) debugDialog.showModal();
+    return true;
+  }
+
+  function finishAdminDebug({ ok, payload, status, fallback }) {
+    if (!debugDialog || !debugSummary || !debugSteps || !debugClose) return false;
+    const trace = Array.isArray(payload?.adminTrace) ? payload.adminTrace : [];
+    renderDebugSteps(
+      trace.length
+        ? trace
+        : [
+            {
+              label: status
+                ? `Respuesta HTTP ${status} sin pasos internos del servidor`
+                : 'No se recibió respuesta del servidor',
+              status: 'failed',
+            },
+            {
+              label:
+                'No llegó el diagnóstico del endpoint; el fallo pudo ocurrir antes de procesar la solicitud.',
+              status: 'failed',
+            },
+          ]
+    );
+    debugSummary.textContent = ok
+      ? 'El bloqueo se completó correctamente.'
+      : payload?.message || fallback;
+    if (debugWorking) debugWorking.hidden = true;
+
+    const detail = String(payload?.adminErrorDetail || '');
+    if (debugDetail) debugDetail.textContent = detail;
+    if (debugDetailContainer) debugDetailContainer.hidden = !detail;
+    reloadAfterDebugClose = ok;
+    debugClose.disabled = false;
+    debugClose.textContent = ok ? 'Cerrar y actualizar' : 'Cerrar';
+    return true;
   }
 
   function selectedCheckboxes() {
@@ -99,31 +204,54 @@
       );
       if (!accepted) return;
 
+      const showAdminDebug = startAdminDebug();
       toggle.disabled = true;
-      const { ok, payload } = await postJson(
-        `${BASE}/${encodeURIComponent(multaId)}/${isActive ? 'inactivar-recibo' : 'bloquear-recibo'}`,
-        {}
-      );
-
-      if (!ok) {
-        toggle.disabled = false;
-        await notify(
-          failureMessage(
-            payload,
-            `No fue posible ${isActive ? 'inactivar' : 'activar'} el bloqueo de recibo de pago en SGA.`
-          )
+      let result;
+      try {
+        result = await postJson(
+          `${BASE}/${encodeURIComponent(multaId)}/${isActive ? 'inactivar-recibo' : 'bloquear-recibo'}`,
+          {}
         );
+      } catch (error) {
+        toggle.disabled = false;
+        console.error('No fue posible enviar la solicitud de bloqueo SGA:', error);
+        const message = 'No fue posible conectar con el servidor para procesar el bloqueo.';
+        if (showAdminDebug) {
+          finishAdminDebug({
+            ok: false,
+            payload: { message, adminErrorDetail: error?.message },
+            fallback: message,
+          });
+        } else {
+          await notify(message);
+        }
         return;
       }
 
-      await notify(
-        isActive
-          ? 'Bloqueo de recibo de pago inactivado en SGA.'
-          : payload?.reactivated
-            ? 'Bloqueo de recibo de pago reactivado en SGA.'
-            : 'Bloqueo de recibo de pago generado en SGA.'
-      );
-      window.location.reload();
+      const { ok, payload, status } = result;
+
+      if (!ok) {
+        toggle.disabled = false;
+        const fallback = `No fue posible ${isActive ? 'inactivar' : 'activar'} el bloqueo de recibo de pago en SGA.`;
+        if (showAdminDebug) {
+          finishAdminDebug({ ok: false, payload, status, fallback });
+        } else {
+          await notify(failureMessage(payload, fallback));
+        }
+        return;
+      }
+
+      const successMessage = isActive
+        ? 'Bloqueo de recibo de pago inactivado en SGA.'
+        : payload?.reactivated
+          ? 'Bloqueo de recibo de pago reactivado en SGA.'
+          : 'Bloqueo de recibo de pago generado en SGA.';
+      if (showAdminDebug) {
+        finishAdminDebug({ ok: true, payload, status, fallback: successMessage });
+      } else {
+        await notify(successMessage);
+        window.location.reload();
+      }
     });
   });
 
