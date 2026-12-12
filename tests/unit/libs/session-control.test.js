@@ -165,6 +165,32 @@ test('permission denials and third-party 401 responses do not close the session'
   assert.equal(client.redirects.length, 0);
 });
 
+test('receipt OATI failures are left to the receipt diagnostic instead of opening a duplicate alert', async () => {
+  const client = createClient();
+  client.setResponse({
+    status: 503,
+    headers: { get: (name) => (name === 'X-Oati-Unavailable' ? '1' : null) },
+  });
+
+  const response = await client.window.fetch('/milab/api/get_list_multas/342/bloquear-recibo');
+
+  assert.equal(response.status, 503);
+  assert.equal(client.dialogs.length, 0);
+});
+
+test('other OATI failures still show the global availability alert', async () => {
+  const client = createClient();
+  client.setResponse({
+    status: 503,
+    headers: { get: (name) => (name === 'X-Oati-Unavailable' ? '1' : null) },
+  });
+
+  await client.window.fetch('/milab/api/get_list_estudiantes');
+
+  assert.equal(client.dialogs.length, 1);
+  assert.match(client.dialogs[0], /No hay servicios OATI disponibles/);
+});
+
 test('expiration timer checks server state without renewing it and respects activity in another tab', async () => {
   const client = createClient();
   const timer = [...client.timers.values()][0];

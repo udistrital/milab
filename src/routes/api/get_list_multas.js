@@ -62,6 +62,7 @@ const requireReceiptBlockAccess = requireJsonRoles(['admin', 'laboratorista', 'c
 });
 
 const MAX_BULK_RECEIPT_BLOCK = 100;
+const MAX_OATI_ERROR_RESPONSE_LENGTH = 2000;
 
 function isAdminReceiptDebugRequest(req) {
   return [req?.session?.user, req?.session?.impersonationAdminUser].some((user) =>
@@ -69,15 +70,35 @@ function isAdminReceiptDebugRequest(req) {
   );
 }
 
+function formatOatiErrorResponse(responseData) {
+  if (responseData === undefined || responseData === null) return null;
+
+  const serialized =
+    typeof responseData === 'string'
+      ? responseData
+      : (JSON.stringify(responseData, null, 2) ?? String(responseData));
+  const redacted = serialized
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
+    .replace(
+      /("(?:authorization|access_token|refresh_token|client_secret|password)"\s*:\s*")[^"]*"/gi,
+      '$1[REDACTED]"'
+    );
+  return redacted.length > MAX_OATI_ERROR_RESPONSE_LENGTH
+    ? `${redacted.slice(0, MAX_OATI_ERROR_RESPONSE_LENGTH)}\n[Respuesta truncada]`
+    : redacted;
+}
+
 function addReceiptOatiAdminDetails(req, payload, error, status) {
   const enriched = enrichErrorPayloadForAdmin(req, { ...payload, status }, error);
   if (enriched.adminErrorDetail) {
     const cause = error?.cause;
+    const upstreamResponse = formatOatiErrorResponse(cause?.response?.data);
     enriched.adminErrorDetail += [
       '',
       `OATI causa: ${cause?.name || 'No disponible'}`,
       `OATI código: ${cause?.code || 'No disponible'}`,
       `OATI HTTP: ${cause?.response?.status || 'Sin respuesta HTTP'}`,
+      ...(upstreamResponse ? [`OATI respuesta:\n${upstreamResponse}`] : []),
       `Solicitud: ${req?.method || ''} ${req?.originalUrl || ''}`.trim(),
       `Referencia: ${req?.requestId || 'No disponible'}`,
     ].join('\n');

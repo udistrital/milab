@@ -1377,7 +1377,15 @@ test('OATI failures expose safe transport details to admins and refresh to show 
         const cause = new Error('Upstream timeout');
         cause.name = 'AxiosError';
         cause.code = 'ETIMEDOUT';
-        cause.response = { status: 504 };
+        cause.response = {
+          status: 504,
+          data: {
+            message: 'Backend database unavailable',
+            access_token: 'do-not-show-this-token',
+            authorization: 'Bearer do-not-show-this-secret',
+            detail: 'x'.repeat(2200),
+          },
+        };
         const error = new Error('Los servicios OATI no están disponibles temporalmente.', {
           cause,
         });
@@ -1396,6 +1404,11 @@ test('OATI failures expose safe transport details to admins and refresh to show 
     assert.equal(response.body.refreshAfterClose, true);
     assert.match(response.body.adminErrorDetail, /ETIMEDOUT/);
     assert.match(response.body.adminErrorDetail, /504/);
+    assert.match(response.body.adminErrorDetail, /OATI respuesta:/);
+    assert.match(response.body.adminErrorDetail, /Backend database unavailable/);
+    assert.match(response.body.adminErrorDetail, /\[REDACTED\]/);
+    assert.match(response.body.adminErrorDetail, /\[Respuesta truncada\]/);
+    assert.doesNotMatch(response.body.adminErrorDetail, /do-not-show-this/);
     assert.equal(
       response.body.adminTrace.find((step) => step.label === 'Crear la deuda en el servicio SGA')
         .status,
