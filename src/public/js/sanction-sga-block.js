@@ -14,9 +14,9 @@
 
   function notify(message) {
     const alertDialog = window.MiLabDialogs?.alert;
-    return typeof alertDialog === 'function'
-      ? alertDialog(message)
-      : Promise.resolve(window.alert(message));
+    if (typeof alertDialog === 'function') return alertDialog(message);
+    console.error('MiLabDialogs.alert no está disponible para el bloqueo SGA:', message);
+    return Promise.resolve();
   }
 
   function failureMessage(payload, fallback) {
@@ -27,9 +27,9 @@
 
   function confirmAction(message) {
     const confirmDialog = window.MiLabDialogs?.confirm;
-    return typeof confirmDialog === 'function'
-      ? confirmDialog(message)
-      : Promise.resolve(window.confirm(message));
+    if (typeof confirmDialog === 'function') return confirmDialog(message);
+    console.error('MiLabDialogs.confirm no está disponible para el bloqueo SGA.');
+    return Promise.resolve(false);
   }
 
   async function postJson(path, body) {
