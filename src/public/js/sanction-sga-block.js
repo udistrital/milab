@@ -62,7 +62,7 @@
   const debugDetail = document.querySelector('[data-sga-block-debug-detail]');
   const debugClose = document.querySelector('[data-sga-block-debug-close]');
   const periodDialog = document.querySelector('[data-sga-block-period-dialog]');
-  const periodSelect = document.querySelector('[data-sga-block-period-select]');
+  const periodOptions = Array.from(document.querySelectorAll('[data-sga-block-period-option]'));
   const periodContext = document.querySelector('[data-sga-block-period-context]');
   const periodError = document.querySelector('[data-sga-block-period-error]');
   const periodConfirm = document.querySelector('[data-sga-block-period-confirm]');
@@ -82,7 +82,7 @@
   }
 
   async function chooseReceiptPeriod(sanctionId) {
-    if (!periodDialog || !periodSelect || !periodConfirm || !periodCancel) {
+    if (!periodDialog || !periodOptions.length || !periodConfirm || !periodCancel) {
       console.error('No está disponible el selector de período académico para SGA.');
       await notify(
         'No está disponible el selector de período académico. Actualiza la página e inténtalo de nuevo.'
@@ -102,13 +102,13 @@
         resolve(value);
       };
       const onConfirm = () => {
-        const selected = String(periodSelect.value || '');
+        const selected = String(periodOptions.find((option) => option.checked)?.value || '');
         if (!['1', '2', '3'].includes(selected)) {
           if (periodError) {
             periodError.textContent = 'Selecciona el período académico antes de continuar.';
             periodError.hidden = false;
           }
-          periodSelect.focus();
+          periodOptions[0].focus();
           return;
         }
         finish(selected);
@@ -119,7 +119,9 @@
         finish(null);
       };
 
-      periodSelect.value = '';
+      periodOptions.forEach((option) => {
+        option.checked = false;
+      });
       if (periodContext) {
         periodContext.textContent = sanctionId
           ? `Período académico para la sanción ${sanctionId}.`
@@ -133,7 +135,7 @@
       periodCancel.addEventListener('click', onCancel);
       periodDialog.addEventListener('cancel', onDialogCancel);
       periodDialog.showModal();
-      periodSelect.focus();
+      periodOptions[0].focus();
     });
   }
 

@@ -18,6 +18,7 @@ function createElement() {
     disabled: false,
     hidden: false,
     open: false,
+    checked: false,
     textContent: '',
     addEventListener(eventName, listener) {
       listeners.set(eventName, listener);
@@ -68,11 +69,11 @@ function createHarness({ active, serverResponse, adminDebug = false, storedPerio
     : null;
   const periodElements = {
     dialog: createElement(),
-    select: createElement(),
     context: createElement(),
     error: createElement(),
     confirm: createElement(),
     cancel: createElement(),
+    options: ['1', '2', '3'].map((value) => Object.assign(createElement(), { value })),
   };
   const toggle = {
     dataset: {
@@ -107,7 +108,6 @@ function createHarness({ active, serverResponse, adminDebug = false, storedPerio
       if (debugElements?.[debugSelectors[selector]]) return debugElements[debugSelectors[selector]];
       const periodSelectors = {
         '[data-sga-block-period-dialog]': 'dialog',
-        '[data-sga-block-period-select]': 'select',
         '[data-sga-block-period-context]': 'context',
         '[data-sga-block-period-error]': 'error',
         '[data-sga-block-period-confirm]': 'confirm',
@@ -116,6 +116,7 @@ function createHarness({ active, serverResponse, adminDebug = false, storedPerio
       return periodElements[periodSelectors[selector]] || null;
     },
     querySelectorAll(selector) {
+      if (selector === '[data-sga-block-period-option]') return periodElements.options;
       return selector.includes('app-sga-block-toggle') ? [toggle] : [];
     },
     createElement,
@@ -164,13 +165,32 @@ test('legacy sanction asks the actor for a period and sends it to the API', asyn
 
   assert.equal(harness.periodElements.dialog.open, true);
   assert.match(harness.periodElements.context.textContent, /sanción 342/);
-  harness.periodElements.select.value = '1';
+  harness.periodElements.options[0].checked = true;
   harness.periodElements.confirm.click();
   await request;
 
   assert.match(harness.confirmations[0], /Se usará el período 1/);
   assert.deepEqual(JSON.parse(harness.requests[0].options.body), { periodo: '1' });
   assert.equal(harness.getReloadCount(), 1);
+});
+
+test('period picker requires a choice and displays an inline validation message', async () => {
+  const harness = createHarness({ active: false, storedPeriod: '' });
+  const request = harness.click();
+
+  harness.periodElements.confirm.click();
+  assert.equal(harness.periodElements.error.hidden, false);
+  assert.match(harness.periodElements.error.textContent, /Selecciona el período académico/);
+  assert.equal(harness.periodElements.dialog.open, true);
+
+  harness.periodElements.options.forEach((option) => {
+    option.checked = false;
+  });
+  harness.periodElements.options[1].checked = true;
+  harness.periodElements.confirm.click();
+  await request;
+
+  assert.deepEqual(JSON.parse(harness.requests[0].options.body), { periodo: '2' });
 });
 
 test('X action inactivates an active SGA receipt block', async () => {
