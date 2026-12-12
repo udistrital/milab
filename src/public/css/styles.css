@@ -4751,6 +4751,51 @@ body.app-shell .app-sga-block-action:disabled {
   opacity: 0.45;
 }
 
+dialog.app-sga-block-debug {
+  position: fixed;
+  inset: 0;
+  width: min(48rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  border: 0;
+  border-radius: 1rem;
+  background: transparent;
+  color: inherit;
+}
+
+dialog.app-sga-block-debug[open] {
+  display: block;
+}
+
+dialog.app-sga-block-debug::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+
+dialog.app-sga-block-debug .modal-dialog {
+  width: 100%;
+  margin: 0;
+}
+
+dialog.app-sga-block-debug .modal-content {
+  max-height: calc(100vh - 2rem);
+}
+
+dialog.app-sga-block-debug .modal-body {
+  overflow-y: auto;
+}
+
+.app-sga-block-debug-detail {
+  max-height: 16rem;
+  overflow: auto;
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+  background: #f1f5f9;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 body.app-shell .app-sanctions-report form > .d-flex {
   flex-wrap: wrap;
 }
