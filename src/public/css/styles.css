@@ -4751,7 +4751,8 @@ body.app-shell .app-sga-block-action:disabled {
   opacity: 0.45;
 }
 
-dialog.app-sga-block-debug {
+dialog.app-sga-block-debug,
+dialog.app-sga-block-period {
   position: fixed;
   inset: 0;
   width: min(48rem, calc(100% - 2rem));
@@ -4765,24 +4766,29 @@ dialog.app-sga-block-debug {
   color: inherit;
 }
 
-dialog.app-sga-block-debug[open] {
+dialog.app-sga-block-debug[open],
+dialog.app-sga-block-period[open] {
   display: block;
 }
 
-dialog.app-sga-block-debug::backdrop {
+dialog.app-sga-block-debug::backdrop,
+dialog.app-sga-block-period::backdrop {
   background: rgb(0 0 0 / 55%);
 }
 
-dialog.app-sga-block-debug .modal-dialog {
+dialog.app-sga-block-debug .modal-dialog,
+dialog.app-sga-block-period .modal-dialog {
   width: 100%;
   margin: 0;
 }
 
-dialog.app-sga-block-debug .modal-content {
+dialog.app-sga-block-debug .modal-content,
+dialog.app-sga-block-period .modal-content {
   max-height: calc(100vh - 2rem);
 }
 
-dialog.app-sga-block-debug .modal-body {
+dialog.app-sga-block-debug .modal-body,
+dialog.app-sga-block-period .modal-body {
   overflow-y: auto;
 }
 
