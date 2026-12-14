@@ -164,35 +164,35 @@ test('laboratorista can respond across assigned UALs but cannot answer a forged 
   await assert.rejects(respondToSanctionClaim(crossUalDb, lab, 99, 'Respuesta', 'PROCEDE'), {
     status: 409,
   });
-
-  test('a coordinator can answer claims in assigned UALs with coordinator attribution', async () => {
-    const db = client({ assignedUals: [11, 22], claimUal: 22 });
-
-    assert.equal(await respondToSanctionClaim(db, coordinator, 11, 'Respuesta', 'NO_PROCEDE'), 11);
-    const update = db.calls.find((call) => call.sql.includes('UPDATE reclamacion_sancion'));
-    assert.match(update.sql, /respondido_por_id = r\.responsable_documento_id/);
-    assert.match(update.sql, /u\.ual_id = ANY\(\$4::int\[\]\)/);
-    assert.deepEqual(update.params, ['Respuesta', 'NO_PROCEDE', 11, [11, 22]]);
-    const audit = db.calls.find((call) => call.sql.includes('INSERT INTO log'));
-    assert.deepEqual(audit.params, [
-      'coordinador',
-      '900',
-      'Responder reclamación de sanción',
-      'Reclamación #11',
-    ]);
-
-    const crossUalDb = client({ assignedUals: [11, 22], claimUal: 33 });
-    await assert.rejects(
-      respondToSanctionClaim(crossUalDb, coordinator, 99, 'Respuesta', 'PROCEDE'),
-      { status: 409 }
-    );
-    assert.ok(!crossUalDb.calls.some((call) => call.sql.includes('INSERT INTO log')));
-  });
   const rejectedUpdate = crossUalDb.calls.find((call) =>
     call.sql.includes('UPDATE reclamacion_sancion')
   );
   assert.match(rejectedUpdate.sql, /r\.id = \$4/);
   assert.match(rejectedUpdate.sql, /lu\.ual_id = m\.ual_id/);
+  assert.ok(!crossUalDb.calls.some((call) => call.sql.includes('INSERT INTO log')));
+});
+
+test('a coordinator can answer claims in assigned UALs with coordinator attribution', async () => {
+  const db = client({ assignedUals: [11, 22], claimUal: 22 });
+
+  assert.equal(await respondToSanctionClaim(db, coordinator, 11, 'Respuesta', 'NO_PROCEDE'), 11);
+  const update = db.calls.find((call) => call.sql.includes('UPDATE reclamacion_sancion'));
+  assert.match(update.sql, /respondido_por_id = r\.responsable_documento_id/);
+  assert.match(update.sql, /u\.ual_id = ANY\(\$4::int\[\]\)/);
+  assert.deepEqual(update.params, ['Respuesta', 'NO_PROCEDE', 11, [11, 22]]);
+  const audit = db.calls.find((call) => call.sql.includes('INSERT INTO log'));
+  assert.deepEqual(audit.params, [
+    'coordinador',
+    '900',
+    'Responder reclamación de sanción',
+    'Reclamación #11',
+  ]);
+
+  const crossUalDb = client({ assignedUals: [11, 22], claimUal: 33 });
+  await assert.rejects(
+    respondToSanctionClaim(crossUalDb, coordinator, 99, 'Respuesta', 'PROCEDE'),
+    { status: 409 }
+  );
   assert.ok(!crossUalDb.calls.some((call) => call.sql.includes('INSERT INTO log')));
 });
 
