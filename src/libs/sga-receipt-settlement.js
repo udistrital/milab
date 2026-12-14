@@ -7,7 +7,6 @@ const {
 const SGA_DEBT_ACTIVE_STATE = '1';
 const SGA_DEBT_INACTIVE_STATE = '2';
 const SGA_DEBT_SETTLED_STATE = '5';
-const LEGACY_SGA_DEBT_SETTLED_STATE = '4';
 
 function todayInBogota(now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(now);
@@ -110,10 +109,7 @@ async function setSgaDebtInactiveForMultaId(db, multaId) {
   const row = await getSgaDebtRowForMultaId(db, multaId);
   const metadata = getLinkedReceiptMetadata(row);
   if (!metadata) return null;
-  if (
-    metadata.estado === SGA_DEBT_SETTLED_STATE ||
-    metadata.estado === LEGACY_SGA_DEBT_SETTLED_STATE
-  ) {
+  if (metadata.estado === SGA_DEBT_SETTLED_STATE) {
     throw new Error('La deuda SGA ya está saldada y no se puede aplazar.');
   }
 
@@ -125,18 +121,12 @@ async function settleSgaDebtForMultaId(db, multaId) {
   const row = await getSgaDebtRowForMultaId(db, multaId);
   const metadata = getLinkedReceiptMetadata(row);
   if (!metadata) return null;
-  if (
-    metadata.estado === SGA_DEBT_SETTLED_STATE ||
-    metadata.estado === LEGACY_SGA_DEBT_SETTLED_STATE
-  ) {
-    return null;
-  }
+  if (metadata.estado === SGA_DEBT_SETTLED_STATE) return null;
 
   return settleReceiptForSanction(db, row);
 }
 
 module.exports = {
-  LEGACY_SGA_DEBT_SETTLED_STATE,
   SGA_DEBT_ACTIVE_STATE,
   SGA_DEBT_INACTIVE_STATE,
   SGA_DEBT_SETTLED_STATE,

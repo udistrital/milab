@@ -812,6 +812,7 @@ async function blockReceiptForSanction(
         periodo,
         obs_multa: row.obs_multa,
         legacy_sga_deuda_id: metadata.deudaId,
+        // The legacy local column used 4 as a paid marker; the SGA state stays in obs_multa.
         legacy_sga_deuda_estado: metadata.estado === '5' ? '4' : metadata.estado,
       })
     );
@@ -948,7 +949,7 @@ async function addLaboratoristaActions(client, rows, req) {
     const canDeferLinkedDebt =
       !receiptMetadata.deudaId ||
       ([1, 2, 3].includes(Number(receiptMetadata.periodo)) &&
-        ![SGA_DEBT_SETTLED_STATE, '4'].includes(receiptMetadata.estado));
+        receiptMetadata.estado !== SGA_DEBT_SETTLED_STATE);
 
     return {
       ...row,
@@ -1569,9 +1570,8 @@ router.post('/:multaId/revisar-recibo-pendiente', requireReceiptBlockAccess, asy
     if (matchingDebts.length === 1) {
       const debt = matchingDebts[0];
       deudaId = String(debt.DEU_ID || '').trim();
-      const reportedState = String(debt.DEU_ESTADO ?? '').trim();
-      estado = reportedState === '4' ? SGA_DEBT_SETTLED_STATE : reportedState;
-      if (!/^\d{1,50}$/.test(deudaId) || !['1', '2', '5'].includes(estado)) {
+      estado = String(debt.DEU_ESTADO ?? '').trim();
+      if (!/^\d{1,50}$/.test(deudaId) || !['1', '2', '3', '4', '5'].includes(estado)) {
         progress.add('Validar ID y estado de la deuda encontrada', 'failed');
         client.release();
         client = null;

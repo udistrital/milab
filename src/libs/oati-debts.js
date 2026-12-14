@@ -77,6 +77,7 @@ const SGA_DEBT_CONCEPT_NAMES = Object.freeze({
   70: 'LAB. HIDRAULICA (BOSA)',
   71: 'LAB. TOPOGRAFIA (BOSA)',
   72: 'LAB. QUÍMICA ORGÁNICA (BOSA)',
+  73: 'MILAB LABORATORIO',
 });
 
 const SGA_LABORATORY_CONCEPT_CODES = new Set([
@@ -135,6 +136,7 @@ const SGA_LABORATORY_CONCEPT_CODES = new Set([
   '70',
   '71',
   '72',
+  '73',
 ]);
 
 const SGA_OTHER_CONCEPT_TYPES = Object.freeze({
@@ -154,7 +156,7 @@ const SGA_OTHER_CONCEPT_TYPES = Object.freeze({
 
 // Código de concepto usado al crear deudas de bloqueo desde MILab.
 
-const SGA_MILAB_CONCEPT_CODE = 9;
+const SGA_MILAB_CONCEPT_CODE = 73;
 const SGA_ACTIVE_DEBT_STATE = '1';
 const SGA_INACTIVE_DEBT_STATE = '2';
 const SGA_SETTLED_DEBT_STATE = '5';

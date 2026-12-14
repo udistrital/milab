@@ -117,7 +117,7 @@ function loadRoute({
     [
       oatiDebtsPath,
       {
-        SGA_MILAB_CONCEPT_CODE: 9,
+        SGA_MILAB_CONCEPT_CODE: 73,
         sgaDebtService,
       },
     ],
@@ -499,6 +499,17 @@ test('get_list_multas lets laboratoristas defer active sanctions without faculty
               estado: '2',
             }),
           },
+          {
+            id: 10,
+            tipo_sancionado: 'estudiante',
+            con_estado_multa: 'ACTIVA',
+            facultad_id: 5,
+            obs_multa: serializeSanctionObservation('Deuda SGA abonada', {
+              periodo: 2,
+              deudaId: 84724,
+              estado: '4',
+            }),
+          },
         ],
       };
     },
@@ -530,6 +541,7 @@ test('get_list_multas lets laboratoristas defer active sanctions without faculty
     assert.equal(rows[7].canAplazar, false);
     assert.equal(rows[8].canAplazar, true);
     assert.equal(rows[8].canBloquearRecibo, false);
+    assert.equal(rows[9].canAplazar, true);
   } finally {
     loaded.restore();
   }
@@ -1480,7 +1492,7 @@ test('admin receipt diagnostics show the complete OATI request while hiding it f
     body: {
       _postdeudores: {
         DEU_EST_COD: 2024100009,
-        DEU_CPTO_COD: 9,
+        DEU_CPTO_COD: 73,
         DEU_MATERIAL: 'Dato de prueba',
       },
     },
@@ -1554,11 +1566,11 @@ test('admin reconciliation links a uniquely matching debt and clears pending', a
           {
             DEU_ID: '84721',
             DEU_EST_COD: '2024100006',
-            DEU_CPTO_COD: '9',
+            DEU_CPTO_COD: '73',
             DEU_ANO: '2026',
             DEU_PER: '2',
             DEU_FECHA: '2026-09-28T00:00:00.000+00:00',
-            DEU_ESTADO: '1',
+            DEU_ESTADO: '4',
             DEU_MATERIAL: 'Observación original',
           },
         ];
@@ -1576,10 +1588,10 @@ test('admin reconciliation links a uniquely matching debt and clears pending', a
     assert.equal(response.status, 200);
     assert.equal(queriedCode, '2024100006');
     assert.equal(response.body.sga_deuda_id, '84721');
-    assert.equal(response.body.sga_deuda_estado, '1');
+    assert.equal(response.body.sga_deuda_estado, '4');
     assert.equal(response.body.pending, false);
     assert.equal(response.body.reservationCleared, false);
-    assert.match(savedObservation, /;id=84721;estado=1\]\]$/);
+    assert.match(savedObservation, /;id=84721;estado=4\]\]$/);
   } finally {
     loaded.restore();
   }
@@ -1648,7 +1660,7 @@ test('admin reconciliation preserves pending when SGA results are ambiguous or u
       {
         DEU_ID: '90001',
         DEU_EST_COD: '2024100008',
-        DEU_CPTO_COD: '9',
+        DEU_CPTO_COD: '73',
         DEU_ANO: '2026',
         DEU_PER: '2',
         DEU_FECHA: '2026-09-28',

@@ -48,7 +48,19 @@ Implementación: [política](src/libs/session-policy.js), [control del servidor]
 - El servicio de deudores por ambiente se define en [src/config/sga-services.js](src/config/sga-services.js) (`SGA_DEBTORS_SERVICE_NAMES`) y no se lee del `.env` (`OATI_DEBT_SERVICE_NAME` no tiene efecto). Las consultas usan el gateway https de OATI con token OAuth, no el puerto 8282.
 - `NODE_ENV=production` (o cualquier ambiente no listado como no productivo, incluido vacío) usa `servicios_academicos_produccion`; `dev`, `development`, `local`, `test`, `testing`, `staging` y `preprod` usan `academica_pruebas`.
 - La columna y las acciones de bloqueo de recibo están controladas por `SGA_RECEIPT_BLOCK_ENABLED`. Se habilitan por defecto en todos los ambientes; para desactivarlas explícitamente, configura `SGA_RECEIPT_BLOCK_ENABLED=false` y reinicia la aplicación.
-- Se consideran deudas activas las de `DEU_ESTADO = 1` o `2` (se aceptan valores numéricos o texto), excepto las de biblioteca: si el detalle reportado (`DEU_MATERIAL`) contiene "biblioteca" (sin distinguir mayúsculas ni tildes), la deuda se omite en todas las pantallas y no bloquea. El estado `3` (saldada) y los demás estados no se incluyen.
+- Estados de multas en SGA (`DEU_ESTADO`):
+
+  | Código | Estado   | Uso en MiLab                                                                   |
+  | ------ | -------- | ------------------------------------------------------------------------------ |
+  | `1`    | ACTIVO   | Bloqueo de recibo vigente; MiLab crea o reactiva la deuda con este estado.     |
+  | `2`    | INACTIVO | Deuda inactiva; MiLab actualiza a este estado al aplazar la sanción vinculada. |
+  | `3`    | ANULADA  | Deuda anulada en SGA.                                                          |
+  | `4`    | ABONADA  | Deuda abonada; no equivale a PAGADA.                                           |
+  | `5`    | PAGADA   | Deuda pagada; MiLab actualiza a este estado al saldar la sanción vinculada.    |
+
+- El bloqueo de recibo creado por MiLab usa `DEU_CPTO_COD = 73` (`MILAB LABORATORIO`).
+- Al aplazar o saldar, MiLab actualiza la deuda en SGA por su `DEU_ID` vinculado; si la sanción no tiene una deuda asociada, no envía esa actualización. La consulta de deudas de laboratorio considera los estados `1` y `2`; excluye las de biblioteca si `DEU_MATERIAL` contiene "biblioteca" (sin distinguir mayúsculas ni tildes).
+- Compatibilidad: el campo local legado `sga_deuda_estado` usaba `4` como marcador interno de deuda saldada. El estado real de SGA se conserva en los metadatos de la observación; en SGA, `4` significa ABONADA y `5` significa PAGADA.
 - Los datos de `academica_pruebas` y `servicios_academicos_produccion` son independientes: una deuda registrada en producción puede no existir en pruebas. Para diagnosticar faltantes, verificar tanto el servicio seleccionado por ambiente como el estado devuelto; una respuesta válida sin registros no es un error de conexión.
 - La generación del paz y salvo de estudiante revisa las multas de MILab y SGA; si SGA no responde, el certificado no se genera.
 

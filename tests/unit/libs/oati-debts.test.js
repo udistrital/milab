@@ -77,19 +77,15 @@ test('student debt registration builds and sends the complete OATI request envel
       },
     },
   });
-  const payload = {
-    DEU_EST_COD: 2024100001,
-    DEU_CPTO_COD: 9,
-    DEU_MATERIAL: 'Dato de prueba',
-    DEU_ANO: 2026,
-    DEU_PER: 2,
-    DEU_ESTADO: '1',
-    DEU_FECHA: '2026-09-28',
-    DEU_MULTA: 1000,
-    DEU_USUARIO: '900000001',
-    DEU_DEUDOR_NOMBRE: 'Estudiante de prueba',
-    DEU_DEUDOR_ID: '900000001',
-  };
+  const payload = service.buildDebtRegistrationPayload({
+    codigo: '2024100001',
+    documento: '900000001',
+    nombre: 'Estudiante de prueba',
+    observacion: 'Dato de prueba',
+    fecha: '2026-09-28',
+    periodo: 2,
+  });
+  assert.equal(payload.DEU_CPTO_COD, 73);
   const request = service.buildDebtRegistrationRequest(payload);
 
   assert.equal(request.serviceName, 'academica_pruebas');
@@ -109,8 +105,9 @@ test('SGA concept codes resolve the full catalog and keep laboratory classificat
   const catalogCodes = [
     ...Array.from({ length: 24 }, (_, index) => String(index + 1)),
     ...Array.from({ length: 43 }, (_, index) => String(index + 30)),
+    '73',
   ];
-  assert.equal(catalogCodes.length, 67);
+  assert.equal(catalogCodes.length, 68);
   assert.ok(catalogCodes.every((code) => resolveSgaConceptName(code)));
   assert.ok(catalogCodes.every((code) => resolveSgaConceptType(code)));
   assert.equal(resolveSgaConceptName('1'), 'BIBLIOTECA INGENIERÍA');
@@ -127,6 +124,9 @@ test('SGA concept codes resolve the full catalog and keep laboratory classificat
   assert.equal(resolveSgaConceptName('60'), 'LAB. CALIDAD DEL AGUA (BOSA)');
   assert.equal(resolveSgaConceptName('71'), 'LAB. TOPOGRAFIA (BOSA)');
   assert.equal(resolveSgaConceptName('72'), 'LAB. QUÍMICA ORGÁNICA (BOSA)');
+  assert.equal(resolveSgaConceptName('73'), 'MILAB LABORATORIO');
+  assert.equal(resolveSgaLaboratoryConceptName('73'), 'MILAB LABORATORIO');
+  assert.equal(resolveSgaConceptType('73'), 'LABORATORIO');
   assert.equal(resolveSgaLaboratoryConceptName('4'), 'LABORATORIO DE QUIMICA');
   assert.equal(resolveSgaLaboratoryConceptName('14'), 'CENTRO INVEST. GEOG. CIIGER');
   assert.equal(resolveSgaLaboratoryConceptName('21'), 'DEPORTES - VIVERO');
@@ -409,6 +409,10 @@ test('SgaDebtService classifies library debts by the reported detail', () => {
     true
   );
   assert.equal(
+    service.isBlockingDebt({ DEU_ESTADO: '1', DEU_CPTO_COD: '73', DEU_MATERIAL: 'Multa MiLab' }),
+    true
+  );
+  assert.equal(
     service.isBlockingDebt({ DEU_ESTADO: '3', DEU_CPTO_COD: '4', DEU_MATERIAL: 'Osciloscopio' }),
     false
   );
@@ -469,6 +473,12 @@ test('queryStudent filters by allowed concept code and deduplicates SGA debts', 
             DEU_MATERIAL: 'Proyector',
           },
           {
+            DEU_ID: '555',
+            DEU_ESTADO: '1',
+            DEU_CPTO_COD: '73',
+            DEU_MATERIAL: 'Multa MiLab',
+          },
+          {
             DEU_ID: '333',
             DEU_CPTO_COD: '999',
             DEU_ESTADO: '3',
@@ -495,12 +505,14 @@ test('queryStudent filters by allowed concept code and deduplicates SGA debts', 
   assert.deepEqual(result.codes, ['2024100001', '2015100001']);
   assert.equal(result.studentRecord.nombre, 'Estudiante vigente');
   assert.equal(result.studentRecord.carrera, 'Ingeniería');
-  assert.equal(result.debts.length, 2);
+  assert.equal(result.debts.length, 3);
   assert.equal(result.debts[0].id_sga, '111');
   assert.equal(result.debts[0].nombre_concepto, 'LABORATORIO DE QUIMICA');
   assert.equal(result.debts[0].codigo_estudiante, '2024100001');
   assert.equal(result.debts[0].valor, '650100');
   assert.equal(result.debts[1].nombre_concepto, 'AUDIOVISUALES');
+  assert.equal(result.debts[2].id_sga, '555');
+  assert.equal(result.debts[2].nombre_concepto, 'MILAB LABORATORIO');
   assert.equal(result.nonLaboratoryCount, 0);
   assert.equal(result.unclassifiedCount, 0);
   assert.equal(calls.post.length, 2);

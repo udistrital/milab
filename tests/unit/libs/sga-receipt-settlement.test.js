@@ -117,6 +117,46 @@ test('legacy settlement lookup reads optional old columns through row JSON', asy
   }
 });
 
+test('settling an ABONADA SGA debt updates its linked ID to PAGADA state 5', async () => {
+  const updates = [];
+  const loaded = loadSettlement({
+    async updateStudentDebtState(args) {
+      updates.push(args);
+      return args.deudaId;
+    },
+  });
+  const db = {
+    async query(sql) {
+      if (sql.includes('UPDATE multa')) return { rowCount: 1 };
+      return {
+        rows: [
+          {
+            id: 10,
+            obs_multa: serializeSanctionObservation('Abono registrado', {
+              periodo: 1,
+              deudaId: '84722',
+              estado: '4',
+            }),
+            fecha_multa: '2026-05-01',
+            codigo_sancionado: '2024100003',
+            tipo_sancionado: 'estudiante',
+          },
+        ],
+      };
+    },
+  };
+
+  try {
+    const result = await loaded.settlement.settleSgaDebtForMultaId(db, 10);
+
+    assert.deepEqual(result, { deudaId: '84722', updated: true });
+    assert.equal(updates[0].deudaId, '84722');
+    assert.equal(updates[0].estado, '5');
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('deferring a linked receipt inactivates the SGA debt and stores state 2', async () => {
   const updates = [];
   const saved = [];
@@ -126,6 +166,7 @@ test('deferring a linked receipt inactivates the SGA debt and stores state 2', a
       return args.deudaId;
     },
   });
+
   const db = {
     async query(sql, params) {
       if (sql.includes('UPDATE multa')) {
@@ -160,6 +201,46 @@ test('deferring a linked receipt inactivates the SGA debt and stores state 2', a
     assert.equal(updates[0].deudaId, '84721');
     assert.match(saved[0].params[0], /;id=84721;estado=2\]\]$/);
     assert.equal(saved[0].params[1], 8);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('deferring an ABONADA SGA debt updates its linked ID to INACTIVO state 2', async () => {
+  const updates = [];
+  const loaded = loadSettlement({
+    async updateStudentDebtState(args) {
+      updates.push(args);
+      return args.deudaId;
+    },
+  });
+  const db = {
+    async query(sql) {
+      if (sql.includes('UPDATE multa')) return { rowCount: 1 };
+      return {
+        rows: [
+          {
+            id: 11,
+            obs_multa: serializeSanctionObservation('Abono registrado', {
+              periodo: 1,
+              deudaId: '84723',
+              estado: '4',
+            }),
+            fecha_multa: '2026-05-01',
+            codigo_sancionado: '2024100004',
+            tipo_sancionado: 'estudiante',
+          },
+        ],
+      };
+    },
+  };
+
+  try {
+    const result = await loaded.settlement.setSgaDebtInactiveForMultaId(db, 11);
+
+    assert.deepEqual(result, { deudaId: '84723', updated: true, periodo: 1 });
+    assert.equal(updates[0].deudaId, '84723');
+    assert.equal(updates[0].estado, '2');
   } finally {
     loaded.restore();
   }
