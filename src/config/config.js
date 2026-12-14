@@ -16,7 +16,7 @@ const dbSecretEnabled =
     : ['1', 'true', 'yes', 'on'].includes(rawDbSecretEnabled);
 const sgaReceiptBlockEnabled =
   rawSgaReceiptBlockEnabled === ''
-    ? resolveSgaDebtorsServiceName(envName) !== 'servicios_academicos_produccion'
+    ? true
     : ['1', 'true', 'yes', 'on'].includes(rawSgaReceiptBlockEnabled);
 
 const config = {
