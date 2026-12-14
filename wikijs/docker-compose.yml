@@ -1,0 +1,39 @@
+services:
+  wikijs:
+    image: ghcr.io/requarks/wiki:2
+    container_name: wikijs
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DB_TYPE: postgres
+      DB_HOST: wikijs-db
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-wiki}
+      DB_USER: ${DB_USER:-wiki}
+      DB_PASS: ${DB_PASS:-wiki}
+    ports:
+      - '127.0.0.1:3002:3000'
+    depends_on:
+      wikijs-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  wikijs-db:
+    image: postgres:16-alpine
+    container_name: wikijs-db
+    environment:
+      POSTGRES_DB: ${DB_NAME:-wiki}
+      POSTGRES_USER: ${DB_USER:-wiki}
+      POSTGRES_PASSWORD: ${DB_PASS:-wiki}
+    volumes:
+      - wikijs-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${DB_USER:-wiki} -d ${DB_NAME:-wiki}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  wikijs-db:

@@ -1,0 +1,16 @@
+services:
+  wikijs:
+    networks:
+      - proxy
+    labels:
+      - 'traefik.enable=true'
+      - 'traefik.docker.network=proxy'
+      - 'traefik.http.routers.wikijs.rule=Host(`wiki.udistrital.edu.co`)'
+      - 'traefik.http.routers.wikijs.entrypoints=websecure'
+      - 'traefik.http.routers.wikijs.tls=true'
+      - 'traefik.http.routers.wikijs.tls.certresolver=letsencrypt'
+      - 'traefik.http.services.wikijs.loadbalancer.server.port=3000'
+
+networks:
+  proxy:
+    external: true
