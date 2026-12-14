@@ -13,7 +13,7 @@ const {
 } = require('../../libs/multa-config');
 // La implementación previa también importaba SANCTION_TYPES, upsertConfigForFacultyId,
 // y logConfigChangeToAuditoria para renderizar la vista y guardar sus toggles.
-const { wantsJson } = require('../middlewares/error-handler');
+const { renderApplicationError, wantsJson } = require('../middlewares/error-handler');
 const { buildSanctionPersonReturnPath } = require('../../libs/sanction-person-lookup');
 const {
   buildSanctionListReturnPath,
@@ -775,18 +775,30 @@ router.post('/aplazar', requireDeferAction, async function (req, res) {
         }
       } catch (error) {
         if (error?.code === 'OATI_UNAVAILABLE') {
-          return res.render('home/message_error', {
-            message: 'No se pudo aplazar la sanción en SGA.',
-            message2: 'Los servicios SGA no están disponibles temporalmente. Intenta nuevamente.',
-            limit: null,
-          });
+          return renderApplicationError(
+            res,
+            {
+              status: 503,
+              message: 'No se pudo aplazar la sanción en SGA.',
+              message2: 'Los servicios SGA no están disponibles temporalmente. Intenta nuevamente.',
+              limit: null,
+            },
+            req,
+            error
+          );
         }
         console.error('Error al inactivar la deuda SGA al aplazar la sanción:', error);
-        return res.render('home/message_error', {
-          message: 'No se pudo aplazar la sanción en SGA.',
-          message2: error?.message || 'Verifica que la deuda SGA tenga un período válido.',
-          limit: null,
-        });
+        return renderApplicationError(
+          res,
+          {
+            status: 500,
+            message: 'No se pudo aplazar la sanción en SGA.',
+            message2: error?.message || 'Verifica que la deuda SGA tenga un período válido.',
+            limit: null,
+          },
+          req,
+          error
+        );
       }
     }
 
@@ -838,11 +850,17 @@ router.post('/aplazar', requireDeferAction, async function (req, res) {
     });
   } catch (error) {
     console.error('Error al aplazar sanción:', error);
-    return res.render('home/message_error', {
-      message: 'Error al aplazar la sanción.',
-      message2: 'Por favor, intenta nuevamente.',
-      limit: null,
-    });
+    return renderApplicationError(
+      res,
+      {
+        status: 500,
+        message: 'Error al aplazar la sanción.',
+        message2: 'Por favor, intenta nuevamente.',
+        limit: null,
+      },
+      req,
+      error
+    );
   }
 });
 

@@ -73,6 +73,27 @@ test('renderApplicationError exposes diagnostics to the admin who started impers
   assert.equal(Object.hasOwn(res.rendered.payload, 'error'), false);
 });
 
+test('renderApplicationError includes nested upstream causes in admin diagnostics', () => {
+  const res = createHtmlResponse();
+  const req = {
+    method: 'POST',
+    originalUrl: '/milab/api/aprobacion_multa/aplazar',
+    session: { user: { tipo: 'admin' } },
+  };
+  const cause = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+  const error = Object.assign(new Error('No fue posible conectar con OATI.'), {
+    code: 'OATI_UNAVAILABLE',
+    cause,
+  });
+
+  renderApplicationError(res, { status: 503 }, req, error);
+
+  assert.match(res.rendered.payload.adminErrorDetail, /Codigo: OATI_UNAVAILABLE/);
+  assert.match(res.rendered.payload.adminErrorDetail, /Causa 1: Error: socket hang up/);
+  assert.match(res.rendered.payload.adminErrorDetail, /Codigo causa 1: ECONNRESET/);
+  assert.match(res.rendered.payload.adminErrorDetail, /Estado HTTP: 503/);
+});
+
 test('renderApplicationError does not expose diagnostics to a non-admin user', () => {
   const res = createHtmlResponse();
   const req = { session: { user: { tipo: 'laboratorista' } } };
