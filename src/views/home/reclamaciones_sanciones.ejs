@@ -2,7 +2,7 @@
 <main class="container-fluid app-page-shell app-sanctions-report">
   <section class="app-page-header">
     <h1 class="app-page-title">Reclamaciones de sanciones</h1>
-    <p class="app-page-subtitle"><%= isAdmin || readOnly ? 'Consulta el seguimiento de las reclamaciones.' : 'Revisa las reclamaciones asignadas a tu cuenta y responde una sola vez a cada solicitud.' %></p>
+    <p class="app-page-subtitle"><%= isAdmin || readOnly ? 'Consulta el seguimiento de las reclamaciones.' : 'Revisa las reclamaciones de las UAL bajo tu alcance y responde una sola vez a cada solicitud.' %></p>
   </section>
   <% if (feedback) { %><div class="alert alert-<%= feedback.type %>" role="status"><%= feedback.message %></div><% } %>
   <% if (isAdmin) { %><p>El administrador puede reasignar reclamaciones pendientes a un laboratorista activo. La sanción conserva su creador original.</p><% } %>
@@ -10,7 +10,7 @@
     <div class="card-body">
       <% if (!claims.length) { %>
         <div class="alert alert-info mb-0" role="status">
-          <%= isAdmin || readOnly ? 'No hay reclamaciones para mostrar.' : 'No hay reclamaciones asignadas a las UAL bajo tu responsabilidad.' %>
+          <%= isAdmin || readOnly ? 'No hay reclamaciones para mostrar.' : 'No hay reclamaciones pendientes o respondidas en las UAL bajo tu alcance.' %>
         </div>
       <% } else { %>
       <table class="table table-bordered table-striped js-data-grid app-grid-contained" data-grid-page-length="25" data-grid-scroll-x="false">

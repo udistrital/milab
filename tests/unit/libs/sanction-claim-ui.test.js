@@ -95,9 +95,44 @@ test('empty laboratorista claims inbox is clear and does not show an empty table
       readOnly: false,
     }
   );
-  assert.match(html, /No hay reclamaciones asignadas a las UAL bajo tu responsabilidad/);
+  assert.match(html, /No hay reclamaciones pendientes o respondidas en las UAL bajo tu alcance/);
   assert.match(html, /class="alert alert-info mb-0" role="status"/);
   assert.doesNotMatch(html, /<table class="table/);
+});
+
+test('coordinator can respond to UAL claims but cannot reassign them', async () => {
+  const html = await ejs.renderFile(
+    path.resolve(__dirname, '../../../src/views/home/reclamaciones_sanciones.ejs'),
+    {
+      tipo: 'coordinador',
+      cspNonce: 'test',
+      csrfToken: 'token',
+      feedback: null,
+      claims: [
+        {
+          id: 11,
+          multa_id: 9,
+          estudiante: 'Ana',
+          documento: '123',
+          codigo: '20241001',
+          cat_multa: 'Sanción',
+          laboratorio: 'Laboratorio',
+          fecha_creacion: '2026-10-08T16:00:00Z',
+          responsable: 'Laboratorista',
+          responsable_activo: true,
+          fecha_respuesta: null,
+        },
+      ],
+      laboratoristas: [],
+      isAdmin: false,
+      isCoordinator: true,
+      readOnly: false,
+    }
+  );
+
+  assert.match(html, /Revisa las reclamaciones de las UAL bajo tu alcance/);
+  assert.match(html, /data-claim-action="respond"/);
+  assert.doesNotMatch(html, /data-claim-action="reassign"/);
 });
 
 test('detail renders student claim, final response, decision and responsible names as text', async () => {

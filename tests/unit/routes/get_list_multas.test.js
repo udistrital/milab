@@ -97,6 +97,18 @@ function loadRoute({
       {
         resolveCoordinatorScope:
           resolveScopeImpl || (async () => ({ coordinatorDocument: '900', facultyIds: [10] })),
+        resolveCoordinatorAuthorizationScope: async (...args) => {
+          const scope = await (
+            resolveScopeImpl || (async () => ({ coordinatorDocument: '900', facultyIds: [10] }))
+          )(...args);
+          return { ...scope, ualIds: scope.ualIds || [] };
+        },
+        hasCoordinatorScope: (scope) =>
+          (scope?.ualIds?.length || 0) > 0 || (scope?.facultyIds?.length || 0) > 0,
+        buildMultaScopeFilter: (scope, paramIndex) =>
+          scope.ualIds?.length
+            ? { sql: `u.ual_id = ANY($${paramIndex}::int[])`, value: scope.ualIds }
+            : { sql: `u.facultad_id = ANY($${paramIndex}::int[])`, value: scope.facultyIds },
       },
     ],
     [
@@ -117,7 +129,7 @@ function loadRoute({
     [
       oatiDebtsPath,
       {
-        SGA_MILAB_CONCEPT_CODE: 73,
+        SGA_MILAB_CONCEPT_CODE: 4,
         sgaDebtService,
       },
     ],
@@ -295,6 +307,127 @@ test('sanction edit validates the sanction date against today in Bogota', () => 
   }
 });
 
+test('sanction edit updates the linked SGA debt period before saving the new date', async () => {
+  const updates = [];
+  const queries = [];
+  const obs = serializeSanctionObservation('Observación original', {
+    periodo: 1,
+    deudaId: '84721',
+    estado: '2',
+  });
+  const loaded = loadRoute({
+    clientQueryImpl: async (sql, params) => {
+      queries.push({ sql, params });
+      if (sql.includes('SELECT m.con_estado_multa')) {
+        return {
+          rows: [
+            {
+              con_estado_multa: 'ACTIVA',
+              cat_multa: 'Equipos',
+              obs_multa: obs,
+              ual_id: 21,
+              facultad_id: 10,
+              fecha_multa_formateada: '2026-06-30',
+              codigo_sancionado: '2024100001',
+            },
+          ],
+        };
+      }
+      if (sql.includes('UPDATE multa')) return { rows: [], rowCount: 1 };
+      return { rows: [] };
+    },
+    sgaDebtServiceImpl: {
+      async updateStudentDebtPeriod(args) {
+        updates.push(args);
+      },
+    },
+  });
+
+  try {
+    const response = await request(buildApp(loaded.route, { tipo: 'admin', documento: '123' }))
+      .post('/editar')
+      .type('form')
+      .send({
+        multa_id: '9',
+        cat_multa: 'Equipos',
+        tipo_sancion: 'Amonestación verbal o escrita',
+        fecha_multa: '2026-07-01',
+      });
+
+    assert.equal(response.status, 302);
+    assert.deepEqual(updates, [
+      {
+        deudaId: '84721',
+        codigo: '2024100001',
+        fechaSancion: '2026-07-01',
+        periodo: 3,
+        estado: '2',
+      },
+    ]);
+    const update = queries.find(({ sql }) => sql.includes('UPDATE multa'));
+    assert.equal(update.params[2], '2026-07-01');
+    assert.match(update.params[3], /;periodo=3;id=84721;estado=2\]\]$/);
+    assert.match(update.sql, /fecha_multa IS NOT DISTINCT FROM \$7::date/);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('sanction edit does not save locally when SGA rejects the linked period update', async () => {
+  const queries = [];
+  const obs = serializeSanctionObservation('Observación original', {
+    periodo: 1,
+    deudaId: '84721',
+    estado: '1',
+  });
+  const loaded = loadRoute({
+    clientQueryImpl: async (sql) => {
+      queries.push(sql);
+      if (sql.includes('SELECT m.con_estado_multa')) {
+        return {
+          rows: [
+            {
+              con_estado_multa: 'ACTIVA',
+              cat_multa: 'Equipos',
+              obs_multa: obs,
+              ual_id: 21,
+              facultad_id: 10,
+              fecha_multa_formateada: '2026-06-30',
+              codigo_sancionado: '2024100001',
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    },
+    sgaDebtServiceImpl: {
+      async updateStudentDebtPeriod() {
+        throw new Error('SGA unavailable');
+      },
+    },
+  });
+
+  try {
+    const response = await request(buildApp(loaded.route, { tipo: 'admin', documento: '123' }))
+      .post('/editar')
+      .type('form')
+      .send({
+        multa_id: '9',
+        cat_multa: 'Equipos',
+        tipo_sancion: 'Amonestación verbal o escrita',
+        fecha_multa: '2026-07-01',
+      });
+
+    assert.equal(response.body.view, 'home/message_error');
+    assert.equal(
+      queries.some((sql) => sql.includes('UPDATE multa')),
+      false
+    );
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('sanction edit rejects a future date without updating the sanction', async () => {
   const calls = [];
   const loaded = loadRoute({
@@ -322,6 +455,20 @@ test('sanction edit rejects a future date without updating the sanction', async 
     assert.equal(response.body.view, 'home/message_error');
     assert.equal(response.body.locals.message, 'La fecha de la sanción no puede ser futura.');
     assert.ok(!calls.some((call) => call.sql.includes('UPDATE multa')));
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('date-derived SGA periods use 1 for January to June and 3 for July to December', () => {
+  const loaded = loadRoute();
+  try {
+    const { getSgaPeriodFromSanctionDate } = loaded.route.listingHelpers;
+    assert.equal(getSgaPeriodFromSanctionDate('2026-01-01'), 1);
+    assert.equal(getSgaPeriodFromSanctionDate('2026-06-30'), 1);
+    assert.equal(getSgaPeriodFromSanctionDate('2026-07-01'), 3);
+    assert.equal(getSgaPeriodFromSanctionDate('2026-12-31'), 3);
+    assert.throws(() => getSgaPeriodFromSanctionDate('2026-13-01'), /fecha válida/);
   } finally {
     loaded.restore();
   }
@@ -547,6 +694,42 @@ test('get_list_multas lets laboratoristas defer active sanctions without faculty
   }
 });
 
+test('get_list_multas exposes defer and receipt-block actions to UAL coordinators', async () => {
+  const loaded = loadRoute({
+    resolveScopeImpl: async () => ({ coordinatorDocument: '900', facultyIds: [], ualIds: [11] }),
+    clientQueryImpl: async (sql) => {
+      if (sql.includes('m.id,')) {
+        return {
+          rows: [
+            {
+              id: 21,
+              ual_id: 11,
+              facultad_id: 10,
+              tipo_sancionado: 'estudiante',
+              con_estado_multa: 'ACTIVA',
+              obs_multa: null,
+            },
+          ],
+        };
+      }
+
+      return { rows: [] };
+    },
+  });
+
+  try {
+    const app = buildApp(loaded.route, { tipo: 'coordinador', documento: 'coord-user' });
+    const response = await request(app).get('/');
+    const [row] = response.body.locals.sancionesEstudiantes;
+
+    assert.equal(response.status, 200);
+    assert.equal(row.canAplazar, true);
+    assert.equal(row.canBloquearRecibo, true);
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('get_list_multas denies coordinador without faculty scope', async () => {
   const loaded = loadRoute({
     resolveScopeImpl: async () => ({ coordinatorDocument: '900', facultyIds: [] }),
@@ -558,7 +741,7 @@ test('get_list_multas denies coordinador without faculty scope', async () => {
 
     assert.equal(response.status, 200);
     assert.equal(response.body.view, 'home/message_error');
-    assert.match(response.body.locals.message2, /no tiene facultades asociadas/i);
+    assert.match(response.body.locals.message2, /no tiene uals.*facultades asociadas/i);
   } finally {
     loaded.restore();
   }
@@ -1136,11 +1319,12 @@ test('blocking reactivates the linked SGA debt in state 1 without adding databas
         deudaId: '84721',
         codigo: '2024100001',
         fechaSancion: '2026-09-01',
-        periodo: 2,
+        periodo: 3,
         estado: '1',
         fechaPago: undefined,
       },
     ]);
+    assert.match(savedObservation, /;periodo=3;id=84721;estado=1\]\]$/);
     assert.match(savedObservation, /;id=84721;estado=1\]\]$/);
     assert.equal(savedObservation.startsWith('Observación original\n'), true);
     assert.match(multaQuery.sql, /to_jsonb\(m\)->>'sga_deuda_id'/);
@@ -1198,7 +1382,7 @@ test('blocking creates one SGA debt and stores its returned ID beside the origin
       nombre: 'Otra estudiante',
       observacion: 'Observación original',
       fecha: '2026-07-03',
-      periodo: 1,
+      periodo: 3,
     });
     const reservation = loaded.captured.queries.filter(({ sql }) => sql.includes('UPDATE multa'))[0]
       .params[0];
@@ -1211,55 +1395,12 @@ test('blocking creates one SGA debt and stores its returned ID beside the origin
   }
 });
 
-test('blocking requires a valid period when the sanction has no stored period', async () => {
-  for (const body of [undefined, { periodo: 4 }]) {
-    let registrationCalls = 0;
-    const sanction = {
-      id: 47,
-      obs_multa: 'Observación original',
-      fecha_multa: '2026-07-07',
-      fecha_multa_formateada: '2026-07-07',
-      codigo_sancionado: '2024100007',
-      documento_sancionado: '98769',
-      nombre_sancionado: 'Estudiante de prueba',
-      tipo_sancionado: 'estudiante',
-      con_estado_multa: 'ACTIVA',
-    };
-    const loaded = loadReceiptStateRoute({
-      sanction,
-      sgaDebtServiceImpl: {
-        buildDebtRegistrationPayload: () => ({}),
-        async registerStudentDebt() {
-          registrationCalls += 1;
-          return '556677';
-        },
-      },
-    });
-
-    try {
-      let action = request(buildApp(loaded.route, { tipo: 'admin', documento: '900' })).post(
-        '/47/bloquear-recibo'
-      );
-      if (body) action = action.send(body);
-      const response = await action;
-
-      assert.equal(response.status, 422);
-      assert.equal(response.body.code, 'RECEIPT_PERIOD_REQUIRED');
-      assert.equal(registrationCalls, 0);
-      assert.equal(loaded.captured.updateCount, 0);
-      assert.equal(response.body.adminTrace.at(-1).status, 'needs_input');
-    } finally {
-      loaded.restore();
-    }
-  }
-});
-
-test('blocking saves the selected period for a legacy sanction without metadata', async () => {
+test('blocking derives period 1 from a legacy sanction date and ignores period overrides', async () => {
   const sanction = {
     id: 48,
     obs_multa: 'Observación original',
-    fecha_multa: '2026-07-08',
-    fecha_multa_formateada: '2026-07-08',
+    fecha_multa: '2026-06-30',
+    fecha_multa_formateada: '2026-06-30',
     codigo_sancionado: '2024100008',
     documento_sancionado: '98770',
     nombre_sancionado: 'Estudiante de prueba',
@@ -1291,8 +1432,8 @@ test('blocking saves the selected period for a legacy sanction without metadata'
       .at(-1).params[0];
 
     assert.equal(response.status, 200);
-    assert.equal(registration.periodo, 3);
-    assert.match(savedObservation, /periodo=3/);
+    assert.equal(registration.periodo, 1);
+    assert.match(savedObservation, /periodo=1/);
     assert.match(savedObservation, /;id=556678;estado=1\]\]$/);
     assert.equal(savedObservation.startsWith('Observación original\n'), true);
   } finally {
@@ -1300,7 +1441,7 @@ test('blocking saves the selected period for a legacy sanction without metadata'
   }
 });
 
-test('bulk blocking accepts and stores periods for legacy sanctions', async () => {
+test('bulk blocking derives period 3 from each legacy sanction date', async () => {
   const sanction = {
     id: 49,
     obs_multa: 'Observación original',
@@ -1338,8 +1479,8 @@ test('bulk blocking accepts and stores periods for legacy sanctions', async () =
 
     assert.equal(response.status, 200);
     assert.equal(response.body.applied, 1);
-    assert.equal(registration.periodo, 2);
-    assert.match(savedObservation, /periodo=2/);
+    assert.equal(registration.periodo, 3);
+    assert.match(savedObservation, /periodo=3/);
     assert.match(savedObservation, /;id=556679;estado=1\]\]$/);
   } finally {
     loaded.restore();
@@ -1492,7 +1633,7 @@ test('admin receipt diagnostics show the complete OATI request while hiding it f
     body: {
       _postdeudores: {
         DEU_EST_COD: 2024100009,
-        DEU_CPTO_COD: 73,
+        DEU_CPTO_COD: 4,
         DEU_MATERIAL: 'Dato de prueba',
       },
     },
@@ -1566,7 +1707,7 @@ test('admin reconciliation links a uniquely matching debt and clears pending', a
           {
             DEU_ID: '84721',
             DEU_EST_COD: '2024100006',
-            DEU_CPTO_COD: '73',
+            DEU_CPTO_COD: '4',
             DEU_ANO: '2026',
             DEU_PER: '2',
             DEU_FECHA: '2026-09-28T00:00:00.000+00:00',

@@ -29,7 +29,15 @@ function loadNavigationModule({ menuImpl, scopeImpl, queryImpl } = {}) {
       facultyScopePath,
       {
         resolveCoordinatorScope:
-          scopeImpl || (async () => ({ coordinatorDocument: null, facultyIds: [] })),
+          scopeImpl || (async () => ({ coordinatorDocument: null, facultyIds: [], ualIds: [] })),
+        resolveCoordinatorAuthorizationScope:
+          scopeImpl || (async () => ({ coordinatorDocument: null, facultyIds: [], ualIds: [] })),
+        hasCoordinatorScope: (scope) =>
+          (scope?.ualIds?.length || 0) > 0 || (scope?.facultyIds?.length || 0) > 0,
+        buildMultaScopeFilter: (scope, paramIndex) =>
+          scope.ualIds?.length
+            ? { sql: `u.ual_id = ANY($${paramIndex}::int[])`, value: scope.ualIds }
+            : { sql: `u.facultad_id = ANY($${paramIndex}::int[])`, value: scope.facultyIds },
       },
     ],
     [
@@ -85,7 +93,7 @@ test('navigationMiddleware builds dynamic menu by role when DB menu is available
       secondaryGroups: [],
       accountLinks: [{ label: 'Perfil', href: '/custom/profile', icon: 'bi-person' }],
     }),
-    scopeImpl: async () => ({ coordinatorDocument: null, facultyIds: [] }),
+    scopeImpl: async () => ({ coordinatorDocument: '900', facultyIds: [10], ualIds: [] }),
   });
 
   try {
@@ -117,6 +125,44 @@ test('navigationMiddleware builds dynamic menu by role when DB menu is available
       false
     );
     assert.equal(res.locals.pendingSanctionsCount, undefined);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('coordinator navigation includes scoped reclamations and a pending-count notification', async () => {
+  const queryCalls = [];
+  const loaded = loadNavigationModule({
+    menuImpl: async () => ({
+      primaryLinks: [{ label: 'Monitoreo', href: '/milab/api/dashboard', icon: 'bi-activity' }],
+      secondaryGroups: [],
+      accountLinks: [],
+    }),
+    scopeImpl: async () => ({ coordinatorDocument: '900', facultyIds: [], ualIds: [44] }),
+    queryImpl: async (sql, params) => {
+      queryCalls.push({ sql, params });
+      return { rows: [{ total: sql.includes('FROM reclamacion_sancion') ? 3 : 0 }] };
+    },
+  });
+
+  try {
+    const req = {
+      path: '/milab/api/dashboard',
+      session: { user: { tipo: 'coordinador', documento: 'coord-user' } },
+    };
+    const res = { locals: {} };
+
+    await loaded.navigationMiddleware(req, res, () => {});
+
+    assert.ok(
+      res.locals.appNavigation.primaryLinks.some(
+        (link) => link.href === '/milab/api/sanciones/reclamaciones'
+      )
+    );
+    assert.equal(res.locals.claimNotifications.count, 3);
+    const claimQuery = queryCalls.find((call) => call.sql.includes('FROM reclamacion_sancion'));
+    assert.deepEqual(claimQuery.params, [[44]]);
+    assert.match(claimQuery.sql, /u\.ual_id = ANY\(\$1::int\[\]\)/);
   } finally {
     loaded.restore();
   }

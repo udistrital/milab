@@ -4,10 +4,13 @@
     <span><small>Documento</small><strong><%= sanction.documento_sancionado || 'Sin documento' %></strong></span>
   </div>
 </td>
-<td>
+<td class="app-sanction-student-cell">
   <strong class="app-sanction-person"><%= String(sanction.nombre_sancionado || '').trim() || 'Nombre no registrado' %></strong>
 </td>
-<td>
+<td class="app-sanction-date-cell" data-order="<%= sanction.fecha_multa_formateada || '' %>">
+  <time datetime="<%= sanction.fecha_multa_formateada || '' %>"><%= sanction.fecha_multa_formateada || 'Sin fecha' %></time>
+</td>
+<td class="app-sanction-lab-cell">
   <strong class="app-sanction-lab"><%= sanction.ual || 'Laboratorio no registrado' %></strong>
   <%- include('./sanction-location', { sanction }) %>
   <span class="app-sanction-meta">Sanción #<%= sanction.id %></span>

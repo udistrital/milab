@@ -458,6 +458,47 @@ test('aprobacion_multa aplazar from listado redirects to sanctions list', async 
   }
 });
 
+test('aprobacion_multa allows admins to defer sanctions outside a coordinator scope', async () => {
+  const calls = [];
+  const loaded = loadRoute({
+    scopeImpl: async () => {
+      throw new Error('admin defer must not require coordinator scope');
+    },
+    queryImpl: async (sql, params) => {
+      calls.push({ sql, params });
+      if (sql.includes("SET con_estado_multa = 'APLAZADA'")) {
+        return { rowCount: 1, rows: [] };
+      }
+
+      if (sql.includes('SELECT u.documento FROM multa')) {
+        return { rows: [{ documento: '20241001' }] };
+      }
+
+      return { rows: [], rowCount: 1 };
+    },
+  });
+
+  try {
+    const app = buildApp(loaded.route, { tipo: 'admin', documento: 'admin-user' });
+    const response = await request(app).post('/aplazar').type('form').send({
+      multa_id: '33',
+      source: 'listado',
+    });
+
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.location, '/milab/api/get_list_multas?success=aplazada');
+    const updateCall = calls.find((call) => call.sql.includes("SET con_estado_multa = 'APLAZADA'"));
+    assert.ok(updateCall);
+    assert.match(updateCall.sql, /AND \$2::boolean/);
+    assert.deepEqual(updateCall.params, [33, true, null]);
+    assert.ok(
+      calls.some((call) => call.sql.includes('INSERT INTO log') && call.params[1] === 'admin-user')
+    );
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('aprobacion_multa inactivates an associated ABONADA SGA debt before deferring the fine', async () => {
   const originalObservation = serializeSanctionObservation('Abono SGA', {
     periodo: 2,

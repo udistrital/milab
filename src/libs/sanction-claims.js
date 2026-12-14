@@ -1,8 +1,17 @@
 const { normalizeLogDocument } = require('./account-email');
-const { getUserRoles } = require('../routes/middlewares/auth');
+const { getUserRoles, normalizeRoleListForMatch } = require('../routes/middlewares/auth');
+const {
+  resolveCoordinatorAuthorizationScope,
+  hasCoordinatorScope,
+  buildMultaScopeFilter,
+} = require('./faculty-scope');
 
 function hasClaimRole(user, role) {
-  return getUserRoles(user).some((value) => String(value).trim().toLowerCase() === role);
+  return normalizeRoleListForMatch(getUserRoles(user)).includes(role);
+}
+
+function getActiveClaimRoles(user) {
+  return normalizeRoleListForMatch(user?.tipo ? [user.tipo] : getUserRoles(user));
 }
 
 function claimError(status, message) {
@@ -60,7 +69,7 @@ async function resolveClaimStudentForRead(client, user, impersonationAdminUser) 
 
 async function resolveClaimLaboratorista(client, user) {
   if (!hasClaimRole(user, 'laboratorista') || user?.__impersonating) {
-    throw claimError(403, 'Solo el laboratorista responsable puede responder esta reclamación.');
+    throw claimError(403, 'Solo un laboratorista activo puede responder esta reclamación.');
   }
   const result = await client.query(
     `SELECT documento FROM laboratorista
@@ -72,12 +81,12 @@ async function resolveClaimLaboratorista(client, user) {
   return result.rows[0].documento;
 }
 
-async function writeClaimAudit(client, user, action, claimId) {
+async function writeClaimAudit(client, user, action, claimId, actorDocument) {
   await client.query(
     'INSERT INTO log (nombre, documento, accion, persona) VALUES ($1, $2, $3, $4)',
     [
       user.tipo,
-      normalizeLogDocument(user.documento_real || user.documento),
+      normalizeLogDocument(actorDocument || user.documento_real || user.documento),
       action,
       `Reclamación #${claimId}`,
     ]
@@ -115,30 +124,75 @@ async function respondToSanctionClaim(client, user, claimId, text, decision) {
   if (!['PROCEDE', 'NO_PROCEDE'].includes(decision)) {
     throw claimError(400, 'Indica si procede o no procede la reclamación.');
   }
-  const documento = await resolveClaimLaboratorista(client, user);
-  const result = await client.query(
-    `UPDATE reclamacion_sancion r
-     SET respuesta = $1, decision = $2, fecha_respuesta = CURRENT_TIMESTAMP,
-         respondido_por_id = $3
-     FROM multa m
-     WHERE m.id = r.multa_id
-       AND r.id = $4
-       AND r.responsable_documento_id = $3
-       AND r.fecha_respuesta IS NULL
-       AND EXISTS (
-         SELECT 1
-         FROM laboratorista_ual lu
-         WHERE lu.laboratorista_documento_id = $3
-           AND lu.ual_id = m.ual_id
-           AND lu.activo = TRUE
-       )
-     RETURNING r.id`,
-    [respuesta, decision, documento, validateClaimId(claimId)]
-  );
-  if (!result.rows.length) {
-    throw claimError(409, 'La reclamación ya fue respondida o no está asignada a tu cuenta.');
+  if (user?.__impersonating) {
+    throw claimError(403, 'No puedes responder reclamaciones durante una suplantación.');
   }
-  await writeClaimAudit(client, user, 'Responder reclamación de sanción', result.rows[0].id);
+
+  const activeRoles = getActiveClaimRoles(user);
+  let result;
+  let actorDocument;
+  if (activeRoles.includes('laboratorista')) {
+    const documento = await resolveClaimLaboratorista(client, user);
+    actorDocument = documento;
+    result = await client.query(
+      `UPDATE reclamacion_sancion r
+       SET respuesta = $1, decision = $2, fecha_respuesta = CURRENT_TIMESTAMP,
+           respondido_por_id = $3
+       FROM multa m
+       WHERE m.id = r.multa_id
+         AND r.id = $4
+         AND r.fecha_respuesta IS NULL
+         AND EXISTS (
+           SELECT 1
+           FROM laboratorista_ual lu
+           WHERE lu.laboratorista_documento_id = $3
+             AND lu.ual_id = m.ual_id
+             AND lu.activo = TRUE
+         )
+       RETURNING r.id`,
+      [respuesta, decision, documento, validateClaimId(claimId)]
+    );
+  } else if (activeRoles.includes('coordinador')) {
+    const scope = await resolveCoordinatorAuthorizationScope(
+      client,
+      String(user.documento_real || user.documento || '')
+    );
+    if (!scope.coordinatorDocument || !hasCoordinatorScope(scope)) {
+      throw claimError(
+        403,
+        'La cuenta de coordinador no tiene UALs, dependencias ni facultades asociadas.'
+      );
+    }
+
+    actorDocument = scope.coordinatorDocument;
+    const scopeFilter = buildMultaScopeFilter(scope, 4);
+    result = await client.query(
+      `UPDATE reclamacion_sancion r
+       SET respuesta = $1, decision = $2, fecha_respuesta = CURRENT_TIMESTAMP,
+           respondido_por_id = r.responsable_documento_id
+       FROM multa m
+       JOIN ual u ON u.ual_id = m.ual_id
+       WHERE m.id = r.multa_id
+         AND r.id = $3
+         AND r.fecha_respuesta IS NULL
+         AND ${scopeFilter.sql}
+       RETURNING r.id`,
+      [respuesta, decision, validateClaimId(claimId), scopeFilter.value]
+    );
+  } else {
+    throw claimError(403, 'Solo un laboratorista o coordinador puede responder reclamaciones.');
+  }
+
+  if (!result.rows.length) {
+    throw claimError(409, 'La reclamación ya fue respondida o está fuera de tus UALs.');
+  }
+  await writeClaimAudit(
+    client,
+    user,
+    'Responder reclamación de sanción',
+    result.rows[0].id,
+    actorDocument
+  );
   return result.rows[0].id;
 }
 
@@ -171,13 +225,42 @@ async function reassignSanctionClaim(client, user, claimId, document) {
 async function fetchSanctionClaimHistory(client, multaId) {
   const result = await client.query(
     `SELECT r.id, r.texto, r.fecha_creacion, r.respuesta, r.decision, r.fecha_respuesta,
-            responsable.nombre AS responsable, respondiente.nombre AS respondido_por,
+            responsable.nombre AS responsable,
+            COALESCE(respondiente.nombre, respondiente_coordinador.nombre) AS respondido_por,
             estudiante.nombre AS estudiante
      FROM reclamacion_sancion r
      JOIN multa m ON m.id = r.multa_id
      JOIN usuario estudiante ON estudiante.id = m.usuario_sancionado_id
      JOIN laboratorista responsable ON responsable.documento = r.responsable_documento_id
-     LEFT JOIN laboratorista respondiente ON respondiente.documento = r.respondido_por_id
+     LEFT JOIN LATERAL (
+       SELECT l.documento
+       FROM log l
+       WHERE l.accion = 'Responder reclamación de sanción'
+         AND l.persona = 'Reclamación #' || r.id::text
+         AND l.documento IS NOT NULL
+       ORDER BY l.fecha_creacion DESC, l.id DESC
+       LIMIT 1
+     ) respuesta_log ON TRUE
+     LEFT JOIN laboratorista respondiente ON
+       (respuesta_log.documento IS NULL AND respondiente.documento = r.respondido_por_id)
+       OR (
+         respuesta_log.documento IS NOT NULL
+         AND CASE
+           WHEN respondiente.documento ~ '^[0-9]+$' THEN respondiente.documento::numeric
+         END = respuesta_log.documento
+       )
+     LEFT JOIN coordinador respondiente_coordinador
+       ON (
+         respuesta_log.documento IS NULL
+         AND respondiente_coordinador.documento = r.respondido_por_id
+       )
+       OR (
+         respuesta_log.documento IS NOT NULL
+         AND CASE
+           WHEN respondiente_coordinador.documento ~ '^[0-9]+$'
+             THEN respondiente_coordinador.documento::numeric
+         END = respuesta_log.documento
+       )
      WHERE r.multa_id = $1`,
     [multaId]
   );

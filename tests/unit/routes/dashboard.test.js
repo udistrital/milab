@@ -1152,7 +1152,7 @@ test('dashboard paz y salvo cards link each role to its own workflow', () => {
 
     const coordCards = buildPazYSalvoCards('coordinador', indicators);
     assert.equal(find(coordCards, 'Sanciones pendientes').href, '/milab/api/get_list_multas');
-    assert.equal(find(coordCards, 'Reclamaciones').href, null);
+    assert.equal(find(coordCards, 'Reclamaciones').href, '/milab/api/sanciones/reclamaciones');
 
     const labCards = buildPazYSalvoCards('laboratorista', indicators);
     assert.equal(find(labCards, 'Reclamaciones').href, '/milab/api/sanciones/reclamaciones');
@@ -1242,8 +1242,8 @@ test('dashboard paz y salvo indicators respect the scope of each role', async ()
       assert.match(call.sql, /m\.ual_id = ANY\(\$1::int\[\]\)/);
       assert.deepEqual(call.params[0], [7]);
     });
-    assert.match(lab.claimCall.sql, /r\.responsable_documento_id = \$1/);
-    assert.deepEqual(lab.claimCall.params, ['555']);
+    assert.match(lab.claimCall.sql, /m\.ual_id = ANY\(\$1::int\[\]\)/);
+    assert.deepEqual(lab.claimCall.params, [[7]]);
     assert.deepEqual(
       lab.result.rankingGroups.map((group) => group.title),
       ['UAL']

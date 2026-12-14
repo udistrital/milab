@@ -7,7 +7,7 @@
   <% } else { %>
 
 
-        <main class="container-fluid app-page-shell app-sanctions-report">
+        <main id="sanctions-top" class="container-fluid app-page-shell app-sanctions-report">
             <section class="app-page-header">
                 <div class="sanction-page-title-row">
                     <%- include('../partials/sanction-flow-help') %>
@@ -198,6 +198,7 @@
                                                 <tr>
                                                     <th>Identificación</th>
                                                     <th>Estudiante</th>
+                                                    <th class="app-sanction-date-column">Fecha de sanción</th>
                                                     <th>Laboratorio</th>
                                                     <th class="app-sanction-info-column">Información de sanción</th>
                                                     <% if (sgaReceiptBlockEnabled) { %>
@@ -233,6 +234,7 @@
                                                 <tr>
                                                     <th>Identificación</th>
                                                     <th>Docente</th>
+                                                    <th class="app-sanction-date-column">Fecha de sanción</th>
                                                     <th>Laboratorio</th>
                                                     <th class="app-sanction-info-column">Información de sanción</th>
                                                     <th data-grid-filter="false" data-grid-orderable="false">Acciones</th>
@@ -257,6 +259,17 @@
                 </div>
         </section>
     </main>
+
+    <button
+        type="button"
+        class="app-sanctions-scroll-top"
+        data-sanctions-scroll-top
+        aria-label="Volver al inicio del listado de sanciones"
+        title="Volver al inicio"
+        hidden
+    >
+        <i class="bi bi-arrow-up" aria-hidden="true"></i>
+    </button>
 
     <%- include('../partials/sanction-detail-modal', {
         returnSource: 'listado',
@@ -343,65 +356,28 @@
         })();
     </script>
 
-  <% if (sgaReceiptBlockEnabled && sgaConfigured) { %>
-    <dialog class="app-sga-block-period" data-sga-block-period-dialog aria-labelledby="sgaBlockPeriodTitle">
-      <div class="app-sga-period-panel">
-        <header class="app-sga-period-header">
-          <span class="app-sga-period-icon" aria-hidden="true">
-            <i class="bi bi-calendar3"></i>
-          </span>
-          <div class="app-sga-period-heading">
-            <p class="app-sga-period-eyebrow">Bloqueo de recibo</p>
-            <h2 id="sgaBlockPeriodTitle">Período académico</h2>
-            <p data-sga-block-period-context aria-live="polite"></p>
-          </div>
-        </header>
-        <div class="app-sga-period-body">
-          <fieldset class="app-sga-period-options">
-            <legend>Selecciona el período de la sanción</legend>
-            <label class="app-sga-period-choice">
-              <input type="radio" name="sgaBlockPeriod" value="1" data-sga-block-period-option>
-              <span class="app-sga-period-number">1</span>
-              <span class="app-sga-period-copy">
-                <strong>Primer período</strong>
-                <small>Período académico 1</small>
-              </span>
-              <i class="bi bi-check-circle-fill app-sga-period-check" aria-hidden="true"></i>
-            </label>
-            <label class="app-sga-period-choice">
-              <input type="radio" name="sgaBlockPeriod" value="2" data-sga-block-period-option>
-              <span class="app-sga-period-number">2</span>
-              <span class="app-sga-period-copy">
-                <strong>Intersemestral</strong>
-                <small>Período académico 2</small>
-              </span>
-              <i class="bi bi-check-circle-fill app-sga-period-check" aria-hidden="true"></i>
-            </label>
-            <label class="app-sga-period-choice">
-              <input type="radio" name="sgaBlockPeriod" value="3" data-sga-block-period-option>
-              <span class="app-sga-period-number">3</span>
-              <span class="app-sga-period-copy">
-                <strong>Segundo período</strong>
-                <small>Período académico 3</small>
-              </span>
-              <i class="bi bi-check-circle-fill app-sga-period-check" aria-hidden="true"></i>
-            </label>
-          </fieldset>
-          <p class="app-sga-period-note">
-            <i class="bi bi-info-circle" aria-hidden="true"></i>
-            Se enviará a SGA como <strong>DEU_PER</strong> y quedará guardado en la sanción.
-          </p>
-          <p class="app-sga-period-error" data-sga-block-period-error role="alert" hidden></p>
-        </div>
-        <footer class="app-sga-period-footer">
-          <button type="button" class="btn btn-outline-secondary" data-sga-block-period-cancel>Cancelar</button>
-          <button type="button" class="btn btn-primary" data-sga-block-period-confirm>
-            Continuar <i class="bi bi-arrow-right ms-1" aria-hidden="true"></i>
-          </button>
-        </footer>
-      </div>
-    </dialog>
-  <% } %>
+    <script nonce="<%= cspNonce %>">
+        (function () {
+            const scrollTopButton = document.querySelector('[data-sanctions-scroll-top]');
+            if (scrollTopButton) {
+                const updateScrollTopButton = function () {
+                    scrollTopButton.hidden = window.scrollY < 400;
+                };
+                window.addEventListener('scroll', updateScrollTopButton, { passive: true });
+                updateScrollTopButton();
+                scrollTopButton.addEventListener('click', function () {
+                    const target = document.getElementById('sanctions-top');
+                    if (!target) return;
+                    target.scrollIntoView({
+                        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+                            ? 'auto'
+                            : 'smooth',
+                        block: 'start',
+                    });
+                });
+            }
+        })();
+    </script>
 
   <% if (sgaReceiptBlockEnabled && locals.adminReceiptDebug === true) { %>
     <dialog class="app-sga-block-debug" data-sga-block-debug aria-labelledby="sgaBlockDebugTitle">

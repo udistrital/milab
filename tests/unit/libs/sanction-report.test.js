@@ -45,6 +45,10 @@ test('sanction report renders identity, name, laboratory, date, state and existi
   assert.match(html, /<th>Estudiante<\/th>/);
   assert.match(html, /<th>Docente<\/th>/);
   assert.equal((html.match(/<th>Identificación<\/th>/g) || []).length, 2);
+  assert.equal(
+    (html.match(/<th class="app-sanction-date-column">Fecha de sanción<\/th>/g) || []).length,
+    2
+  );
   assert.equal((html.match(/<th>Laboratorio<\/th>/g) || []).length, 2);
   assert.equal(
     (html.match(/<th class="app-sanction-info-column">Información de sanción<\/th>/g) || []).length,
@@ -53,6 +57,9 @@ test('sanction report renders identity, name, laboratory, date, state and existi
   assert.doesNotMatch(html, /<th>(?:ID|Documento|Código|Fecha|Estado)<\/th>/);
   assert.match(html, /Ana &lt;Prueba&gt;/);
   assert.match(html, /Química &amp; Materiales/);
+  assert.match(html, /app-sanction-date-cell/);
+  assert.ok(html.indexOf('app-sanction-date-cell') < html.indexOf('app-sanction-info-cell'));
+  assert.match(html, /datetime="2026-10-08">2026-10-08/);
   assert.match(html, /data-order="2026-10-08"/);
   assert.match(html, /data-sancion-id="42"/);
   assert.match(html, /data-sancion-action="edit"/);
@@ -108,7 +115,7 @@ test('receipt blocking controls are hidden or restored together with the feature
   assert.match(enabledHtml, /app-sga-block-debug/);
 });
 
-test('sanction report cells show explicit missing identity and laboratory values', async () => {
+test('sanction report cells show explicit missing identity, date and laboratory values', async () => {
   const html = await ejs.renderFile(cellsPath, {
     sanction: { id: 1, con_estado_multa: 'ACTIVA' },
   });
@@ -116,11 +123,12 @@ test('sanction report cells show explicit missing identity and laboratory values
   assert.match(html, /Sin documento/);
   assert.match(html, /Nombre no registrado/);
   assert.match(html, /Laboratorio no registrado/);
-  assert.equal((html.match(/<td(?:\s|>)/g) || []).length, 3);
-  assert.doesNotMatch(html, /Sin fecha|app-sanction-state/);
+  assert.equal((html.match(/<td(?:\s|>)/g) || []).length, 4);
+  assert.match(html, /Sin fecha/);
+  assert.doesNotMatch(html, /app-sanction-state/);
 });
 
-test('sanction info cell shows category, type, date, laboratorista and state with explicit fallbacks', async () => {
+test('sanction info cell shows category, type, laboratorista and state with explicit fallbacks', async () => {
   for (const [state, style] of [
     ['ACTIVA', 'danger'],
     ['APLAZADA', 'secondary'],
@@ -137,26 +145,25 @@ test('sanction info cell shows category, type, date, laboratorista and state wit
       },
       displaySanctionObservation: stripSanctionObservationMetadata,
     });
-    assert.match(html, /<td class="app-sanction-info-cell" data-order="2026-10-08">/);
+    assert.match(html, /<td class="app-sanction-info-cell">/);
     assert.match(html, /Entrega tardía/);
     assert.match(html, /Por definir/);
     assert.match(html, /No registrado/);
-    assert.match(html, /<time datetime="2026-10-08">2026-10-08<\/time>/);
+    assert.doesNotMatch(html, /<time/);
     assert.ok(html.includes(`text-bg-${style}`));
     assert.ok(html.includes(state));
     assert.equal((html.match(/<td(?:\s|>)/g) || []).length, 1);
   }
 });
 
-test('sanction info cell shows explicit missing date and state', async () => {
+test('sanction info cell shows an explicit missing state', async () => {
   const html = await ejs.renderFile(infoCellPath, {
     sanction: { id: 1 },
     displaySanctionObservation: stripSanctionObservationMetadata,
   });
-  assert.match(html, /Sin fecha/);
   assert.match(html, /Sin estado/);
   assert.match(html, /text-bg-secondary/);
-  assert.match(html, /data-order=""/);
+  assert.doesNotMatch(html, /Sin fecha/);
 });
 
 test('sanction info cell exposes the sanitized observation in an accessible tooltip', async () => {

@@ -1072,13 +1072,7 @@ async function fetchClaimPazYSalvoSummary(client, role, scope) {
   );
   if (!hasClaims) return null;
 
-  const { condition, params } =
-    role === 'laboratorista'
-      ? {
-          condition: 'r.responsable_documento_id = $1',
-          params: [scope.laboratoristaDocument || ''],
-        }
-      : buildSanctionScopeFilter(role, scope);
+  const { condition, params } = buildSanctionScopeFilter(role, scope);
 
   const result = await client.query(
     `SELECT
@@ -1585,8 +1579,9 @@ async function safeIndicator(label, loader) {
 function buildPazYSalvoCards(role, indicators) {
   const { sanciones, reclamaciones, certificados } = indicators;
   const multasUrl = '/milab/api/get_list_multas';
-  const claimsHref =
-    role === 'admin' || role === 'laboratorista' ? '/milab/api/sanciones/reclamaciones' : null;
+  const claimsHref = ['admin', 'laboratorista', 'coordinador'].includes(role)
+    ? '/milab/api/sanciones/reclamaciones'
+    : null;
   const cards = [];
 
   cards.push({

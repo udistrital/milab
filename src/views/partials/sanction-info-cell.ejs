@@ -8,10 +8,9 @@
     SALDADA: 'success',
   };
   const stateStyle = stateStyles[state.toUpperCase()] || 'secondary';
-  const fecha = sanction.fecha_multa_formateada || '';
   const observation = (displaySanctionObservation(sanction.obs_multa) || 'Sin observaciones').trim();
 %>
-<td class="app-sanction-info-cell" data-order="<%= fecha %>">
+<td class="app-sanction-info-cell">
   <dl class="app-sanction-info-list">
     <div>
       <dt>Categoría</dt>
@@ -20,10 +19,6 @@
     <div>
       <dt>Tipo</dt>
       <dd><%= sanction.tipo_sancion || 'Por definir' %></dd>
-    </div>
-    <div>
-      <dt>Fecha</dt>
-      <dd><time datetime="<%= fecha %>"><%= fecha || 'Sin fecha' %></time></dd>
     </div>
     <div>
       <dt>Laboratorista</dt>

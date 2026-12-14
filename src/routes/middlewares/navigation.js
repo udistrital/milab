@@ -6,6 +6,11 @@ const {
 } = require('../../libs/prestamos-module-access');
 const { formatRoleLabel, getPrimaryRole, normalizeRoles } = require('../../libs/roles');
 const { getMenuForRoles } = require('../../libs/menu');
+const {
+  resolveCoordinatorAuthorizationScope,
+  hasCoordinatorScope,
+  buildMultaScopeFilter,
+} = require('../../libs/faculty-scope');
 
 function createLink(label, href, icon) {
   return { label, href, icon };
@@ -180,6 +185,30 @@ function ensureDashboardMonitoringLink(navigation, roles) {
   return { ...navigation, primaryLinks };
 }
 
+function ensureClaimsNavigationLink(navigation, roles) {
+  if (
+    !normalizeRoles(roles).some((role) => ['admin', 'laboratorista', 'coordinador'].includes(role))
+  ) {
+    return navigation;
+  }
+
+  const href = '/milab/api/sanciones/reclamaciones';
+  const hasLink = [
+    ...(navigation.primaryLinks || []),
+    ...(navigation.accountLinks || []),
+    ...(navigation.secondaryGroups || []).flatMap((group) => group.items || []),
+  ].some((item) => item?.href === href);
+  if (hasLink) return navigation;
+
+  return {
+    ...navigation,
+    primaryLinks: [
+      ...(navigation.primaryLinks || []),
+      createLink('Reclamaciones', href, 'bi-chat-left-text'),
+    ],
+  };
+}
+
 function buildStaticNavigation(user) {
   const role = user?.tipo || '';
   const isAuthenticated = Boolean(role);
@@ -257,6 +286,9 @@ function buildStaticNavigation(user) {
   }
 
   if (role === 'coordinador') {
+    primaryLinks.push(
+      createLink('Reclamaciones', '/milab/api/sanciones/reclamaciones', 'bi-chat-left-text')
+    );
     primaryLinks.push(createLink('Monitoreo', '/milab/api/dashboard', 'bi-activity'));
     // primaryLinks.push(createLink('Autorizaciones', '/milab/api/aprobacion_multa', 'bi-clipboard2-check'));
     primaryLinks.push(createLink('Prestamos', '/milab/prestamos/', 'bi-box-seam'));
@@ -526,15 +558,18 @@ async function buildNavigation(user) {
         )
           ? removePrestamosNavigation(menu)
           : menu;
-      return ensureDashboardMonitoringLink(
-        ensureStudentSanctionsAccountLink(
-          ensureCoordinatorSignatureAccountLink(
-            removeSanctionAuthorizationLink({
-              isAuthenticated,
-              role: getPrimaryRole(roles),
-              roleLabel: formatRoleLabel(roles),
-              ...filteredMenu,
-            }),
+      return ensureClaimsNavigationLink(
+        ensureDashboardMonitoringLink(
+          ensureStudentSanctionsAccountLink(
+            ensureCoordinatorSignatureAccountLink(
+              removeSanctionAuthorizationLink({
+                isAuthenticated,
+                role: getPrimaryRole(roles),
+                roleLabel: formatRoleLabel(roles),
+                ...filteredMenu,
+              }),
+              roles
+            ),
             roles
           ),
           roles
@@ -549,12 +584,15 @@ async function buildNavigation(user) {
       ['coordinador', 'laboratorista', 'monitor', 'estudiante', 'docente'].includes(accessInfo.role)
         ? removePrestamosNavigation(fallback)
         : fallback;
-    return ensureDashboardMonitoringLink(
-      ensureStudentSanctionsAccountLink(
-        {
-          ...removeSanctionAuthorizationLink(filteredFallback),
-          roleLabel: formatRoleLabel(roles),
-        },
+    return ensureClaimsNavigationLink(
+      ensureDashboardMonitoringLink(
+        ensureStudentSanctionsAccountLink(
+          {
+            ...removeSanctionAuthorizationLink(filteredFallback),
+            roleLabel: formatRoleLabel(roles),
+          },
+          roles
+        ),
         roles
       ),
       roles
@@ -567,12 +605,15 @@ async function buildNavigation(user) {
     ['coordinador', 'laboratorista', 'monitor', 'estudiante', 'docente'].includes(accessInfo.role)
       ? removePrestamosNavigation(fallback)
       : fallback;
-  return ensureDashboardMonitoringLink(
-    ensureStudentSanctionsAccountLink(
-      {
-        ...removeSanctionAuthorizationLink(filteredFallback),
-        roleLabel: formatRoleLabel(roles),
-      },
+  return ensureClaimsNavigationLink(
+    ensureDashboardMonitoringLink(
+      ensureStudentSanctionsAccountLink(
+        {
+          ...removeSanctionAuthorizationLink(filteredFallback),
+          roleLabel: formatRoleLabel(roles),
+        },
+        roles
+      ),
       roles
     ),
     roles
@@ -623,7 +664,7 @@ async function navigationMiddleware(req, res, next) {
   }
 
   async function getClaimNotifications(user, role) {
-    if (!user || !['estudiante', 'laboratorista'].includes(role)) return null;
+    if (!user || !['estudiante', 'laboratorista', 'coordinador'].includes(role)) return null;
     const document = String(user.documento_real || user.documento || '');
     let result;
     if (role === 'estudiante') {
@@ -633,18 +674,32 @@ async function navigationMiddleware(req, res, next) {
          WHERE u.documento = $1 AND r.fecha_respuesta IS NOT NULL AND r.fecha_lectura IS NULL`,
         [document]
       );
+    } else if (role === 'coordinador') {
+      const scope = await resolveCoordinatorAuthorizationScope(pool, document);
+      if (!scope.coordinatorDocument || !hasCoordinatorScope(scope)) {
+        throw new Error('El coordinador no tiene UALs, dependencias ni facultades asociadas.');
+      }
+      const scopeFilter = buildMultaScopeFilter(scope, 1);
+      result = await pool.query(
+        `SELECT COUNT(*)::int AS total
+         FROM reclamacion_sancion r
+         JOIN multa m ON m.id = r.multa_id
+         JOIN ual u ON u.ual_id = m.ual_id
+         WHERE r.fecha_respuesta IS NULL
+           AND ${scopeFilter.sql}`,
+        [scopeFilter.value]
+      );
     } else {
       result = await pool.query(
         `SELECT COUNT(*)::int AS total FROM reclamacion_sancion r
          JOIN multa m ON m.id = r.multa_id
-         JOIN laboratorista l ON l.documento = r.responsable_documento_id
          WHERE r.fecha_respuesta IS NULL
-           AND (l.documento = $1 OR l.n_usuario = $1)
-           AND l.activo = TRUE
            AND EXISTS (
              SELECT 1
-             FROM laboratorista_ual lu
-             WHERE lu.laboratorista_documento_id = l.documento
+             FROM laboratorista l
+             JOIN laboratorista_ual lu ON lu.laboratorista_documento_id = l.documento
+             WHERE (l.documento = $1 OR l.n_usuario = $1)
+               AND l.activo = TRUE
                AND lu.ual_id = m.ual_id
                AND lu.activo = TRUE
            )`,

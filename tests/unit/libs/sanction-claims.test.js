@@ -12,6 +12,7 @@ const {
 
 const student = { tipo: 'estudiante', documento: '123' };
 const lab = { tipo: 'laboratorista', documento: '456' };
+const coordinator = { tipo: 'coordinador', documento: 'coord-user' };
 
 function client({
   ownSanction = true,
@@ -29,6 +30,29 @@ function client({
     query: async (sql, params) => {
       calls.push({ sql, params });
       if (sql.includes('SELECT id FROM usuario')) return { rows: [{ id: 7 }] };
+      if (sql.includes('SELECT documento, nombre_u, correo, usuario_id FROM coordinador')) {
+        return {
+          rows: [
+            {
+              documento: '900',
+              nombre_u: 'coord-user',
+              correo: 'coordinator@example.test',
+              usuario_id: 99,
+            },
+          ],
+        };
+      }
+      if (sql.includes('SELECT facultad_id FROM coordinador_facultad_alcance')) {
+        return { rows: [{ facultad_id: 5 }] };
+      }
+      if (sql.includes("to_regclass('milab.usuario_ual_rol_operativo')")) {
+        return { rows: [{ tabla: 'milab.usuario_ual_rol_operativo' }] };
+      }
+      if (sql.includes('FROM usuario_ual_rol_operativo a')) {
+        return {
+          rows: assignedUals.map((ual_id) => ({ ual_id, facultad_id: 5 })),
+        };
+      }
       if (sql.includes('SELECT documento FROM laboratorista'))
         return { rows: activeLab ? [{ documento: '456' }] : [] };
       if (sql.includes('FROM multa WHERE'))
@@ -40,12 +64,13 @@ function client({
       if (sql.includes('INSERT INTO reclamacion_sancion'))
         return { rows: duplicate ? [] : [{ id: 11 }] };
       if (sql.includes('UPDATE reclamacion_sancion')) {
-        const hasActiveUalScope =
-          !sql.includes('UPDATE reclamacion_sancion r') ||
-          (sql.includes('FROM laboratorista_ual lu') &&
-            sql.includes('lu.ual_id = m.ual_id') &&
-            sql.includes('lu.activo = TRUE') &&
-            assignedUals.includes(claimUal));
+        const hasActiveUalScope = sql.includes('u.ual_id = ANY($4::int[])')
+          ? params[3]?.includes(claimUal)
+          : !sql.includes('UPDATE reclamacion_sancion r') ||
+            (sql.includes('FROM laboratorista_ual lu') &&
+              sql.includes('lu.ual_id = m.ual_id') &&
+              sql.includes('lu.activo = TRUE') &&
+              assignedUals.includes(claimUal));
         return { rows: updateAllowed && hasActiveUalScope ? [{ id: 11 }] : [] };
       }
       if (sql.includes('INSERT INTO log') && auditFailure) throw new Error('audit unavailable');
@@ -105,11 +130,12 @@ test('students cannot claim another account, a non-active sanction, or submit tw
   }
 });
 
-test('the responsible active laboratorista can answer once without changing sanction status', async () => {
+test('an active laboratorista assigned to the UAL can answer once without changing sanction status', async () => {
   const db = client();
   assert.equal(await respondToSanctionClaim(db, lab, 11, 'a'.repeat(500), 'PROCEDE'), 11);
   const update = db.calls.find((call) => call.sql.includes('UPDATE reclamacion'));
-  assert.match(update.sql, /responsable_documento_id = \$3[\s\S]*fecha_respuesta IS NULL/);
+  assert.match(update.sql, /r\.id = \$4[\s\S]*fecha_respuesta IS NULL/);
+  assert.doesNotMatch(update.sql, /r\.responsable_documento_id = \$3/);
   assert.match(update.sql, /lu\.laboratorista_documento_id = \$3/);
   assert.match(update.sql, /lu\.ual_id = m\.ual_id/);
   assert.match(update.sql, /lu\.activo = TRUE/);
@@ -137,6 +163,30 @@ test('laboratorista can respond across assigned UALs but cannot answer a forged 
   const crossUalDb = client({ assignedUals: [11, 22], claimUal: 33 });
   await assert.rejects(respondToSanctionClaim(crossUalDb, lab, 99, 'Respuesta', 'PROCEDE'), {
     status: 409,
+  });
+
+  test('a coordinator can answer claims in assigned UALs with coordinator attribution', async () => {
+    const db = client({ assignedUals: [11, 22], claimUal: 22 });
+
+    assert.equal(await respondToSanctionClaim(db, coordinator, 11, 'Respuesta', 'NO_PROCEDE'), 11);
+    const update = db.calls.find((call) => call.sql.includes('UPDATE reclamacion_sancion'));
+    assert.match(update.sql, /respondido_por_id = r\.responsable_documento_id/);
+    assert.match(update.sql, /u\.ual_id = ANY\(\$4::int\[\]\)/);
+    assert.deepEqual(update.params, ['Respuesta', 'NO_PROCEDE', 11, [11, 22]]);
+    const audit = db.calls.find((call) => call.sql.includes('INSERT INTO log'));
+    assert.deepEqual(audit.params, [
+      'coordinador',
+      '900',
+      'Responder reclamación de sanción',
+      'Reclamación #11',
+    ]);
+
+    const crossUalDb = client({ assignedUals: [11, 22], claimUal: 33 });
+    await assert.rejects(
+      respondToSanctionClaim(crossUalDb, coordinator, 99, 'Respuesta', 'PROCEDE'),
+      { status: 409 }
+    );
+    assert.ok(!crossUalDb.calls.some((call) => call.sql.includes('INSERT INTO log')));
   });
   const rejectedUpdate = crossUalDb.calls.find((call) =>
     call.sql.includes('UPDATE reclamacion_sancion')
@@ -200,7 +250,13 @@ test('history selects claims and respondent names regardless of sanction state',
   assert.deepEqual(await fetchSanctionClaimHistory(db, 9), []);
   assert.deepEqual(db.calls[0].params, [9]);
   assert.doesNotMatch(db.calls[0].sql, /con_estado_multa =/);
-  assert.match(db.calls[0].sql, /respondiente.nombre AS respondido_por/);
+  assert.match(
+    db.calls[0].sql,
+    /COALESCE\(respondiente\.nombre, respondiente_coordinador\.nombre\) AS respondido_por/
+  );
+  assert.match(db.calls[0].sql, /l\.accion = 'Responder reclamación de sanción'/);
+  assert.match(db.calls[0].sql, /l\.persona = 'Reclamación #' \|\| r\.id::text/);
+  assert.doesNotMatch(db.calls[0].sql, /respondido_por_coordinador_id/);
 });
 
 test('migration and fresh schema enforce one claim, text boundaries and complete responses', () => {
@@ -221,4 +277,12 @@ test('migration and fresh schema enforce one claim, text boundaries and complete
   assert.match(migration, /char_length\(btrim\(texto\)\) BETWEEN 1 AND 500/);
   assert.match(migration, /decision IN \('PROCEDE', 'NO_PROCEDE'\)/);
   assert.doesNotMatch(migration, /UPDATE multa/);
+});
+
+test('approved inventory structure does not add schema for coordinator claim responses', () => {
+  const structure = fs.readFileSync(
+    path.resolve(__dirname, '../../../sql-scripts/preprod/db_structure_inventarios.sql'),
+    'utf8'
+  );
+  assert.doesNotMatch(structure, /respondido_por_coordinador_id/);
 });
