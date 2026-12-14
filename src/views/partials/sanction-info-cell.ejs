@@ -52,16 +52,24 @@
     </div>
     <% if (locals.sgaReceiptBlockEnabled === true && sanction.sga_deuda_id) { %>
       <% const sgaEstado = String(sanction.sga_deuda_estado || ''); %>
-      <% const sgaSaldada = sgaEstado === '5'; %>
-      <% const sgaInactiva = sgaEstado === '2'; %>
+      <%
+        const sgaEstadoLabel = {
+          '1': 'ACTIVO',
+          '2': 'INACTIVO',
+          '3': 'ANULADA',
+          '4': 'ABONADA',
+          '5': 'PAGADA',
+        }[sgaEstado] || 'DESCONOCIDO';
+      %>
+      <% const sgaBloqueoActivo = sgaEstado === '1'; %>
     <div>
       <dt>Bloqueo de recibo</dt>
       <dd>
         <span
-          class="badge rounded-pill text-bg-<%= sgaSaldada || sgaInactiva ? 'secondary' : 'dark' %> app-sanction-sga-block"
-          title="<%= sgaSaldada ? 'Deuda saldada en SGA' : sgaInactiva ? 'Deuda inactiva en SGA' : 'Bloqueo de recibo de pago activo en SGA' %>"
+          class="badge rounded-pill text-bg-<%= sgaBloqueoActivo ? 'dark' : 'secondary' %> app-sanction-sga-block"
+          title="Estado <%= sgaEstadoLabel %> en SGA"
         >
-          <i class="bi bi-shield-<%= sgaSaldada || sgaInactiva ? 'slash' : 'lock' %>" aria-hidden="true"></i> SGA<%= sgaSaldada ? ' (saldada)' : sgaInactiva ? ' (inactiva)' : '' %>
+          <i class="bi bi-shield-<%= sgaBloqueoActivo ? 'lock' : 'slash' %>" aria-hidden="true"></i> SGA (<%= sgaEstadoLabel %>)
         </span>
       </dd>
     </div>

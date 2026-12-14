@@ -29,6 +29,17 @@ test('sanction observation metadata preserves the original text and parses the S
   assert.equal(stripSanctionObservationMetadata(stored), 'Observación de prueba');
 });
 
+test('SGA state 4 remains recorded as ABONADA instead of being mistaken for PAGADA', () => {
+  const stored = serializeSanctionObservation('Abono registrado', {
+    periodo: 1,
+    deudaId: '84722',
+    estado: '4',
+  });
+
+  assert.equal(parseSanctionObservation(stored).estado, '4');
+  assert.equal(getSanctionReceiptMetadata({ obs_multa: stored }).estado, '4');
+});
+
 test('period-only metadata supports new sanctions before creating their SGA debt', () => {
   const stored = serializeSanctionObservation('Detalle', { periodo: 3 });
 

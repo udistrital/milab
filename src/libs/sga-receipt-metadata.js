@@ -4,7 +4,7 @@ const MAX_STORED_OBSERVATION_LENGTH = 500;
 const MAX_SGA_DEBT_ID_LENGTH = 50;
 
 const MARKER_PATTERN =
-  /(?:\r?\n)?\[\[MILAB_SGA:v1;periodo=([123])(?:;id=(\d{1,50});estado=(1|2|5|pending)|;estado=pending)?\]\]$/;
+  /(?:\r?\n)?\[\[MILAB_SGA:v1;periodo=([123])(?:;id=(\d{1,50});estado=([1-5]|pending)|;estado=pending)?\]\]$/;
 
 function parseSanctionObservation(value) {
   const stored = typeof value === 'string' ? value : String(value ?? '');
@@ -53,7 +53,10 @@ function serializeSanctionObservation(value, { periodo, deudaId = null, estado =
   }
 
   const normalizedState = estado === null ? null : String(estado);
-  if (normalizedDebtId !== null && !['1', '2', '5', 'pending'].includes(normalizedState)) {
+  if (
+    normalizedDebtId !== null &&
+    !['1', '2', '3', '4', '5', 'pending'].includes(normalizedState)
+  ) {
     throw new Error('El estado de la deuda SGA no es válido.');
   }
   if (normalizedDebtId === null && normalizedState && normalizedState !== 'pending') {
@@ -86,6 +89,7 @@ function getSanctionReceiptMetadata(row = {}) {
 
   let estado = parsed.estado;
   if (!estado && legacyDebtId) {
+    // The old local column used 4 as its paid marker; observation metadata stores SGA's state verbatim.
     estado = legacyState === '4' || legacyState === '5' ? '5' : '1';
   }
 

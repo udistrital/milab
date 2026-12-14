@@ -458,11 +458,11 @@ test('aprobacion_multa aplazar from listado redirects to sanctions list', async 
   }
 });
 
-test('aprobacion_multa inactivates an associated SGA debt before deferring the fine', async () => {
-  const originalObservation = serializeSanctionObservation('Bloqueo SGA', {
+test('aprobacion_multa inactivates an associated ABONADA SGA debt before deferring the fine', async () => {
+  const originalObservation = serializeSanctionObservation('Abono SGA', {
     periodo: 2,
     deudaId: '84721',
-    estado: '1',
+    estado: '4',
   });
   const calls = [];
   let localUpdateParams;
@@ -500,7 +500,7 @@ test('aprobacion_multa inactivates an associated SGA debt before deferring the f
     assert.deepEqual(calls, [['sga', 33], ['local']]);
     assert.equal(
       localUpdateParams[2],
-      serializeSanctionObservation('Bloqueo SGA', {
+      serializeSanctionObservation('Abono SGA', {
         periodo: 2,
         deudaId: '84721',
         estado: '2',
