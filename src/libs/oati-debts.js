@@ -156,7 +156,7 @@ const SGA_OTHER_CONCEPT_TYPES = Object.freeze({
 
 // Código de concepto usado al crear deudas de bloqueo desde MILab.
 
-const SGA_MILAB_CONCEPT_CODE = 4;
+const SGA_MILAB_CONCEPT_CODE = 73;
 const SGA_ACTIVE_DEBT_STATE = '1';
 const SGA_INACTIVE_DEBT_STATE = '2';
 const SGA_SETTLED_DEBT_STATE = '5';
@@ -376,12 +376,16 @@ class SgaDebtService {
     return detail.includes('biblioteca');
   }
 
-  isBlockingDebt(debt) {
+  isLaboratoryDebt(debt) {
+    const conceptCode = normalizeSgaConceptCode(debt?.DEU_CPTO_COD);
     return (
-      this.isActiveDebt(debt) &&
-      Boolean(resolveSgaLaboratoryConceptName(debt?.DEU_CPTO_COD)) &&
-      !this.isLibraryDebt(debt)
+      Boolean(resolveSgaLaboratoryConceptName(conceptCode)) &&
+      (conceptCode === String(SGA_MILAB_CONCEPT_CODE) || !this.isLibraryDebt(debt))
     );
+  }
+
+  isBlockingDebt(debt) {
+    return this.isActiveDebt(debt) && this.isLaboratoryDebt(debt);
   }
 
   buildDebtorsPath(suffix = '') {
@@ -1069,8 +1073,7 @@ class SgaDebtService {
         if (!this.isActiveDebt(debt)) return;
         const conceptCode = debt?.DEU_CPTO_COD;
         if (!resolveSgaConceptName(conceptCode)) return;
-        const isLaboratoryDebt =
-          Boolean(resolveSgaLaboratoryConceptName(conceptCode)) && !this.isLibraryDebt(debt);
+        const isLaboratoryDebt = this.isLaboratoryDebt(debt);
         if (!isLaboratoryDebt && !includeOtherDebts) return;
 
         const debtCode = normalizeNumericIdentifier(debt?.DEU_EST_COD);

@@ -50,7 +50,7 @@ const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_FINE_CATEGORY_LENGTH = 500;
 const ALLOWED_FINE_STATES = new Set(['ACTIVA', 'APLAZADA', 'Pendiente', 'POR SALDAR', 'SALDADA']);
 const LIST_SUCCESS_VALUES = new Set(['activada', 'reactivada', 'aplazada', 'saldada', 'editada']);
-const SGA_MILAB_CONCEPT_CODES = new Set([String(SGA_MILAB_CONCEPT_CODE), '73']);
+const SGA_MILAB_CONCEPT_CODES = new Set([String(SGA_MILAB_CONCEPT_CODE), '4']);
 
 const requireMultasAccess = requireRoles(['admin', 'laboratorista', 'coordinador'], {
   message: '¡Algo ha salido mal!',

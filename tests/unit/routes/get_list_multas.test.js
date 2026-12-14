@@ -129,7 +129,7 @@ function loadRoute({
     [
       oatiDebtsPath,
       {
-        SGA_MILAB_CONCEPT_CODE: 4,
+        SGA_MILAB_CONCEPT_CODE: 73,
         sgaDebtService,
       },
     ],
@@ -1633,7 +1633,7 @@ test('admin receipt diagnostics show the complete OATI request while hiding it f
     body: {
       _postdeudores: {
         DEU_EST_COD: 2024100009,
-        DEU_CPTO_COD: 4,
+        DEU_CPTO_COD: 73,
         DEU_MATERIAL: 'Dato de prueba',
       },
     },
