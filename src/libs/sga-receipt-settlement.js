@@ -3,6 +3,7 @@ const {
   getSanctionReceiptMetadata,
   serializeSanctionObservation,
 } = require('./sga-receipt-metadata');
+const { getSgaPeriodFromSanctionDate } = require('./sga-period');
 
 const SGA_DEBT_ACTIVE_STATE = '1';
 const SGA_DEBT_INACTIVE_STATE = '2';
@@ -52,12 +53,12 @@ async function updateReceiptForSanction(db, row, estado, periodOverride = null) 
     throw new Error('La sanción no tiene una deuda SGA vinculada con período válido.');
   }
 
-  const periodo = Number(periodOverride ?? metadata.periodo);
-  if (![1, 2, 3].includes(periodo)) {
+  const date = row.fecha_multa_formateada || row.fecha_multa;
+  const periodo = Number(periodOverride ?? getSgaPeriodFromSanctionDate(date));
+  if (![1, 3].includes(periodo)) {
     throw new Error('El período académico de la deuda SGA no es válido.');
   }
   const updatedMetadata = { ...metadata, periodo };
-  const date = row.fecha_multa_formateada || row.fecha_multa;
   await sgaDebtService.updateStudentDebtState({
     deudaId: metadata.deudaId,
     codigo: row.codigo_sancionado,
@@ -78,8 +79,8 @@ async function setReceiptActiveForSanction(db, row, periodOverride = null) {
   return updateReceiptForSanction(db, row, SGA_DEBT_ACTIVE_STATE, periodOverride);
 }
 
-async function setReceiptInactiveForSanction(db, row) {
-  return updateReceiptForSanction(db, row, SGA_DEBT_INACTIVE_STATE);
+async function setReceiptInactiveForSanction(db, row, periodOverride = null) {
+  return updateReceiptForSanction(db, row, SGA_DEBT_INACTIVE_STATE, periodOverride);
 }
 
 async function getSgaDebtRowForMultaId(db, multaId) {
@@ -118,8 +119,9 @@ async function setSgaDebtInactiveForMultaId(db, multaId) {
     throw new Error('La deuda SGA ya está saldada y no se puede aplazar.');
   }
 
-  const result = await setReceiptInactiveForSanction(db, row);
-  return { ...result, periodo: metadata.periodo };
+  const periodo = getSgaPeriodFromSanctionDate(row.fecha_multa_formateada || row.fecha_multa);
+  const result = await setReceiptInactiveForSanction(db, row, periodo);
+  return { ...result, periodo };
 }
 
 async function settleSgaDebtForMultaId(db, multaId) {

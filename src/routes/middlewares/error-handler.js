@@ -38,6 +38,23 @@ function isAdminUser(user) {
   return roles.includes('admin');
 }
 
+function getUpstreamErrorDetail(data) {
+  let detail = '';
+  if (typeof data === 'string') {
+    detail = data;
+  } else if (data && typeof data === 'object' && !Array.isArray(data)) {
+    for (const key of ['message', 'error', 'detail', 'description', 'faultstring']) {
+      if (typeof data[key] === 'string' && data[key].trim()) {
+        detail = data[key];
+        break;
+      }
+    }
+  }
+
+  const normalized = detail.replace(/\s+/g, ' ').trim();
+  return normalized ? normalized.slice(0, 500) : null;
+}
+
 function buildAdminErrorDetail(error, req, status) {
   if (!error) {
     return null;
@@ -63,6 +80,10 @@ function buildAdminErrorDetail(error, req, status) {
     }
     if (Number.isInteger(cause.response?.status)) {
       lines.push(`Estado HTTP upstream ${causeDepth}: ${cause.response.status}`);
+    }
+    const upstreamDetail = getUpstreamErrorDetail(cause.response?.data);
+    if (upstreamDetail) {
+      lines.push(`Detalle HTTP upstream ${causeDepth}: ${upstreamDetail}`);
     }
     cause = cause.cause;
     causeDepth += 1;

@@ -33,6 +33,7 @@ const {
 } = require('../../libs/sga-receipt-metadata');
 const { buildSanctionPersonReturnPath } = require('../../libs/sanction-person-lookup');
 const { buildSanctionListReturnPath } = require('../../libs/sanction-list-navigation');
+const { getSgaPeriodFromSanctionDate, isRealIsoDate } = require('../../libs/sga-period');
 const {
   enrichErrorPayloadForAdmin,
   renderApplicationError,
@@ -219,12 +220,6 @@ function todayInBogota(now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(now);
 }
 
-function isRealIsoDate(value) {
-  if (!ISO_DATE_PATTERN.test(value)) return false;
-  const parsedDate = new Date(`${value}T00:00:00Z`);
-  return Number.isFinite(parsedDate.getTime()) && parsedDate.toISOString().slice(0, 10) === value;
-}
-
 function validateFineEditDate(rawValue, today = todayInBogota()) {
   const value = String(rawValue || '').trim();
   if (!isRealIsoDate(value)) {
@@ -242,15 +237,6 @@ function validateFineEditDate(rawValue, today = todayInBogota()) {
     };
   }
   return { ok: true, fecha: value };
-}
-
-function getSgaPeriodFromSanctionDate(rawValue) {
-  const value = String(rawValue || '').slice(0, 10);
-  if (!isRealIsoDate(value)) {
-    throw new Error('La sanción no tiene una fecha válida para calcular el período de SGA.');
-  }
-
-  return Number(value.slice(5, 7)) <= 6 ? 1 : 3;
 }
 
 function normalizeFineStateFilter(rawValue) {
