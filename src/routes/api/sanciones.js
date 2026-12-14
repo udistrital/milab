@@ -6,6 +6,11 @@ const { sendEmailNotification } = require('../../libs/email-notifications');
 const { buildAppUrl } = require('../../libs/app-url');
 const { sanitizeSanctionObservationTree } = require('../../libs/sga-receipt-metadata');
 const {
+  resolveCoordinatorAuthorizationScope,
+  hasCoordinatorScope,
+  buildMultaScopeFilter,
+} = require('../../libs/faculty-scope');
+const {
   claimError,
   hasClaimRole,
   validateClaimId,
@@ -29,10 +34,13 @@ const requireStudent = requireRoles('estudiante', {
   message: 'Acceso denegado',
   limit: 'loginOnly',
 });
-const requireInbox = requireRoles(['admin', 'laboratorista'], {
-  message: 'Acceso denegado',
-  limit: 'loginOnly',
-});
+const requireInbox = requireRoles(
+  ['admin', 'laboratorista', 'coordinador', 'coordinador_general'],
+  {
+    message: 'Acceso denegado',
+    limit: 'loginOnly',
+  }
+);
 
 function renderError(req, res, error) {
   if (!error.status || error.status >= 500)
@@ -73,22 +81,50 @@ router.get('/mis-sanciones', requireStudent, async (req, res) => {
     const result = await pool.query(
       `SELECT m.id, m.cat_multa, m.tipo_sancion, m.obs_multa,
               TO_CHAR(m.fecha_multa, 'YYYY-MM-DD') AS fecha_multa, m.con_estado_multa,
-              ual.nombre AS laboratorio,
+              u.nombre AS laboratorio,
               COALESCE(facultad.nombre, unidad.nombre) AS laboratorio_facultad,
               CASE WHEN unidad.padre_id IS NULL THEN NULL ELSE unidad.nombre END AS laboratorio_dependencia,
               l.nombre AS creador,
               r.id AS reclamacion_id, r.texto, r.fecha_creacion AS fecha_reclamacion,
               r.respuesta, r.decision, r.fecha_respuesta, r.fecha_lectura,
               responsable.nombre AS responsable, responsable.activo AS responsable_activo,
-              respondiente.nombre AS respondido_por
+              COALESCE(respondiente.nombre, respondiente_coordinador.nombre) AS respondido_por
        FROM multa m
-       LEFT JOIN ual ON ual.ual_id = m.ual_id
-       LEFT JOIN dependencia_facultad unidad ON unidad.dependencia_facultad_id = ual.facultad_id
+       LEFT JOIN ual u ON u.ual_id = m.ual_id
+       LEFT JOIN dependencia_facultad unidad ON unidad.dependencia_facultad_id = u.facultad_id
        LEFT JOIN dependencia_facultad facultad ON facultad.dependencia_facultad_id = unidad.padre_id
        JOIN laboratorista l ON l.documento = m.laboratorista_documento_id
        LEFT JOIN reclamacion_sancion r ON r.multa_id = m.id
        LEFT JOIN laboratorista responsable ON responsable.documento = r.responsable_documento_id
-       LEFT JOIN laboratorista respondiente ON respondiente.documento = r.respondido_por_id
+       LEFT JOIN LATERAL (
+         SELECT log.documento
+         FROM log
+         WHERE log.accion = 'Responder reclamación de sanción'
+           AND log.persona = 'Reclamación #' || r.id::text
+           AND log.documento IS NOT NULL
+         ORDER BY log.fecha_creacion DESC, log.id DESC
+         LIMIT 1
+       ) respuesta_log ON TRUE
+       LEFT JOIN laboratorista respondiente ON
+         (respuesta_log.documento IS NULL AND respondiente.documento = r.respondido_por_id)
+         OR (
+           respuesta_log.documento IS NOT NULL
+           AND CASE
+             WHEN respondiente.documento ~ '^[0-9]+$' THEN respondiente.documento::numeric
+           END = respuesta_log.documento
+         )
+       LEFT JOIN coordinador respondiente_coordinador
+         ON (
+           respuesta_log.documento IS NULL
+           AND respondiente_coordinador.documento = r.respondido_por_id
+         )
+         OR (
+           respuesta_log.documento IS NOT NULL
+           AND CASE
+             WHEN respondiente_coordinador.documento ~ '^[0-9]+$'
+               THEN respondiente_coordinador.documento::numeric
+           END = respuesta_log.documento
+         )
        WHERE m.usuario_sancionado_id = $1
        ORDER BY m.fecha_multa DESC NULLS LAST, m.id DESC`,
       [studentId]
@@ -108,37 +144,84 @@ router.get('/reclamaciones', requireInbox, async (req, res) => {
     const user = req.session.user;
     const isAdmin = hasClaimRole(user, 'admin');
     const readOnly = !isAdmin && hasClaimRole(user, 'coordinador_general');
-    const document = isAdmin || readOnly ? null : await resolveClaimLaboratorista(pool, user);
+    const isCoordinator = !readOnly && hasClaimRole(user, 'coordinador');
+    let scopeCondition = 'TRUE';
+    let scopeParams = [];
+    if (!isAdmin && !readOnly && isCoordinator) {
+      const coordinatorScope = await resolveCoordinatorAuthorizationScope(
+        pool,
+        String(user.documento_real || user.documento || '')
+      );
+      if (!coordinatorScope.coordinatorDocument || !hasCoordinatorScope(coordinatorScope)) {
+        throw claimError(
+          403,
+          'La cuenta de coordinador no tiene UALs, dependencias ni facultades asociadas.'
+        );
+      }
+      const scopeFilter = buildMultaScopeFilter(coordinatorScope, 1);
+      scopeCondition = scopeFilter.sql;
+      scopeParams = [scopeFilter.value];
+    } else if (!isAdmin && !readOnly) {
+      const document = await resolveClaimLaboratorista(pool, user);
+      scopeCondition = `EXISTS (
+        SELECT 1
+        FROM laboratorista_ual lu
+        WHERE lu.laboratorista_documento_id = $1
+          AND lu.ual_id = m.ual_id
+          AND lu.activo = TRUE
+      )`;
+      scopeParams = [document];
+    }
+
     const result = await pool.query(
       `SELECT r.*, m.cat_multa, m.obs_multa, m.con_estado_multa,
               TO_CHAR(m.fecha_multa, 'YYYY-MM-DD') AS fecha_multa,
-              ual.nombre AS laboratorio,
+              u.nombre AS laboratorio,
               COALESCE(facultad.nombre, unidad.nombre) AS laboratorio_facultad,
               CASE WHEN unidad.padre_id IS NULL THEN NULL ELSE unidad.nombre END AS laboratorio_dependencia,
               estudiante.nombre AS estudiante,
               estudiante.documento, estudiante.codigo,
               responsable.nombre AS responsable, responsable.activo AS responsable_activo,
-              respondiente.nombre AS nombre_respondiente
+              COALESCE(respondiente.nombre, respondiente_coordinador.nombre) AS nombre_respondiente
        FROM reclamacion_sancion r
        JOIN multa m ON m.id = r.multa_id
        JOIN usuario estudiante ON estudiante.id = m.usuario_sancionado_id
-       LEFT JOIN ual ON ual.ual_id = m.ual_id
-       LEFT JOIN dependencia_facultad unidad ON unidad.dependencia_facultad_id = ual.facultad_id
+       LEFT JOIN ual u ON u.ual_id = m.ual_id
+       LEFT JOIN dependencia_facultad unidad ON unidad.dependencia_facultad_id = u.facultad_id
        LEFT JOIN dependencia_facultad facultad ON facultad.dependencia_facultad_id = unidad.padre_id
        JOIN laboratorista responsable ON responsable.documento = r.responsable_documento_id
-       LEFT JOIN laboratorista respondiente ON respondiente.documento = r.respondido_por_id
-       WHERE ($1::text IS NULL OR (
-         r.responsable_documento_id = $1
-         AND EXISTS (
-           SELECT 1
-           FROM laboratorista_ual lu
-           WHERE lu.laboratorista_documento_id = $1
-             AND lu.ual_id = m.ual_id
-             AND lu.activo = TRUE
+       LEFT JOIN LATERAL (
+         SELECT log.documento
+         FROM log
+         WHERE log.accion = 'Responder reclamación de sanción'
+           AND log.persona = 'Reclamación #' || r.id::text
+           AND log.documento IS NOT NULL
+         ORDER BY log.fecha_creacion DESC, log.id DESC
+         LIMIT 1
+       ) respuesta_log ON TRUE
+       LEFT JOIN laboratorista respondiente ON
+         (respuesta_log.documento IS NULL AND respondiente.documento = r.respondido_por_id)
+         OR (
+           respuesta_log.documento IS NOT NULL
+           AND CASE
+             WHEN respondiente.documento ~ '^[0-9]+$' THEN respondiente.documento::numeric
+           END = respuesta_log.documento
          )
-       ))
+       LEFT JOIN coordinador respondiente_coordinador
+         ON (
+           respuesta_log.documento IS NULL
+           AND respondiente_coordinador.documento = r.respondido_por_id
+         )
+         OR (
+           respuesta_log.documento IS NOT NULL
+           AND CASE
+             WHEN respondiente_coordinador.documento ~ '^[0-9]+$'
+               THEN respondiente_coordinador.documento::numeric
+           END = respuesta_log.documento
+         )
+       WHERE ${scopeCondition}
        ORDER BY (r.fecha_respuesta IS NULL) DESC, r.fecha_creacion DESC`,
-      [document]
+      scopeParams
     );
     const laboratoristas = isAdmin
       ? (
@@ -151,6 +234,7 @@ router.get('/reclamaciones', requireInbox, async (req, res) => {
       claims: sanitizeSanctionObservationTree(result.rows),
       laboratoristas,
       isAdmin,
+      isCoordinator,
       readOnly,
       feedback: takeFeedback(req),
     });

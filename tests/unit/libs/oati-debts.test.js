@@ -85,7 +85,7 @@ test('student debt registration builds and sends the complete OATI request envel
     fecha: '2026-09-28',
     periodo: 2,
   });
-  assert.equal(payload.DEU_CPTO_COD, 73);
+  assert.equal(payload.DEU_CPTO_COD, 4);
   const request = service.buildDebtRegistrationRequest(payload);
 
   assert.equal(request.serviceName, 'academica_pruebas');
@@ -242,6 +242,60 @@ test('SgaDebtService updates an existing debt between active and inactive states
   assert.equal(calls.put[1][1]._putputdeudores_id.estado, '1');
   assert.equal(calls.put[1][1]._putputdeudores_id.id, 84721);
   assert.equal('fecha_pago' in calls.put[0][1]._putputdeudores_id, false);
+});
+
+test('SgaDebtService updates a linked debt period without changing its current SGA state', async () => {
+  const { service, calls } = createService({
+    debtResponse: {
+      deudas: {
+        estudiantes: { DEU_ID: '84721', DEU_ESTADO: '4' },
+      },
+    },
+  });
+
+  await service.updateStudentDebtPeriod({
+    deudaId: '84721',
+    codigo: '2024100001',
+    fechaSancion: '2026-07-01',
+    periodo: 3,
+    estado: '4',
+  });
+
+  assert.deepEqual(calls.put[0][1], {
+    _putputdeudores_id: {
+      estado: '4',
+      id: 84721,
+      codigo_estudiante: 2024100001,
+      anio: 2026,
+      periodo: 3,
+    },
+  });
+  assert.equal('fecha_pago' in calls.put[0][1]._putputdeudores_id, false);
+});
+
+test('SgaDebtService preserves the payment date when updating a paid debt period', async () => {
+  const { service, calls } = createService({
+    debtResponse: {
+      deudas: {
+        estudiantes: {
+          DEU_ID: '84721',
+          DEU_ESTADO: '5',
+          DEU_FECHA_PAGO: '2026-03-14T00:00:00.000+00:00',
+        },
+      },
+    },
+  });
+
+  await service.updateStudentDebtPeriod({
+    deudaId: '84721',
+    codigo: '2024100001',
+    fechaSancion: '2026-07-01',
+    periodo: 3,
+    estado: '5',
+  });
+
+  assert.equal(calls.put[0][1]._putputdeudores_id.estado, '5');
+  assert.equal(calls.put[0][1]._putputdeudores_id.fecha_pago, '2026-03-14');
 });
 
 test('SgaDebtService only includes payment date when setting the terminal settled state', async () => {

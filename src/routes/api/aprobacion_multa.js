@@ -64,6 +64,12 @@ const requireApprovalAction = requireRoles(['coordinador', 'laboratorista'], {
   limit: 'noSession',
 });
 
+const requireDeferAction = requireRoles(['admin', 'coordinador', 'laboratorista'], {
+  message: 'No autorizado',
+  message2: 'Tu sesión no tiene permisos suficientes para aplazar sanciones.',
+  limit: 'noSession',
+});
+
 function getSessionDocument(req) {
   return req.session?.user?.documento_real || req.session?.user?.documento || null;
 }
@@ -267,6 +273,20 @@ async function resolveApprovalActionScope(req, multaId) {
     ualIds: [Number(multaScope.ual_id)],
     role,
   };
+}
+
+async function resolveDeferActionScope(req, multaId) {
+  if (getSessionRole(req) === 'admin') {
+    return {
+      allowed: true,
+      actorDocument: getSessionDocument(req),
+      facultyIds: [],
+      ualIds: [],
+      role: 'admin',
+    };
+  }
+
+  return resolveApprovalActionScope(req, multaId);
 }
 
 async function resolveReactivationActionScope(req, multaId) {
@@ -690,7 +710,7 @@ router.post('/saldar', requireDirectStateChange, async function (req, res) {
 });
 
 // POST: Marcar sanción como APLAZADA (de ACTIVA a APLAZADA)
-router.post('/aplazar', requireApprovalAction, async function (req, res) {
+router.post('/aplazar', requireDeferAction, async function (req, res) {
   const body = req.body || {};
   const multa_id = Number(body.multa_id);
 
@@ -703,7 +723,7 @@ router.post('/aplazar', requireApprovalAction, async function (req, res) {
   }
 
   try {
-    const scope = await resolveApprovalActionScope(req, multa_id);
+    const scope = await resolveDeferActionScope(req, multa_id);
 
     if (!scope?.allowed) {
       return res.render('home/message_error', {
@@ -713,7 +733,10 @@ router.post('/aplazar', requireApprovalAction, async function (req, res) {
       });
     }
 
-    const scopeFilter = buildMultaScopeFilter(scope, 2);
+    const scopeFilter =
+      scope.role === 'admin'
+        ? { sql: '$2::boolean', value: true }
+        : buildMultaScopeFilter(scope, 2);
     const blockedResult = await pool.query(
       `SELECT m.obs_multa,
               to_jsonb(m)->>'sga_deuda_id' AS legacy_sga_deuda_id,

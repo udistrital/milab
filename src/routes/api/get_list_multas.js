@@ -7,7 +7,12 @@ const {
   fetchSanctionCategories,
   isActiveSanctionCategory,
 } = require('../../libs/sanction-categories');
-const { resolveCoordinatorScope } = require('../../libs/faculty-scope');
+const {
+  resolveCoordinatorScope,
+  resolveCoordinatorAuthorizationScope,
+  hasCoordinatorScope,
+  buildMultaScopeFilter,
+} = require('../../libs/faculty-scope');
 const { requireRoles, requireJsonRoles, getUserRoles } = require('../middlewares/auth');
 const { fetchSanctionClaimHistory } = require('../../libs/sanction-claims');
 const { resolveOatiName } = require('../../libs/oati-name');
@@ -45,6 +50,7 @@ const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_FINE_CATEGORY_LENGTH = 500;
 const ALLOWED_FINE_STATES = new Set(['ACTIVA', 'APLAZADA', 'Pendiente', 'POR SALDAR', 'SALDADA']);
 const LIST_SUCCESS_VALUES = new Set(['activada', 'reactivada', 'aplazada', 'saldada', 'editada']);
+const SGA_MILAB_CONCEPT_CODES = new Set([String(SGA_MILAB_CONCEPT_CODE), '73']);
 
 const requireMultasAccess = requireRoles(['admin', 'laboratorista', 'coordinador'], {
   message: '¡Algo ha salido mal!',
@@ -143,7 +149,7 @@ function findMatchingPendingReceiptDebts(sanction, metadata, debts) {
     const debtStudentCode = String(debt?.DEU_EST_COD ?? '').trim();
     return (
       (!debtStudentCode || debtStudentCode === studentCode) &&
-      String(debt?.DEU_CPTO_COD ?? '').trim() === String(SGA_MILAB_CONCEPT_CODE) &&
+      SGA_MILAB_CONCEPT_CODES.has(String(debt?.DEU_CPTO_COD ?? '').trim()) &&
       String(debt?.DEU_ANO ?? '').trim() === year &&
       String(debt?.DEU_PER ?? '').trim() === period &&
       String(debt?.DEU_FECHA ?? '').slice(0, 10) === date
@@ -213,11 +219,15 @@ function todayInBogota(now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(now);
 }
 
+function isRealIsoDate(value) {
+  if (!ISO_DATE_PATTERN.test(value)) return false;
+  const parsedDate = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(parsedDate.getTime()) && parsedDate.toISOString().slice(0, 10) === value;
+}
+
 function validateFineEditDate(rawValue, today = todayInBogota()) {
   const value = String(rawValue || '').trim();
-  const isRealDate =
-    ISO_DATE_PATTERN.test(value) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value);
-  if (!isRealDate) {
+  if (!isRealIsoDate(value)) {
     return {
       ok: false,
       message: 'Fecha de sanción inválida.',
@@ -232,6 +242,15 @@ function validateFineEditDate(rawValue, today = todayInBogota()) {
     };
   }
   return { ok: true, fecha: value };
+}
+
+function getSgaPeriodFromSanctionDate(rawValue) {
+  const value = String(rawValue || '').slice(0, 10);
+  if (!isRealIsoDate(value)) {
+    throw new Error('La sanción no tiene una fecha válida para calcular el período de SGA.');
+  }
+
+  return Number(value.slice(5, 7)) <= 6 ? 1 : 3;
 }
 
 function normalizeFineStateFilter(rawValue) {
@@ -251,9 +270,20 @@ async function resolveLaboratoristaDocument(client, userDocument) {
 
 async function validateFineEditScope(req, client, multaId) {
   const result = await client.query(
-    `SELECT m.con_estado_multa, m.cat_multa, m.obs_multa, m.ual_id, u.facultad_id
+    `SELECT m.con_estado_multa,
+            m.cat_multa,
+            m.obs_multa,
+            m.ual_id,
+            u.facultad_id,
+            TO_CHAR(m.fecha_multa, 'YYYY-MM-DD') AS fecha_multa_formateada,
+            COALESCE(pe.codigo::text, us.codigo::text, '') AS codigo_sancionado,
+            to_jsonb(m)->>'sga_deuda_id' AS legacy_sga_deuda_id,
+            to_jsonb(m)->>'sga_deuda_estado' AS legacy_sga_deuda_estado,
+            to_jsonb(m)->>'periodo' AS legacy_periodo
      FROM multa m
      INNER JOIN ual u ON u.ual_id = m.ual_id
+     LEFT JOIN usuario us ON us.id = m.usuario_sancionado_id
+     LEFT JOIN perfil_estudiante pe ON pe.usuario_id = m.usuario_sancionado_id
      WHERE m.id = $1
      LIMIT 1`,
     [multaId]
@@ -271,15 +301,24 @@ async function validateFineEditScope(req, client, multaId) {
     };
   }
 
+  const editableSanction = {
+    categoria: multa.cat_multa,
+    obs_multa: multa.obs_multa,
+    fecha_multa_formateada: multa.fecha_multa_formateada,
+    codigo_sancionado: multa.codigo_sancionado,
+    legacy_sga_deuda_id: multa.legacy_sga_deuda_id,
+    legacy_sga_deuda_estado: multa.legacy_sga_deuda_estado,
+    legacy_periodo: multa.legacy_periodo,
+  };
   const userType = String(req.session?.user?.tipo || '').toLowerCase();
   if (userType === 'admin') {
-    return { ok: true, categoria: multa.cat_multa, obs_multa: multa.obs_multa };
+    return { ok: true, ...editableSanction };
   }
 
   if (userType === 'coordinador') {
     const scope = await resolveCoordinatorScope(client, getSessionDocument(req));
     if (scope.facultyIds.includes(Number(multa.facultad_id)))
-      return { ok: true, categoria: multa.cat_multa, obs_multa: multa.obs_multa };
+      return { ok: true, ...editableSanction };
     return { ok: false, message: 'La sanción está fuera del alcance de tu facultad.' };
   }
 
@@ -298,7 +337,7 @@ async function validateFineEditScope(req, client, multaId) {
   );
 
   return assignment.rows.length
-    ? { ok: true, categoria: multa.cat_multa, obs_multa: multa.obs_multa }
+    ? { ok: true, ...editableSanction }
     : { ok: false, message: 'La sanción no pertenece a una UAL asignada al laboratorista.' };
 }
 
@@ -453,20 +492,22 @@ async function buildMultasQueryContext(req, client, { includeLocationOptions = f
   let optionsScopeParams = [];
 
   if (userType === 'coordinador' && !isGlobalViewer) {
-    const scope = await resolveCoordinatorScope(client, getSessionDocument(req));
+    const scope = await resolveCoordinatorAuthorizationScope(client, getSessionDocument(req));
 
-    if (scope.facultyIds.length === 0) {
+    if (!scope.coordinatorDocument || !hasCoordinatorScope(scope)) {
       return {
         error: {
           message: '¡Acceso denegado!',
-          message2: 'El coordinador no tiene facultades asociadas.',
+          message2: 'El coordinador no tiene UALs, dependencias ni facultades asociadas.',
         },
       };
     }
 
-    conditions.push(`u.facultad_id = ANY(${nextParam(scope.facultyIds)}::int[])`);
-    optionsScopeCondition = 'u.facultad_id = ANY($1::int[])';
-    optionsScopeParams = [scope.facultyIds];
+    const scopeFilter = buildMultaScopeFilter(scope, params.length + 1);
+    params.push(scopeFilter.value);
+    conditions.push(scopeFilter.sql);
+    optionsScopeCondition = buildMultaScopeFilter(scope, 1).sql;
+    optionsScopeParams = [scopeFilter.value];
   } else if (userType === 'laboratorista' && !isGlobalViewer) {
     const laboratoristaDocument = await resolveLaboratoristaDocument(
       client,
@@ -645,6 +686,19 @@ function canStartReceiptBlock(row) {
   return isReceiptBlockEligible(row) && !metadata.deudaId;
 }
 
+function canDeferSanction(row) {
+  const metadata = getSanctionReceiptMetadata(row);
+  const canDeferLinkedDebt =
+    !metadata.deudaId ||
+    ([1, 2, 3].includes(Number(metadata.periodo)) && metadata.estado !== SGA_DEBT_SETTLED_STATE);
+
+  return (
+    String(row?.con_estado_multa || '').toUpperCase() === 'ACTIVA' &&
+    !metadata.pending &&
+    canDeferLinkedDebt
+  );
+}
+
 function getReceiptBlockIneligibleMessage(row) {
   const metadata = getSanctionReceiptMetadata(row);
   if (String(row?.con_estado_multa || '').toUpperCase() !== 'ACTIVA') {
@@ -793,28 +847,26 @@ async function blockReceiptForSanction(
   client,
   row,
   runStep = async (_label, operation) => operation(),
-  periodOverride = null,
   setAdminRequest = null
 ) {
   const metadata = getSanctionReceiptMetadata(row);
-  const periodo = await runStep('Validar el período académico requerido por SGA', () => {
-    const storedPeriod = Number(metadata.periodo);
-    const value = [1, 2, 3].includes(storedPeriod) ? storedPeriod : Number(periodOverride);
-    if (![1, 2, 3].includes(value)) {
-      throw new Error('La sanción no tiene un período académico válido para SGA.');
-    }
-    return value;
+  const periodo = await runStep('Calcular el período SGA desde la fecha de sanción', () => {
+    return getSgaPeriodFromSanctionDate(row.fecha_multa_formateada || row.fecha_multa);
   });
   if (metadata.deudaId) {
     const result = await runStep('Reactivar la deuda existente en SGA', () =>
-      setReceiptActiveForSanction(client, {
-        ...row,
-        periodo,
-        obs_multa: row.obs_multa,
-        legacy_sga_deuda_id: metadata.deudaId,
-        // The legacy local column used 4 as a paid marker; the SGA state stays in obs_multa.
-        legacy_sga_deuda_estado: metadata.estado === '5' ? '4' : metadata.estado,
-      })
+      setReceiptActiveForSanction(
+        client,
+        {
+          ...row,
+          periodo,
+          obs_multa: row.obs_multa,
+          legacy_sga_deuda_id: metadata.deudaId,
+          // The legacy local column used 4 as a paid marker; the SGA state stays in obs_multa.
+          legacy_sga_deuda_estado: metadata.estado === '5' ? '4' : metadata.estado,
+        },
+        periodo
+      )
     );
     return { deudaId: result.deudaId, linked: true, reactivated: true };
   }
@@ -914,6 +966,7 @@ async function addLaboratoristaActions(client, rows, req) {
         !readOnly &&
         String(row.con_estado_multa || '').toUpperCase() === 'ACTIVA' &&
         !getSanctionReceiptMetadata(row).pending,
+      canAplazar: !readOnly && canDeferSanction(row),
       canBloquearRecibo: !readOnly && canStartReceiptBlock(row),
       canInactivarRecibo: !readOnly && isReceiptInactivateEligible(row),
     }));
@@ -946,10 +999,6 @@ async function addLaboratoristaActions(client, rows, req) {
     const state = String(row.con_estado_multa || '').toUpperCase();
     const config = configMap.get(Number(row.facultad_id));
     const receiptMetadata = getSanctionReceiptMetadata(row);
-    const canDeferLinkedDebt =
-      !receiptMetadata.deudaId ||
-      ([1, 2, 3].includes(Number(receiptMetadata.periodo)) &&
-        receiptMetadata.estado !== SGA_DEBT_SETTLED_STATE);
 
     return {
       ...row,
@@ -959,7 +1008,7 @@ async function addLaboratoristaActions(client, rows, req) {
       // canRemove: state === 'ACTIVA' && config?.permite_saldar_multas_directas === true,
       canActivate: state === 'PENDIENTE',
       canSaldar: state === 'POR SALDAR',
-      canAplazar: state === 'ACTIVA' && !receiptMetadata.pending && canDeferLinkedDebt,
+      canAplazar: canDeferSanction(row),
       canReactivar:
         state === 'APLAZADA' &&
         (config?.permite_crear_multas_activas_directas === true ||
@@ -1109,9 +1158,6 @@ router.post(
   async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const rawIds = Array.isArray(req.body?.multa_ids) ? req.body.multa_ids : [];
-    const rawPeriods = req.body?.periodos;
-    const periodOverrides =
-      rawPeriods && typeof rawPeriods === 'object' && !Array.isArray(rawPeriods) ? rawPeriods : {};
     const multaIds = [
       ...new Set(
         rawIds.map((value) => Number(value)).filter((value) => Number.isInteger(value) && value > 0)
@@ -1175,25 +1221,8 @@ router.post(
           continue;
         }
 
-        const storedPeriod = Number(getSanctionReceiptMetadata(sanction).periodo);
-        const periodOverride = Number(periodOverrides[String(multaId)]);
-        if (![1, 2, 3].includes(storedPeriod) && ![1, 2, 3].includes(periodOverride)) {
-          results.push({
-            multa_id: multaId,
-            ok: false,
-            code: 'RECEIPT_PERIOD_REQUIRED',
-            message: 'Selecciona el período académico de esta sanción antes de continuar.',
-          });
-          continue;
-        }
-
         try {
-          const { deudaId, reactivated } = await blockReceiptForSanction(
-            client,
-            sanction,
-            undefined,
-            periodOverride
-          );
+          const { deudaId, reactivated } = await blockReceiptForSanction(client, sanction);
           results.push({ multa_id: multaId, ok: true, sga_deuda_id: deudaId, reactivated });
         } catch (error) {
           if (error?.code === 'OATI_UNAVAILABLE') {
@@ -1335,31 +1364,10 @@ router.post(
       }
       progress.add('Validar estado y elegibilidad de la sanción', 'completed');
 
-      const sanctionMetadata = getSanctionReceiptMetadata(sanction);
-      const storedPeriod = Number(sanctionMetadata.periodo);
-      let periodOverride = null;
-      if (![1, 2, 3].includes(storedPeriod)) {
-        periodOverride = Number(req.body?.periodo);
-        if (![1, 2, 3].includes(periodOverride)) {
-          progress.add('Solicitar el período académico requerido por SGA', 'needs_input');
-          client.release();
-          client = null;
-          return res.status(422).json(
-            progress.attach({
-              ok: false,
-              code: 'RECEIPT_PERIOD_REQUIRED',
-              message: 'Selecciona el período académico de esta sanción antes de continuar.',
-            })
-          );
-        }
-        progress.add('Recibir el período académico seleccionado', 'completed');
-      }
-
       const { deudaId, linked, reactivated } = await blockReceiptForSanction(
         client,
         sanction,
         progress.run,
-        periodOverride,
         progress.setRequest
       );
 
@@ -2020,18 +2028,104 @@ router.post('/editar', requireMultasEditAccess, async (req, res) => {
       });
     }
 
-    const updateResult = await client.query(
-      `UPDATE multa
-       SET cat_multa = $1,
-           tipo_sancion = $2,
-           fecha_multa = $3,
-           fecha_modificacion = CURRENT_TIMESTAMP
-       WHERE id = $4
-         AND con_estado_multa = 'ACTIVA'
-         AND obs_multa IS NOT DISTINCT FROM $5`,
-      [categoria, tipoSancion, fechaValidation.fecha, multaId, scope.obs_multa]
-    );
+    const metadata = getSanctionReceiptMetadata(scope);
+    const previousDate = scope.fecha_multa_formateada || null;
+    const dateChanged = previousDate !== fechaValidation.fecha;
+    let updatedObservation = scope.obs_multa;
+    let sgaPeriodUpdate = null;
+
+    if (dateChanged && metadata.deudaId) {
+      if (!previousDate || ![1, 2, 3].includes(Number(metadata.periodo))) {
+        throw new Error(
+          'La deuda SGA vinculada no tiene fecha o período anterior válido para sincronizar el cambio.'
+        );
+      }
+      getSgaPeriodFromSanctionDate(previousDate);
+      const newPeriod = getSgaPeriodFromSanctionDate(fechaValidation.fecha);
+      if (typeof sgaDebtService.updateStudentDebtPeriod !== 'function') {
+        throw new Error('El servicio SGA no permite actualizar el período de la deuda vinculada.');
+      }
+
+      sgaPeriodUpdate = {
+        deudaId: metadata.deudaId,
+        codigo: scope.codigo_sancionado,
+        estado: metadata.estado,
+        oldDate: previousDate,
+        oldPeriod: Number(metadata.periodo),
+        newDate: fechaValidation.fecha,
+        newPeriod,
+      };
+      updatedObservation = serializeSanctionObservation(scope.obs_multa, {
+        periodo: newPeriod,
+        deudaId: metadata.deudaId,
+        estado: metadata.estado,
+      });
+      await sgaDebtService.updateStudentDebtPeriod({
+        deudaId: sgaPeriodUpdate.deudaId,
+        codigo: sgaPeriodUpdate.codigo,
+        fechaSancion: sgaPeriodUpdate.newDate,
+        periodo: sgaPeriodUpdate.newPeriod,
+        estado: sgaPeriodUpdate.estado,
+      });
+    }
+
+    const restoreSgaPeriod = async () => {
+      if (!sgaPeriodUpdate) return;
+      await sgaDebtService.updateStudentDebtPeriod({
+        deudaId: sgaPeriodUpdate.deudaId,
+        codigo: sgaPeriodUpdate.codigo,
+        fechaSancion: sgaPeriodUpdate.oldDate,
+        periodo: sgaPeriodUpdate.oldPeriod,
+        estado: sgaPeriodUpdate.estado,
+      });
+    };
+
+    let updateResult;
+    try {
+      updateResult = await client.query(
+        `UPDATE multa
+         SET cat_multa = $1,
+             tipo_sancion = $2,
+             fecha_multa = $3,
+             obs_multa = $4,
+             fecha_modificacion = CURRENT_TIMESTAMP
+         WHERE id = $5
+           AND con_estado_multa = 'ACTIVA'
+           AND obs_multa IS NOT DISTINCT FROM $6
+           AND fecha_multa IS NOT DISTINCT FROM $7::date`,
+        [
+          categoria,
+          tipoSancion,
+          fechaValidation.fecha,
+          updatedObservation,
+          multaId,
+          scope.obs_multa,
+          previousDate,
+        ]
+      );
+    } catch (error) {
+      try {
+        await restoreSgaPeriod();
+      } catch (rollbackError) {
+        throw new AggregateError(
+          [error, rollbackError],
+          'No se pudo guardar la edición y tampoco revertir el período actualizado en SGA.'
+        );
+      }
+      throw error;
+    }
     if (!updateResult.rowCount) {
+      try {
+        await restoreSgaPeriod();
+      } catch (rollbackError) {
+        throw new AggregateError(
+          [
+            new Error('La sanción cambió durante la edición y no se pudo guardar localmente.'),
+            rollbackError,
+          ],
+          'No se pudo guardar la edición y tampoco revertir el período actualizado en SGA.'
+        );
+      }
       client.release();
       return res.render('home/message_error', {
         message: 'No se pudo editar la sanción.',
@@ -2228,4 +2322,5 @@ module.exports.listingHelpers = {
   queryMultasRows,
   settleReceiptForSanction,
   validateFineEditDate,
+  getSgaPeriodFromSanctionDate,
 };

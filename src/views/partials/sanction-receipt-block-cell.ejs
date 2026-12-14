@@ -47,7 +47,6 @@
         id="sga-block-select-<%= sanction.id %>"
         data-sga-block-eligible="<%= seleccionable ? 'true' : 'false' %>"
         data-sga-inactivate-eligible="<%= puedeInactivar ? 'true' : 'false' %>"
-        data-sga-block-period="<%= sanction.periodo || '' %>"
         title="Seleccionar para acciones masivas"
         aria-label="Seleccionar la sanción <%= sanction.id %> para acciones masivas"
       >
@@ -57,7 +56,6 @@
       type="button"
       data-multa-id="<%= sanction.id %>"
       data-sga-block-active="<%= bloqueado ? 'true' : 'false' %>"
-      data-sga-block-period="<%= sanction.periodo || '' %>"
       aria-pressed="<%= bloqueado ? 'true' : 'false' %>"
       title="<%= toggleTitle %>"
       aria-label="<%= toggleTitle %>"

@@ -156,7 +156,7 @@ const SGA_OTHER_CONCEPT_TYPES = Object.freeze({
 
 // Código de concepto usado al crear deudas de bloqueo desde MILab.
 
-const SGA_MILAB_CONCEPT_CODE = 73;
+const SGA_MILAB_CONCEPT_CODE = 4;
 const SGA_ACTIVE_DEBT_STATE = '1';
 const SGA_INACTIVE_DEBT_STATE = '2';
 const SGA_SETTLED_DEBT_STATE = '5';
@@ -548,6 +548,98 @@ class SgaDebtService {
       estado: SGA_SETTLED_DEBT_STATE,
       fechaPago,
     });
+  }
+
+  buildDebtPeriodPayload({ deudaId, codigo, fechaSancion, periodo, estado } = {}) {
+    const idDeuda = Number(deudaId);
+    if (!Number.isInteger(idDeuda) || idDeuda <= 0) {
+      throw new Error('La sanción no tiene un identificador de deuda válido para SGA.');
+    }
+
+    const codigoEstudiante = normalizeNumericIdentifier(codigo);
+    if (!codigoEstudiante) {
+      throw new Error('La sanción no tiene un código de estudiante válido para SGA.');
+    }
+
+    const fecha = String(fechaSancion || '').slice(0, 10);
+    const anioSancion = Number(fecha.slice(0, 4));
+    const parsedDate = new Date(`${fecha}T00:00:00Z`);
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(fecha) ||
+      !Number.isInteger(anioSancion) ||
+      anioSancion <= 0 ||
+      !Number.isFinite(parsedDate.getTime()) ||
+      parsedDate.toISOString().slice(0, 10) !== fecha
+    ) {
+      throw new Error('La sanción no tiene una fecha válida para actualizar el período en SGA.');
+    }
+
+    const periodoAcademico = Number(periodo);
+    if (![1, 2, 3].includes(periodoAcademico)) {
+      throw new Error('El período académico no es válido para SGA.');
+    }
+
+    const debtState = String(estado ?? '').trim();
+    if (!['1', '2', '3', '4', '5'].includes(debtState)) {
+      throw new Error('El estado actual de la deuda SGA no es válido.');
+    }
+
+    return {
+      estado: debtState,
+      id: idDeuda,
+      codigo_estudiante: Number(codigoEstudiante),
+      anio: anioSancion,
+      periodo: periodoAcademico,
+    };
+  }
+
+  async updateStudentDebtPeriod({ deudaId, codigo, fechaSancion, periodo, estado } = {}) {
+    if (!this.isConfigured()) {
+      throw new Error('El servicio SGA no está configurado en este ambiente.');
+    }
+
+    const idDeuda = Number(deudaId);
+    const codigoEstudiante = normalizeNumericIdentifier(codigo);
+    const payload = this.buildDebtPeriodPayload({
+      deudaId,
+      codigo,
+      fechaSancion,
+      periodo,
+      estado,
+    });
+
+    const debts = await this.fetchDebtsByStudentCode(codigoEstudiante);
+    const linkedDebt = debts.find((debt) => String(debt?.DEU_ID ?? '').trim() === String(idDeuda));
+    if (!linkedDebt) {
+      throw new Error('No fue posible verificar en SGA la deuda vinculada antes de actualizarla.');
+    }
+
+    const currentState = String(linkedDebt.DEU_ESTADO ?? '').trim();
+    if (currentState !== payload.estado) {
+      throw new Error(
+        'El estado actual de la deuda SGA cambió; actualiza la sanción antes de editarla.'
+      );
+    }
+    if (currentState === SGA_SETTLED_DEBT_STATE) {
+      const fechaPago = String(linkedDebt.DEU_FECHA_PAGO || '').slice(0, 10);
+      const parsedPaymentDate = new Date(`${fechaPago}T00:00:00Z`);
+      if (
+        !/^\d{4}-\d{2}-\d{2}$/.test(fechaPago) ||
+        !Number.isFinite(parsedPaymentDate.getTime()) ||
+        parsedPaymentDate.toISOString().slice(0, 10) !== fechaPago
+      ) {
+        throw new Error('SGA no devolvió una fecha de pago válida para preservar la deuda pagada.');
+      }
+      payload.fecha_pago = fechaPago;
+    }
+
+    await this.requestPut(
+      `${this.buildDebtorsPath('deudores')}/${idDeuda}`,
+      { _putputdeudores_id: payload },
+      'application/json'
+    );
+
+    return idDeuda;
   }
 
   async updateStudentDebtState({ deudaId, codigo, fechaSancion, periodo, estado, fechaPago } = {}) {

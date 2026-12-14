@@ -4636,11 +4636,17 @@ body.app-shell .app-sanctions-report .tab-content {
 }
 
 body.app-shell .app-sanctions-table td:nth-child(2),
-body.app-shell .app-sanctions-table td:nth-child(3) {
+body.app-shell .app-sanctions-table td:nth-child(4) {
   min-width: 14rem;
   max-width: 24rem;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+body.app-shell .app-sanctions-table .app-sanction-date-column,
+body.app-shell .app-sanctions-table .app-sanction-date-cell {
+  min-width: 8rem;
+  white-space: nowrap;
 }
 
 body.app-shell .app-sanction-identification {
@@ -4682,6 +4688,37 @@ body.app-shell .app-sanction-state {
 
 body.app-shell .app-sanctions-table .app-sanction-actions {
   white-space: nowrap;
+}
+
+body.app-shell .app-sanctions-scroll-top {
+  position: fixed;
+  right: clamp(1rem, 3vw, 2rem);
+  bottom: clamp(1rem, 3vw, 2rem);
+  z-index: 1030;
+  display: inline-grid;
+  width: 3rem;
+  height: 3rem;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--app-accent, #df1b1b);
+  color: #fff;
+  box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 20%);
+  font-size: 1.25rem;
+}
+
+body.app-shell .app-sanctions-scroll-top[hidden] {
+  display: none;
+}
+
+body.app-shell .app-sanctions-scroll-top:hover {
+  background: var(--app-accent-deep, #b91818);
+}
+
+body.app-shell .app-sanctions-scroll-top:focus-visible {
+  outline: 3px solid var(--app-text-main, #212529);
+  outline-offset: 3px;
 }
 
 body.app-shell .app-sanction-icon-action {
@@ -4765,31 +4802,12 @@ dialog.app-sga-block-debug {
   color: inherit;
 }
 
-dialog.app-sga-block-period {
-  position: fixed;
-  inset: 0;
-  width: min(34rem, calc(100vw - 2rem));
-  max-height: calc(100vh - 2rem);
-  max-height: calc(100dvh - 2rem);
-  margin: auto;
-  padding: 0;
-  overflow: visible;
-  border: 0;
-  background: transparent;
-  color: var(--app-text-main, #212529);
-}
-
-dialog.app-sga-block-debug[open],
-dialog.app-sga-block-period[open] {
+dialog.app-sga-block-debug[open] {
   display: block;
 }
 
 dialog.app-sga-block-debug::backdrop {
   background: rgb(0 0 0 / 55%);
-}
-
-dialog.app-sga-block-period::backdrop {
-  background: rgb(0 0 0 / 62%);
 }
 
 dialog.app-sga-block-debug .modal-dialog {
@@ -4803,257 +4821,6 @@ dialog.app-sga-block-debug .modal-content {
 
 dialog.app-sga-block-debug .modal-body {
   overflow-y: auto;
-}
-
-.app-sga-period-panel {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  max-height: calc(100vh - 2rem);
-  max-height: calc(100dvh - 2rem);
-  overflow: hidden;
-  border: 1px solid var(--app-border, rgba(23, 23, 23, 0.12));
-  border-radius: 1.5rem;
-  background: var(--app-surface-strong, #fffaf2);
-  color: var(--app-text-main, #212529);
-  box-shadow: 0 1.5rem 4rem rgba(20, 24, 31, 0.28);
-  animation: app-sga-period-enter 180ms ease-out;
-}
-
-.app-sga-period-header {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.9rem;
-  padding: 1.35rem 1.5rem 1.1rem;
-  border-bottom: 1px solid var(--app-border, rgba(23, 23, 23, 0.12));
-  background: linear-gradient(
-    135deg,
-    var(--app-surface-muted, #f8f2e8),
-    var(--app-surface-strong, #fffaf2)
-  );
-}
-
-.app-sga-period-icon {
-  display: grid;
-  flex: 0 0 3rem;
-  width: 3rem;
-  height: 3rem;
-  place-items: center;
-  border-radius: 1rem;
-  background: rgba(223, 27, 27, 0.1);
-  color: var(--app-accent, #df1b1b);
-  font-size: 1.25rem;
-}
-
-.app-sga-period-heading {
-  min-width: 0;
-}
-
-.app-sga-period-eyebrow {
-  margin: 0 0 0.2rem;
-  color: var(--app-accent, #df1b1b);
-  font-size: 0.68rem;
-  font-weight: 800;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-}
-
-.app-sga-period-heading h2 {
-  margin: 0;
-  color: var(--app-text-main, #212529);
-  font-family: var(--app-font-display, inherit);
-  font-size: 1.2rem;
-  font-weight: 700;
-}
-
-.app-sga-period-heading > p:last-child {
-  margin: 0.25rem 0 0;
-  color: var(--app-text-muted, #62584d);
-  font-size: 0.84rem;
-}
-
-.app-sga-period-body {
-  min-height: 0;
-  padding: 1.25rem 1.5rem 1rem;
-  overflow-y: auto;
-}
-
-.app-sga-period-options {
-  display: grid;
-  gap: 0.65rem;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.app-sga-period-options legend {
-  margin-bottom: 0.65rem;
-  color: var(--app-text-main, #212529);
-  font-size: 0.88rem;
-  font-weight: 700;
-}
-
-.app-sga-period-choice {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 0.8rem;
-  min-height: 4.1rem;
-  margin: 0;
-  padding: 0.65rem 0.85rem;
-  border: 1px solid var(--app-border, rgba(23, 23, 23, 0.12));
-  border-radius: 0.9rem;
-  background: var(--app-surface-muted, rgba(255, 248, 238, 0.9));
-  color: var(--app-text-main, #212529);
-  cursor: pointer;
-  transition:
-    border-color 140ms ease,
-    background-color 140ms ease,
-    box-shadow 140ms ease;
-}
-
-.app-sga-period-choice:has(input:checked) {
-  border-color: var(--app-accent, #df1b1b);
-  background: rgba(223, 27, 27, 0.07);
-  box-shadow: 0 0 0 2px rgba(223, 27, 27, 0.08);
-}
-
-.app-sga-period-choice:focus-within {
-  outline: 2px solid var(--app-accent, #df1b1b);
-  outline-offset: 2px;
-}
-
-.app-sga-period-choice input {
-  appearance: none;
-  flex: 0 0 auto;
-  width: 1.15rem;
-  height: 1.15rem;
-  margin: 0;
-  border: 2px solid var(--app-text-muted, #62584d);
-  border-radius: 50%;
-  background: var(--app-surface-strong, #fffaf2);
-}
-
-.app-sga-period-choice input:checked {
-  border: 0.35rem solid var(--app-accent, #df1b1b);
-}
-
-.app-sga-period-number {
-  display: grid;
-  flex: 0 0 2rem;
-  width: 2rem;
-  height: 2rem;
-  place-items: center;
-  border-radius: 0.65rem;
-  background: var(--app-surface-strong, #fffaf2);
-  color: var(--app-text-main, #212529);
-  font-size: 0.9rem;
-  font-weight: 800;
-}
-
-.app-sga-period-copy {
-  display: flex;
-  min-width: 0;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 0.12rem;
-}
-
-.app-sga-period-copy strong {
-  font-size: 0.9rem;
-  line-height: 1.25;
-}
-
-.app-sga-period-copy small {
-  color: var(--app-text-muted, #62584d);
-  font-size: 0.75rem;
-}
-
-.app-sga-period-check {
-  color: var(--app-accent, #df1b1b);
-  opacity: 0;
-}
-
-.app-sga-period-choice:has(input:checked) .app-sga-period-check {
-  opacity: 1;
-}
-
-.app-sga-period-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.5rem;
-  margin: 1rem 0 0;
-  color: var(--app-text-muted, #62584d);
-  font-size: 0.76rem;
-  line-height: 1.5;
-}
-
-.app-sga-period-note > i {
-  flex: 0 0 auto;
-  margin-top: 0.08rem;
-  color: var(--app-accent, #df1b1b);
-}
-
-.app-sga-period-error {
-  margin: 0.75rem 0 0;
-  color: #b42318;
-  font-size: 0.82rem;
-  font-weight: 600;
-}
-
-.app-sga-period-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.65rem;
-  padding: 0.9rem 1.5rem 1.25rem;
-  border-top: 1px solid var(--app-border, rgba(23, 23, 23, 0.12));
-}
-
-.app-sga-period-footer .btn {
-  min-height: 2.7rem;
-  border-radius: 0.8rem;
-  padding-inline: 1rem;
-}
-
-@keyframes app-sga-period-enter {
-  from {
-    opacity: 0;
-    transform: translateY(0.5rem) scale(0.98);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@media (max-width: 479.98px) {
-  dialog.app-sga-block-period {
-    width: calc(100vw - 1.25rem);
-  }
-
-  .app-sga-period-header {
-    padding: 1.1rem 1rem 0.9rem;
-  }
-
-  .app-sga-period-body {
-    padding: 1rem 1rem 0.85rem;
-  }
-
-  .app-sga-period-footer {
-    padding: 0.8rem 1rem 1rem;
-  }
-
-  .app-sga-period-footer .btn {
-    flex: 1 1 50%;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .app-sga-period-panel {
-    animation: none;
-    transition: none;
-  }
 }
 
 .app-sga-block-debug-detail {

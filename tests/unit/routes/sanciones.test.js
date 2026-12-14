@@ -9,8 +9,11 @@ const { stripSanctionObservationMetadata } = require('../../../src/libs/sga-rece
 const routePath = path.resolve(__dirname, '../../../src/routes/api/sanciones.js');
 const dbPath = path.resolve(__dirname, '../../../src/libs/db.js');
 const notificationPath = path.resolve(__dirname, '../../../src/libs/email-notifications.js');
+const facultyScopePath = path.resolve(__dirname, '../../../src/libs/faculty-scope.js');
+const claimLibPath = path.resolve(__dirname, '../../../src/libs/sanction-claims.js');
 const student = { tipo: 'estudiante', documento: '123' };
 const lab = { tipo: 'laboratorista', documento: '456' };
+const coordinator = { tipo: 'coordinador', documento: 'coord-user' };
 
 function setup({
   user = student,
@@ -87,7 +90,25 @@ function setup({
         },
       },
     ],
+    [
+      facultyScopePath,
+      {
+        resolveCoordinatorAuthorizationScope: async () => ({
+          coordinatorDocument: '900',
+          facultyIds: [],
+          ualIds: [11],
+        }),
+        hasCoordinatorScope: (scope) =>
+          (scope?.ualIds?.length || 0) > 0 || (scope?.facultyIds?.length || 0) > 0,
+        buildMultaScopeFilter: (scope, paramIndex) =>
+          scope.ualIds?.length
+            ? { sql: `u.ual_id = ANY($${paramIndex}::int[])`, value: scope.ualIds }
+            : { sql: `u.facultad_id = ANY($${paramIndex}::int[])`, value: scope.facultyIds },
+      },
+    ],
   ];
+  originals.set(claimLibPath, require.cache[claimLibPath]);
+  delete require.cache[claimLibPath];
   for (const [modulePath, exports] of stubs) {
     originals.set(modulePath, require.cache[modulePath]);
     require.cache[modulePath] = { id: modulePath, filename: modulePath, loaded: true, exports };
@@ -239,7 +260,7 @@ test('admin impersonating a student still cannot submit a claim', async () => {
   }
 });
 
-test('responsible laboratorista submits a final response and the student is notified', async () => {
+test('laboratorista assigned to the UAL submits a final response and the student is notified', async () => {
   const fixture = setup({ user: lab });
   try {
     const response = await request(fixture.app).post('/reclamaciones/11/responder').send({
@@ -252,6 +273,33 @@ test('responsible laboratorista submits a final response and the student is noti
     assert.ok(fixture.calls.some((call) => call.sql === 'COMMIT'));
     assert.ok(!fixture.calls.some((call) => call.sql.includes('UPDATE multa')));
     assert.match(fixture.session.sanctionClaimFeedback.message, /no se modificó/);
+  } finally {
+    fixture.restore();
+  }
+});
+
+test('coordinator can view and answer claims in assigned UALs', async () => {
+  const fixture = setup({ user: coordinator, claimRows: [{ id: 11 }] });
+  try {
+    const inbox = await request(fixture.app).get('/reclamaciones');
+    assert.equal(inbox.status, 200);
+    assert.equal(inbox.body.locals.isCoordinator, true);
+    assert.equal(inbox.body.locals.readOnly, false);
+    const listQuery = fixture.calls.find((call) => call.sql.includes('SELECT r.*'));
+    assert.deepEqual(listQuery.params, [[11]]);
+    assert.match(listQuery.sql, /u\.ual_id = ANY\(\$1::int\[\]\)/);
+
+    const response = await request(fixture.app).post('/reclamaciones/11/responder').send({
+      respuesta: 'Se revisó la documentación',
+      decision: 'PROCEDE',
+    });
+    assert.equal(response.status, 303);
+    const update = fixture.calls.find((call) => call.sql.includes('UPDATE reclamacion_sancion'));
+    assert.match(update.sql, /respondido_por_id = r\.responsable_documento_id/);
+    assert.deepEqual(update.params, ['Se revisó la documentación', 'PROCEDE', 11, [11]]);
+    const audit = fixture.calls.find((call) => call.sql.includes('INSERT INTO log'));
+    assert.equal(audit.params[1], '900');
+    assert.equal(fixture.notifications.at(-1).recipient, 'estudiante@example.test');
   } finally {
     fixture.restore();
   }
@@ -319,57 +367,63 @@ test('failed audit rolls back and never sends the claim notice', async () => {
   }
 });
 
-test('inbox is restricted to assigned claims; admin and general coordinator can read all', async () => {
-  for (const [user, document] of [
-    [lab, '456'],
-    [{ tipo: 'admin' }, null],
-    [{ tipo: 'coordinador_general' }, null],
+test('inbox uses UAL scope for laboratoristas and coordinators; admin and general coordinator read all', async () => {
+  for (const [user, role, params] of [
+    [lab, 'laboratorista', ['456']],
+    [coordinator, 'coordinador', [[11]]],
+    [{ tipo: 'admin' }, 'admin', []],
+    [{ tipo: 'coordinador_general' }, 'coordinador_general', []],
   ]) {
     const fixture = setup({ user });
     try {
       const response = await request(fixture.app).get('/reclamaciones');
       assert.equal(response.body.view, 'home/reclamaciones_sanciones');
       const query = fixture.calls.find((call) => call.sql.includes('SELECT r.*'));
-      assert.deepEqual(query.params, [document]);
-      if (user === lab) {
-        assert.match(query.sql, /r\.responsable_documento_id = \$1/);
+      assert.deepEqual(query.params, params);
+      assert.match(query.sql, /log\.accion = 'Responder reclamación de sanción'/);
+      assert.match(query.sql, /log\.persona = 'Reclamación #' \|\| r\.id::text/);
+      assert.doesNotMatch(query.sql, /respondido_por_coordinador_id/);
+      if (role === 'laboratorista') {
         assert.match(query.sql, /lu\.laboratorista_documento_id = \$1/);
         assert.match(query.sql, /lu\.ual_id = m\.ual_id/);
         assert.match(query.sql, /lu\.activo = TRUE/);
+        assert.doesNotMatch(query.sql, /r\.responsable_documento_id = \$1/);
+      } else if (role === 'coordinador') {
+        assert.match(query.sql, /u\.ual_id = ANY\(\$1::int\[\]\)/);
       } else {
-        assert.match(query.sql, /\$1::text IS NULL OR/);
+        assert.match(query.sql, /WHERE TRUE/);
       }
-      assert.equal(response.body.locals.readOnly, user.tipo === 'coordinador_general');
+      assert.equal(response.body.locals.readOnly, role === 'coordinador_general');
     } finally {
       fixture.restore();
     }
   }
 });
 
+test('claims view receives observations without internal SGA metadata', async () => {
+  const fixture = setup({
+    user: lab,
+    claimRows: [
+      {
+        id: 11,
+        obs_multa: 'Observación visible\n[[MILAB_SGA:v1;periodo=2;id=84721;estado=2]]',
+      },
+    ],
+  });
+
+  try {
+    const response = await request(fixture.app).get('/reclamaciones');
+
+    assert.equal(response.status, 200);
+    assert.equal(response.body.locals.claims[0].obs_multa, 'Observación visible');
+    assert.doesNotMatch(response.body.locals.claims[0].obs_multa, /MILAB_SGA/);
+  } finally {
+    fixture.restore();
+  }
+});
+
 test('laboratorista can open the claims form with no claims and receives an empty result', async () => {
   const fixture = setup({ user: lab });
-
-  test('claims view receives observations without internal SGA metadata', async () => {
-    const fixture = setup({
-      user: lab,
-      claimRows: [
-        {
-          id: 11,
-          obs_multa: 'Observación visible\n[[MILAB_SGA:v1;periodo=2;id=84721;estado=2]]',
-        },
-      ],
-    });
-
-    try {
-      const response = await request(fixture.app).get('/reclamaciones');
-
-      assert.equal(response.status, 200);
-      assert.equal(response.body.locals.claims[0].obs_multa, 'Observación visible');
-      assert.doesNotMatch(response.body.locals.claims[0].obs_multa, /MILAB_SGA/);
-    } finally {
-      fixture.restore();
-    }
-  });
   try {
     const response = await request(fixture.app).get('/reclamaciones');
     assert.equal(response.status, 200);

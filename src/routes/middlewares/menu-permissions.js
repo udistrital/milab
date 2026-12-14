@@ -87,7 +87,13 @@ function hasRouteLevelApiAuthorization(pathname, method) {
   }
 
   const prefix = '/milab/api/capacitacion-cursos';
-  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+  const claimsInbox = '/milab/api/sanciones/reclamaciones';
+  return (
+    pathname === prefix ||
+    pathname.startsWith(`${prefix}/`) ||
+    pathname === claimsInbox ||
+    pathname.startsWith(`${claimsInbox}/`)
+  );
 }
 
 function selectPrioritizedMenuIds(candidates, menuRows) {

@@ -50,14 +50,9 @@ function createElement() {
   };
 }
 
-function createHarness({
-  active,
-  serverResponse,
-  adminDebug = false,
-  pendingRecovery = false,
-  storedPeriod = '2',
-}) {
+function createHarness({ active, serverResponse, adminDebug = false, pendingRecovery = false }) {
   const listeners = new Map();
+  const selectors = [];
   const requests = [];
   const confirmations = [];
   const notifications = [];
@@ -73,19 +68,10 @@ function createHarness({
         close: createElement(),
       }
     : null;
-  const periodElements = {
-    dialog: createElement(),
-    context: createElement(),
-    error: createElement(),
-    confirm: createElement(),
-    cancel: createElement(),
-    options: ['1', '2', '3'].map((value) => Object.assign(createElement(), { value })),
-  };
   const toggle = {
     dataset: {
       multaId: '342',
       sgaBlockActive: String(active),
-      sgaBlockPeriod: storedPeriod,
     },
     disabled: false,
     addEventListener(eventName, listener) {
@@ -104,6 +90,7 @@ function createHarness({
   };
   const document = {
     querySelector(selector) {
+      selectors.push(selector);
       if (selector === 'meta[name="csrf-token"]') return { content: 'token' };
       const debugSelectors = {
         '[data-sga-block-debug]': 'dialog',
@@ -115,17 +102,10 @@ function createHarness({
         '[data-sga-block-debug-close]': 'close',
       };
       if (debugElements?.[debugSelectors[selector]]) return debugElements[debugSelectors[selector]];
-      const periodSelectors = {
-        '[data-sga-block-period-dialog]': 'dialog',
-        '[data-sga-block-period-context]': 'context',
-        '[data-sga-block-period-error]': 'error',
-        '[data-sga-block-period-confirm]': 'confirm',
-        '[data-sga-block-period-cancel]': 'cancel',
-      };
-      return periodElements[periodSelectors[selector]] || null;
+      return null;
     },
     querySelectorAll(selector) {
-      if (selector === '[data-sga-block-period-option]') return periodElements.options;
+      selectors.push(selector);
       if (selector === '.app-sga-block-reconcile') {
         return pendingRecoveryButton ? [pendingRecoveryButton] : [];
       }
@@ -154,9 +134,10 @@ function createHarness({
     notifications,
     requests,
     getReloadCount: () => reloadCount,
+    didRequestPeriodPicker: () =>
+      selectors.some((selector) => selector.includes('sga-block-period')),
     toggle,
     debugElements,
-    periodElements,
     pendingRecoveryButton,
   };
 }
@@ -173,38 +154,14 @@ test('check action activates an inactive SGA receipt block', async () => {
   assert.equal(harness.getReloadCount(), 1);
 });
 
-test('legacy sanction asks the actor for a period and sends it to the API', async () => {
-  const harness = createHarness({ active: false, storedPeriod: '' });
-  const request = harness.click();
+test('legacy sanction blocks without asking for a period or sending a period override', async () => {
+  const harness = createHarness({ active: false });
+  await harness.click();
 
-  assert.equal(harness.periodElements.dialog.open, true);
-  assert.match(harness.periodElements.context.textContent, /sanción 342/);
-  harness.periodElements.options[0].checked = true;
-  harness.periodElements.confirm.click();
-  await request;
-
-  assert.match(harness.confirmations[0], /Se usará el período 1/);
-  assert.deepEqual(JSON.parse(harness.requests[0].options.body), { periodo: '1' });
+  assert.equal(harness.didRequestPeriodPicker(), false);
+  assert.match(harness.confirmations[0], /fecha de sanción/);
+  assert.deepEqual(JSON.parse(harness.requests[0].options.body), {});
   assert.equal(harness.getReloadCount(), 1);
-});
-
-test('period picker requires a choice and displays an inline validation message', async () => {
-  const harness = createHarness({ active: false, storedPeriod: '' });
-  const request = harness.click();
-
-  harness.periodElements.confirm.click();
-  assert.equal(harness.periodElements.error.hidden, false);
-  assert.match(harness.periodElements.error.textContent, /Selecciona el período académico/);
-  assert.equal(harness.periodElements.dialog.open, true);
-
-  harness.periodElements.options.forEach((option) => {
-    option.checked = false;
-  });
-  harness.periodElements.options[1].checked = true;
-  harness.periodElements.confirm.click();
-  await request;
-
-  assert.deepEqual(JSON.parse(harness.requests[0].options.body), { periodo: '2' });
 });
 
 test('X action inactivates an active SGA receipt block', async () => {

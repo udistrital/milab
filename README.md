@@ -58,7 +58,8 @@ Implementación: [política](src/libs/session-policy.js), [control del servidor]
   | `4`    | ABONADA  | Deuda abonada; no equivale a PAGADA.                                           |
   | `5`    | PAGADA   | Deuda pagada; MiLab actualiza a este estado al saldar la sanción vinculada.    |
 
-- El bloqueo de recibo creado por MiLab usa `DEU_CPTO_COD = 73` (`MILAB LABORATORIO`).
+- El bloqueo de recibo creado por MiLab envía `DEU_CPTO_COD = 4`, según la configuración solicitada para este módulo.
+- El período `DEU_PER` se calcula con la fecha de sanción: enero-junio usa `1` y julio-diciembre usa `3`. Al editar la fecha de una sanción vinculada, MiLab actualiza el año y período de su deuda SGA conservando el estado existente.
 - Al aplazar o saldar, MiLab actualiza la deuda en SGA por su `DEU_ID` vinculado; si la sanción no tiene una deuda asociada, no envía esa actualización. La consulta de deudas de laboratorio considera los estados `1` y `2`; excluye las de biblioteca si `DEU_MATERIAL` contiene "biblioteca" (sin distinguir mayúsculas ni tildes).
 - Compatibilidad: el campo local legado `sga_deuda_estado` usaba `4` como marcador interno de deuda saldada. El estado real de SGA se conserva en los metadatos de la observación; en SGA, `4` significa ABONADA y `5` significa PAGADA.
 - Los datos de `academica_pruebas` y `servicios_academicos_produccion` son independientes: una deuda registrada en producción puede no existir en pruebas. Para diagnosticar faltantes, verificar tanto el servicio seleccionado por ambiente como el estado devuelto; una respuesta válida sin registros no es un error de conexión.
@@ -596,6 +597,11 @@ El mismo script único
 crea la tabla `reclamacion_sancion`, sus restricciones y los menús y permisos.
 Para instalaciones nuevas, `sql-scripts/prod/db_structure.sql` y
 `sql-scripts/prod/db_seed_system.sql` ya incluyen estos cambios.
+Para habilitar la atribución de respuestas de coordinadores en instalaciones
+existentes, aplica también la extensión idempotente de
+[`sql-scripts/preprod/db_structure_inventarios.sql`](sql-scripts/preprod/db_structure_inventarios.sql),
+que agrega el campo de respuesta del coordinador y actualiza la restricción de
+integridad. Debe aplicarse antes de desplegar esta versión.
 
 - **Estudiantes:** Cuenta → Mis sanciones (`/milab/api/sanciones/mis-sanciones`),
   también accesible desde el perfil mediante **Mis sanciones y reclamaciones**.
@@ -603,9 +609,13 @@ Para instalaciones nuevas, `sql-scripts/prod/db_structure.sql` y
   permiten enviar un texto de 1 a 500 caracteres, con confirmación. No se permite
   editar, reabrir ni enviar una segunda reclamación para la misma sanción.
 - **Laboratoristas:** Sanciones → Reclamaciones. El responsable registrado en
-  la sanción recibe el caso, un aviso en MILab y un correo. Puede enviar una
-  única respuesta de 1 a 500 caracteres, indicando `PROCEDE` o `NO_PROCEDE`.
-  No se modifica automáticamente el estado de la sanción.
+  la sanción recibe el caso, un aviso en MILab y un correo. Cualquier
+  laboratorista activo asignado a la misma UAL puede consultar y responder la
+  reclamación con un texto de 1 a 500 caracteres, indicando `PROCEDE` o
+  `NO_PROCEDE`. No se modifica automáticamente el estado de la sanción.
+- **Coordinadores:** pueden consultar y responder las reclamaciones de las UAL
+  dentro de su alcance. La respuesta queda atribuida al coordinador que la
+  registró; la reasignación permanece exclusiva del administrador.
 - **Seguimiento:** el estudiante recibe un aviso de respuesta y puede marcarla
   como leída. La reclamación y la respuesta siguen disponibles al saldar la
   sanción. «Ver detalle» del listado de sanciones también carga ese historial,

@@ -46,31 +46,36 @@ async function saveReceiptState(db, row, metadata, estado) {
   return { deudaId: metadata.deudaId, updated: true };
 }
 
-async function updateReceiptForSanction(db, row, estado) {
+async function updateReceiptForSanction(db, row, estado, periodOverride = null) {
   const metadata = receiptMetadata(row);
   if (!metadata) {
     throw new Error('La sanción no tiene una deuda SGA vinculada con período válido.');
   }
 
+  const periodo = Number(periodOverride ?? metadata.periodo);
+  if (![1, 2, 3].includes(periodo)) {
+    throw new Error('El período académico de la deuda SGA no es válido.');
+  }
+  const updatedMetadata = { ...metadata, periodo };
   const date = row.fecha_multa_formateada || row.fecha_multa;
   await sgaDebtService.updateStudentDebtState({
     deudaId: metadata.deudaId,
     codigo: row.codigo_sancionado,
     fechaSancion: date,
-    periodo: metadata.periodo,
+    periodo,
     estado,
     fechaPago: estado === SGA_DEBT_SETTLED_STATE ? todayInBogota() : undefined,
   });
 
-  return saveReceiptState(db, row, metadata, estado);
+  return saveReceiptState(db, row, updatedMetadata, estado);
 }
 
 async function settleReceiptForSanction(db, row) {
   return updateReceiptForSanction(db, row, SGA_DEBT_SETTLED_STATE);
 }
 
-async function setReceiptActiveForSanction(db, row) {
-  return updateReceiptForSanction(db, row, SGA_DEBT_ACTIVE_STATE);
+async function setReceiptActiveForSanction(db, row, periodOverride = null) {
+  return updateReceiptForSanction(db, row, SGA_DEBT_ACTIVE_STATE, periodOverride);
 }
 
 async function setReceiptInactiveForSanction(db, row) {

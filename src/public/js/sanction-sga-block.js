@@ -62,12 +62,6 @@
   const debugDetailContainer = document.querySelector('[data-sga-block-debug-detail-container]');
   const debugDetail = document.querySelector('[data-sga-block-debug-detail]');
   const debugClose = document.querySelector('[data-sga-block-debug-close]');
-  const periodDialog = document.querySelector('[data-sga-block-period-dialog]');
-  const periodOptions = Array.from(document.querySelectorAll('[data-sga-block-period-option]'));
-  const periodContext = document.querySelector('[data-sga-block-period-context]');
-  const periodError = document.querySelector('[data-sga-block-period-error]');
-  const periodConfirm = document.querySelector('[data-sga-block-period-confirm]');
-  const periodCancel = document.querySelector('[data-sga-block-period-cancel]');
   let reloadAfterDebugClose = false;
 
   if (debugDialog) {
@@ -80,64 +74,6 @@
   }
   if (debugClose) {
     debugClose.addEventListener('click', () => debugDialog?.close());
-  }
-
-  async function chooseReceiptPeriod(sanctionId) {
-    if (!periodDialog || !periodOptions.length || !periodConfirm || !periodCancel) {
-      console.error('No está disponible el selector de período académico para SGA.');
-      await notify(
-        'No está disponible el selector de período académico. Actualiza la página e inténtalo de nuevo.'
-      );
-      return null;
-    }
-
-    return new Promise((resolve) => {
-      let completed = false;
-      const finish = (value) => {
-        if (completed) return;
-        completed = true;
-        periodConfirm.removeEventListener('click', onConfirm);
-        periodCancel.removeEventListener('click', onCancel);
-        periodDialog.removeEventListener('cancel', onDialogCancel);
-        if (periodDialog.open) periodDialog.close();
-        resolve(value);
-      };
-      const onConfirm = () => {
-        const selected = String(periodOptions.find((option) => option.checked)?.value || '');
-        if (!['1', '2', '3'].includes(selected)) {
-          if (periodError) {
-            periodError.textContent = 'Selecciona el período académico antes de continuar.';
-            periodError.hidden = false;
-          }
-          periodOptions[0].focus();
-          return;
-        }
-        finish(selected);
-      };
-      const onCancel = () => finish(null);
-      const onDialogCancel = (event) => {
-        event.preventDefault();
-        finish(null);
-      };
-
-      periodOptions.forEach((option) => {
-        option.checked = false;
-      });
-      if (periodContext) {
-        periodContext.textContent = sanctionId
-          ? `Período académico para la sanción ${sanctionId}.`
-          : '';
-      }
-      if (periodError) {
-        periodError.textContent = '';
-        periodError.hidden = true;
-      }
-      periodConfirm.addEventListener('click', onConfirm);
-      periodCancel.addEventListener('click', onCancel);
-      periodDialog.addEventListener('cancel', onDialogCancel);
-      periodDialog.showModal();
-      periodOptions[0].focus();
-    });
   }
 
   function renderDebugSteps(steps, request = null) {
@@ -296,18 +232,10 @@
     toggle.addEventListener('click', async function () {
       const multaId = toggle.dataset.multaId;
       const isActive = toggle.dataset.sgaBlockActive === 'true';
-      let selectedPeriod = null;
-      const storedPeriod = String(toggle.dataset.sgaBlockPeriod || '');
-      if (!isActive && !['1', '2', '3'].includes(storedPeriod)) {
-        selectedPeriod = await chooseReceiptPeriod(multaId);
-        if (!selectedPeriod) return;
-      }
       const accepted = await confirmAction(
         isActive
           ? '¿Inactivar temporalmente en SGA el bloqueo de recibo de pago de esta sanción?'
-          : `¿Activar el bloqueo de recibo de pago en SGA para esta sanción?${
-              selectedPeriod ? ` Se usará el período ${selectedPeriod}.` : ''
-            }`
+          : '¿Activar el bloqueo de recibo de pago en SGA para esta sanción? El período se calculará desde la fecha de sanción.'
       );
       if (!accepted) return;
 
@@ -317,7 +245,7 @@
       try {
         result = await postJson(
           `${BASE}/${encodeURIComponent(multaId)}/${isActive ? 'inactivar-recibo' : 'bloquear-recibo'}`,
-          selectedPeriod ? { periodo: selectedPeriod } : {}
+          {}
         );
       } catch (error) {
         toggle.disabled = false;
@@ -450,26 +378,14 @@
         return;
       }
 
-      const periodos = {};
-      for (const checkbox of selectedCheckboxes().filter(
-        (item) => item.dataset.sgaBlockEligible === 'true'
-      )) {
-        const storedPeriod = String(checkbox.dataset.sgaBlockPeriod || '');
-        if (['1', '2', '3'].includes(storedPeriod)) continue;
-        const selectedPeriod = await chooseReceiptPeriod(checkbox.value);
-        if (!selectedPeriod) return;
-        periodos[checkbox.value] = selectedPeriod;
-      }
-
       const accepted = await confirmAction(
-        `¿Generar el bloqueo de recibo de pago en SGA para ${ids.length} sanción(es)?`
+        `¿Generar el bloqueo de recibo de pago en SGA para ${ids.length} sanción(es)? El período de cada sanción se calculará desde su fecha.`
       );
       if (!accepted) return;
 
       bulkButton.disabled = true;
       const { ok, payload } = await postJson(`${BASE}/bloquear-recibo-masivo`, {
         multa_ids: ids,
-        periodos,
       });
 
       if (!ok) {

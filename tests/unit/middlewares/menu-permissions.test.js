@@ -9,11 +9,9 @@ const middlewarePath = path.resolve(
 const dbPath = path.resolve(__dirname, '../../../src/libs/db.js');
 const authPath = path.resolve(__dirname, '../../../src/routes/middlewares/auth.js');
 
-test('claim submissions and responses resolve their own menu permissions rather than the entire sanctions module', async () => {
+test('student claim submissions resolve their own menu permissions rather than the whole sanctions module', async () => {
   for (const [route, parent] of [
     ['/milab/api/sanciones/mis-sanciones/9/reclamar', '/milab/api/sanciones/mis-sanciones'],
-    ['/milab/api/sanciones/reclamaciones/11/responder', '/milab/api/sanciones/reclamaciones'],
-    ['/milab/api/sanciones/reclamaciones/11/reasignar', '/milab/api/sanciones/reclamaciones'],
   ]) {
     const loaded = loadMiddleware({
       poolQueryImpl: async (sql) =>
@@ -36,6 +34,40 @@ test('claim submissions and responses resolve their own menu permissions rather 
       assert.ok(loaded.getCalls()[0].params[0].includes(parent));
       assert.equal(called, false);
       assert.equal(res.rendered.view, 'home/message_error');
+    } finally {
+      loaded.restore();
+    }
+  }
+});
+
+test('claims inbox requests defer to route-level role and UAL authorization', async () => {
+  for (const [method, route, role] of [
+    ['GET', '/milab/api/sanciones/reclamaciones', 'coordinador'],
+    ['POST', '/milab/api/sanciones/reclamaciones/11/responder', 'laboratorista'],
+    ['POST', '/milab/api/sanciones/reclamaciones/11/reasignar', 'admin'],
+  ]) {
+    const loaded = loadMiddleware({
+      poolQueryImpl: async () => {
+        throw new Error('inbox routes should use their own authorization');
+      },
+    });
+    try {
+      let called = false;
+      const res = createResponse();
+      await loaded.menuPermissionMiddleware(
+        {
+          method,
+          originalUrl: route,
+          session: { user: { tipo: role } },
+        },
+        res,
+        () => {
+          called = true;
+        }
+      );
+      assert.equal(called, true);
+      assert.equal(res.rendered, null);
+      assert.equal(loaded.getCalls().length, 0);
     } finally {
       loaded.restore();
     }
