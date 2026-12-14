@@ -58,7 +58,7 @@ Implementación: [política](src/libs/session-policy.js), [control del servidor]
   | `4`    | ABONADA  | Deuda abonada; no equivale a PAGADA.                                           |
   | `5`    | PAGADA   | Deuda pagada; MiLab actualiza a este estado al saldar la sanción vinculada.    |
 
-- El bloqueo de recibo creado por MiLab envía `DEU_CPTO_COD = 4`, según la configuración solicitada para este módulo.
+- El bloqueo de recibo creado por MiLab envía `DEU_CPTO_COD = 73` (MILAB LABORATORIO); la conciliación aún reconoce deudas históricas creadas con el código `4`.
 - El período `DEU_PER` se calcula con la fecha de sanción: enero-junio usa `1` y julio-diciembre usa `3`. Al editar la fecha de una sanción vinculada, MiLab actualiza el año y período de su deuda SGA conservando el estado existente.
 - Al aplazar o saldar, MiLab actualiza la deuda en SGA por su `DEU_ID` vinculado; si la sanción no tiene una deuda asociada, no envía esa actualización. La consulta de deudas de laboratorio considera los estados `1` y `2`; excluye las de biblioteca si `DEU_MATERIAL` contiene "biblioteca" (sin distinguir mayúsculas ni tildes).
 - Compatibilidad: el campo local legado `sga_deuda_estado` usaba `4` como marcador interno de deuda saldada. El estado real de SGA se conserva en los metadatos de la observación; en SGA, `4` significa ABONADA y `5` significa PAGADA.

@@ -156,7 +156,7 @@ const SGA_OTHER_CONCEPT_TYPES = Object.freeze({
 
 // Código de concepto usado al crear deudas de bloqueo desde MILab.
 
-const SGA_MILAB_CONCEPT_CODE = 4;
+const SGA_MILAB_CONCEPT_CODE = 73;
 const SGA_ACTIVE_DEBT_STATE = '1';
 const SGA_INACTIVE_DEBT_STATE = '2';
 const SGA_SETTLED_DEBT_STATE = '5';

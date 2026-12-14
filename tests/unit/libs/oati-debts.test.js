@@ -85,7 +85,7 @@ test('student debt registration builds and sends the complete OATI request envel
     fecha: '2026-09-28',
     periodo: 2,
   });
-  assert.equal(payload.DEU_CPTO_COD, 4);
+  assert.equal(payload.DEU_CPTO_COD, 73);
   const request = service.buildDebtRegistrationRequest(payload);
 
   assert.equal(request.serviceName, 'academica_pruebas');
