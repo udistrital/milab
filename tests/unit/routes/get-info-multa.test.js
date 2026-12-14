@@ -544,7 +544,7 @@ test('get-info-multa shows a history notice instead of failing when the user sco
     assert.equal(response.body.view, 'home/sancion-person-actions');
     assert.equal(
       response.body.locals.sanctionHistoryError,
-      'El coordinador no tiene facultades asociadas.'
+      'El coordinador no tiene UALs, dependencias ni facultades asociadas.'
     );
     assert.deepEqual(response.body.locals.sanctionHistory, []);
   } finally {
