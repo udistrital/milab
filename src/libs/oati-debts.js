@@ -376,12 +376,16 @@ class SgaDebtService {
     return detail.includes('biblioteca');
   }
 
-  isBlockingDebt(debt) {
+  isLaboratoryDebt(debt) {
+    const conceptCode = normalizeSgaConceptCode(debt?.DEU_CPTO_COD);
     return (
-      this.isActiveDebt(debt) &&
-      Boolean(resolveSgaLaboratoryConceptName(debt?.DEU_CPTO_COD)) &&
-      !this.isLibraryDebt(debt)
+      Boolean(resolveSgaLaboratoryConceptName(conceptCode)) &&
+      (conceptCode === String(SGA_MILAB_CONCEPT_CODE) || !this.isLibraryDebt(debt))
     );
+  }
+
+  isBlockingDebt(debt) {
+    return this.isActiveDebt(debt) && this.isLaboratoryDebt(debt);
   }
 
   buildDebtorsPath(suffix = '') {
@@ -1069,8 +1073,7 @@ class SgaDebtService {
         if (!this.isActiveDebt(debt)) return;
         const conceptCode = debt?.DEU_CPTO_COD;
         if (!resolveSgaConceptName(conceptCode)) return;
-        const isLaboratoryDebt =
-          Boolean(resolveSgaLaboratoryConceptName(conceptCode)) && !this.isLibraryDebt(debt);
+        const isLaboratoryDebt = this.isLaboratoryDebt(debt);
         if (!isLaboratoryDebt && !includeOtherDebts) return;
 
         const debtCode = normalizeNumericIdentifier(debt?.DEU_EST_COD);

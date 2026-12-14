@@ -423,6 +423,12 @@ test('SgaDebtService keeps only active debts with concept codes in the allowed c
     DEU_CPTO_COD: '4',
     DEU_MATERIAL: 'TABLET LENOVO PLACA 123',
   };
+  const milabDebt = {
+    DEU_ID: '6',
+    DEU_ESTADO: '1',
+    DEU_CPTO_COD: '73',
+    DEU_MATERIAL: 'Biblioteca - multa MILAB',
+  };
   const libraryDebts = [
     { DEU_ID: '5', DEU_ESTADO: '1', DEU_CPTO_COD: '1', DEU_MATERIAL: 'Biblioteca' },
     { DEU_ID: '2', DEU_ESTADO: '2', DEU_CPTO_COD: '1', DEU_MATERIAL: 'Biblioteca' },
@@ -435,14 +441,16 @@ test('SgaDebtService keeps only active debts with concept codes in the allowed c
     },
   ];
   const { service } = createService({
-    debtResponse: { deudas: { estudiantes: [labDebt, ...libraryDebts] } },
+    debtResponse: { deudas: { estudiantes: [labDebt, milabDebt, ...libraryDebts] } },
   });
 
   const result = await service.getActiveDebts({ codigo: '20161104039' });
 
-  assert.equal(result.length, 1);
+  assert.equal(result.length, 2);
   assert.equal(result[0].DEU_ID, labDebt.DEU_ID);
   assert.equal(result[0].DEU_CPTO_NOMBRE, 'LABORATORIO DE QUIMICA');
+  assert.equal(result[1].DEU_ID, milabDebt.DEU_ID);
+  assert.equal(result[1].DEU_CPTO_NOMBRE, 'MILAB LABORATORIO');
 });
 
 test('SgaDebtService classifies library debts by the reported detail', () => {
@@ -464,6 +472,14 @@ test('SgaDebtService classifies library debts by the reported detail', () => {
   );
   assert.equal(
     service.isBlockingDebt({ DEU_ESTADO: '1', DEU_CPTO_COD: '73', DEU_MATERIAL: 'Multa MiLab' }),
+    true
+  );
+  assert.equal(
+    service.isBlockingDebt({
+      DEU_ESTADO: '1',
+      DEU_CPTO_COD: '73',
+      DEU_MATERIAL: 'Biblioteca - multa MILAB',
+    }),
     true
   );
   assert.equal(
@@ -530,7 +546,7 @@ test('queryStudent filters by allowed concept code and deduplicates SGA debts', 
             DEU_ID: '555',
             DEU_ESTADO: '1',
             DEU_CPTO_COD: '73',
-            DEU_MATERIAL: 'Multa MiLab',
+            DEU_MATERIAL: 'Biblioteca - multa MILAB',
           },
           {
             DEU_ID: '333',
