@@ -579,13 +579,70 @@ test('aprobacion_multa does not defer locally when SGA inactivation fails', asyn
   });
 
   try {
-    const response = await request(buildApp(loaded.route))
+    const response = await request(buildApp(loaded.route, { tipo: 'admin' }))
       .post('/aplazar')
       .type('form')
       .send({ multa_id: '33' });
 
-    assert.equal(response.status, 200);
+    assert.equal(response.status, 500);
     assert.match(response.body.locals.message, /No se pudo aplazar la sanción en SGA/);
+    assert.match(response.body.locals.adminErrorDetail, /SGA no disponible/);
+    assert.equal(localUpdateCount, 0);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('aprobacion_multa reports SGA unavailability with the original admin diagnostic', async () => {
+  let localUpdateCount = 0;
+  const cause = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+  const unavailableError = Object.assign(
+    new Error('No fue posible conectar con los servicios OATI.'),
+    { code: 'OATI_UNAVAILABLE', cause }
+  );
+  const loaded = loadRoute({
+    setSgaDebtInactiveForMultaIdImpl: async () => {
+      throw unavailableError;
+    },
+    queryImpl: async (sql) => {
+      if (sql.includes('SELECT m.obs_multa')) {
+        return {
+          rows: [
+            {
+              obs_multa: serializeSanctionObservation('Bloqueo SGA', {
+                periodo: 2,
+                deudaId: '84721',
+                estado: '1',
+              }),
+            },
+          ],
+        };
+      }
+
+      if (sql.includes("SET con_estado_multa = 'APLAZADA'")) localUpdateCount += 1;
+      return { rows: [], rowCount: 1 };
+    },
+  });
+
+  try {
+    const response = await request(buildApp(loaded.route, { tipo: 'admin' }))
+      .post('/aplazar')
+      .type('form')
+      .send({ multa_id: '33' });
+
+    assert.equal(response.status, 503);
+    assert.equal(response.body.locals.message, 'No se pudo aplazar la sanción en SGA.');
+    assert.equal(
+      response.body.locals.message2,
+      'Los servicios SGA no están disponibles temporalmente. Intenta nuevamente.'
+    );
+    assert.match(
+      response.body.locals.adminErrorDetail,
+      /No fue posible conectar con los servicios OATI/
+    );
+    assert.match(response.body.locals.adminErrorDetail, /OATI_UNAVAILABLE/);
+    assert.match(response.body.locals.adminErrorDetail, /ECONNRESET/);
+    assert.match(response.body.locals.adminErrorDetail, /Estado HTTP: 503/);
     assert.equal(localUpdateCount, 0);
   } finally {
     loaded.restore();

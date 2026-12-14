@@ -52,6 +52,22 @@ function buildAdminErrorDetail(error, req, status) {
     lines.push(`Codigo: ${error.code}`);
   }
 
+  let cause = error.cause;
+  let causeDepth = 1;
+  while (cause && causeDepth <= 3) {
+    lines.push(
+      `Causa ${causeDepth}: ${cause.name || 'Error'}: ${cause.message || 'Sin detalle disponible.'}`
+    );
+    if (cause.code) {
+      lines.push(`Codigo causa ${causeDepth}: ${cause.code}`);
+    }
+    if (Number.isInteger(cause.response?.status)) {
+      lines.push(`Estado HTTP upstream ${causeDepth}: ${cause.response.status}`);
+    }
+    cause = cause.cause;
+    causeDepth += 1;
+  }
+
   if (Number.isInteger(status)) {
     lines.push(`Estado HTTP: ${status}`);
   }
