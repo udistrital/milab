@@ -100,6 +100,29 @@ test('empty laboratorista claims inbox is clear and does not show an empty table
   assert.doesNotMatch(html, /<table class="table/);
 });
 
+test('claims inbox renders a fallback for missing or invalid creation dates', async () => {
+  const html = await ejs.renderFile(
+    path.resolve(__dirname, '../../../src/views/home/reclamaciones_sanciones.ejs'),
+    {
+      tipo: 'laboratorista',
+      cspNonce: 'test',
+      csrfToken: 'token',
+      feedback: null,
+      claims: [
+        { id: 11, fecha_creacion: null },
+        { id: 12 },
+        { id: 13, fecha_creacion: 'invalid-date' },
+      ],
+      laboratoristas: [],
+      isAdmin: false,
+      readOnly: true,
+    }
+  );
+
+  assert.equal((html.match(/Fecha no disponible/g) || []).length, 3);
+  assert.equal((html.match(/data-order=""/g) || []).length, 3);
+});
+
 test('coordinator can respond to UAL claims but cannot reassign them', async () => {
   const html = await ejs.renderFile(
     path.resolve(__dirname, '../../../src/views/home/reclamaciones_sanciones.ejs'),

@@ -527,14 +527,19 @@ class SgaDebtService {
     let fechaDePago;
     if (debtState === SGA_SETTLED_DEBT_STATE) {
       fechaDePago = String(fechaPago || '').slice(0, 10);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaDePago)) {
+      const parsedPaymentDate = new Date(`${fechaDePago}T00:00:00Z`);
+      if (
+        !/^\d{4}-\d{2}-\d{2}$/.test(fechaDePago) ||
+        !Number.isFinite(parsedPaymentDate.getTime()) ||
+        parsedPaymentDate.toISOString().slice(0, 10) !== fechaDePago
+      ) {
         throw new Error('La fecha de pago no es válida para SGA.');
       }
     }
 
     return {
       estado: debtState,
-      ...(fechaDePago ? { fecha_pago: fechaDePago } : {}),
+      fecha_pago: fechaDePago ?? null,
       id: idDeuda,
       codigo_estudiante: Number(codigoEstudiante),
       anio: anioSancion,
@@ -543,7 +548,10 @@ class SgaDebtService {
   }
 
   buildDebtStateRequest(args = {}) {
-    const payload = this.buildDebtStatePayload(args);
+    return this.buildDebtUpdateRequest(this.buildDebtStatePayload(args));
+  }
+
+  buildDebtUpdateRequest(payload) {
     const path = `${this.buildDebtorsPath('deudores')}/${payload.id}`;
     const baseUrl = this.config.oatiBaseUrl || config.oatiBaseUrl;
 
@@ -605,6 +613,7 @@ class SgaDebtService {
 
     return {
       estado: debtState,
+      fecha_pago: null,
       id: idDeuda,
       codigo_estudiante: Number(codigoEstudiante),
       anio: anioSancion,
@@ -652,11 +661,8 @@ class SgaDebtService {
       payload.fecha_pago = fechaPago;
     }
 
-    await this.requestPut(
-      `${this.buildDebtorsPath('deudores')}/${idDeuda}`,
-      { _putputdeudores_id: payload },
-      'application/json'
-    );
+    const request = this.buildDebtUpdateRequest(payload);
+    await this.requestPut(request.path, request.body, request.contentType);
 
     return idDeuda;
   }

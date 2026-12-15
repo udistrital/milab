@@ -779,7 +779,9 @@ test('get_list_multas displays the one-time SGA request diagnostic to administra
     request: {
       method: 'PUT',
       url: 'https://oati.example.test/wso2eiserver/services/academica_pruebas/deudores/98765',
-      body: { _putputdeudores_id: { estado: '2', id: 98765, periodo: 3 } },
+      body: {
+        _putputdeudores_id: { estado: '2', fecha_pago: null, id: 98765, periodo: 3 },
+      },
     },
   };
 
