@@ -942,20 +942,21 @@ async function blockReceiptForSanction(
   return { deudaId, linked: true };
 }
 
-async function addLaboratoristaActions(client, rows, req) {
+async function addLaboratoristaActions(rows, req) {
   const userType = String(req.session?.user?.tipo || '').toLowerCase();
   if (userType !== 'laboratorista') {
     const readOnly = userType === 'coordinador_general' || userType === 'coordinador general';
-    return rows.map((row) => ({
-      ...row,
-      canEdit:
-        !readOnly &&
-        String(row.con_estado_multa || '').toUpperCase() === 'ACTIVA' &&
-        !getSanctionReceiptMetadata(row).pending,
-      canAplazar: !readOnly && canDeferSanction(row),
-      canBloquearRecibo: !readOnly && canStartReceiptBlock(row),
-      canInactivarRecibo: !readOnly && isReceiptInactivateEligible(row),
-    }));
+    return rows.map((row) => {
+      const state = String(row.con_estado_multa || '').toUpperCase();
+      return {
+        ...row,
+        canEdit: !readOnly && state === 'ACTIVA' && !getSanctionReceiptMetadata(row).pending,
+        canAplazar: !readOnly && canDeferSanction(row),
+        canReactivar: ['admin', 'coordinador'].includes(userType) && state === 'APLAZADA',
+        canBloquearRecibo: !readOnly && canStartReceiptBlock(row),
+        canInactivarRecibo: !readOnly && isReceiptInactivateEligible(row),
+      };
+    });
   }
 
   const facultyIds = [
@@ -964,26 +965,14 @@ async function addLaboratoristaActions(client, rows, req) {
   if (facultyIds.length === 0) {
     return rows.map((row) => ({
       ...row,
+      canReactivar: String(row.con_estado_multa || '').toUpperCase() === 'APLAZADA',
       canBloquearRecibo: canStartReceiptBlock(row),
       canInactivarRecibo: isReceiptInactivateEligible(row),
     }));
   }
 
-  const configResult = await client.query(
-    `SELECT unidad.dependencia_facultad_id AS requested_id, cfm.*
-     FROM dependencia_facultad unidad
-     LEFT JOIN config_facultad_multas cfm
-       ON cfm.facultad_id = COALESCE(unidad.padre_id, unidad.dependencia_facultad_id)
-     WHERE unidad.dependencia_facultad_id = ANY($1::int[])`,
-    [facultyIds]
-  );
-  const configMap = new Map(
-    configResult.rows.map((config) => [Number(config.requested_id), config])
-  );
-
   return rows.map((row) => {
     const state = String(row.con_estado_multa || '').toUpperCase();
-    const config = configMap.get(Number(row.facultad_id));
     const receiptMetadata = getSanctionReceiptMetadata(row);
 
     return {
@@ -995,10 +984,7 @@ async function addLaboratoristaActions(client, rows, req) {
       canActivate: state === 'PENDIENTE',
       canSaldar: state === 'POR SALDAR',
       canAplazar: canDeferSanction(row),
-      canReactivar:
-        state === 'APLAZADA' &&
-        (config?.permite_crear_multas_activas_directas === true ||
-          config?.permite_saldar_multas_directas === true),
+      canReactivar: state === 'APLAZADA',
       canRemove: state === 'ACTIVA' && !receiptMetadata.pending,
       canEdit: state === 'ACTIVA' && !receiptMetadata.pending,
       canBloquearRecibo: canStartReceiptBlock(row),
@@ -2169,12 +2155,17 @@ router.get('/', requireMultasAccess, async (req, res) => {
     }
 
     const rows = await queryMultasRows(client, queryContext.conditions, queryContext.params);
-    const rowsWithActions = await addLaboratoristaActions(client, rows, req);
+    const rowsWithActions = await addLaboratoristaActions(rows, req);
     const sanctionCategories = await fetchSanctionCategories({ client });
 
     client.release();
     const sancionesEstudiantes = rowsWithActions.filter((row) => row.tipo_sancionado !== 'docente');
     const sancionesDocentes = rowsWithActions.filter((row) => row.tipo_sancionado === 'docente');
+    const isAdmin = String(req.session?.user?.tipo || '').toLowerCase() === 'admin';
+    const adminSgaActionDiagnostic = isAdmin ? req.session?.adminSgaActionDiagnostic || null : null;
+    if (req.session?.adminSgaActionDiagnostic) {
+      delete req.session.adminSgaActionDiagnostic;
+    }
 
     res.render('home/get_list_multas', {
       sampleData: rowsWithActions,
@@ -2189,6 +2180,7 @@ router.get('/', requireMultasAccess, async (req, res) => {
       sgaConfigured: sgaDebtService.isConfigured(),
       sgaReceiptBlockEnabled: config.sgaReceiptBlockEnabled,
       adminReceiptDebug: isAdminReceiptDebugRequest(req),
+      adminSgaActionDiagnostic,
     });
   } catch (error) {
     if (client) {

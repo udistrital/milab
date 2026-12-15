@@ -44,6 +44,7 @@ function loadRoute({
   resolveStudentContactImpl,
   sendSanctionEmailImpl,
   settleSgaDebtForMultaIdImpl = async () => null,
+  setSgaDebtActiveForMultaIdImpl = async () => null,
   setSgaDebtInactiveForMultaIdImpl = async () => null,
 } = {}) {
   const originals = new Map();
@@ -123,9 +124,11 @@ function loadRoute({
     [
       receiptSettlementPath,
       {
+        SGA_DEBT_ACTIVE_STATE: '1',
         SGA_DEBT_INACTIVE_STATE: '2',
         SGA_DEBT_SETTLED_STATE: '5',
         settleSgaDebtForMultaId: settleSgaDebtForMultaIdImpl,
+        setSgaDebtActiveForMultaId: setSgaDebtActiveForMultaIdImpl,
         setSgaDebtInactiveForMultaId: setSgaDebtInactiveForMultaIdImpl,
       },
     ],
@@ -399,7 +402,7 @@ test('laboratorista can mark POR SALDAR sanctions as SALDADA without faculty aut
       if (sql.includes('SELECT documento FROM laboratorista')) {
         return { rows: [{ documento: 'lab-1' }] };
       }
-      if (sql.includes('SELECT m.id, u.ual_id, u.facultad_id')) {
+      if (sql.includes('SELECT m.id, u.ual_id')) {
         return { rows: [{ id: 33, ual_id: 12, facultad_id: 7 }] };
       }
       if (sql.includes('FROM laboratorista_ual')) {
@@ -649,6 +652,55 @@ test('aprobacion_multa reports SGA unavailability with the original admin diagno
   }
 });
 
+test('aprobacion_multa identifies an upstream HTTP 500 without deferring locally', async () => {
+  let localUpdateCount = 0;
+  const cause = Object.assign(new Error('Request failed with status code 500'), {
+    code: 'ERR_BAD_RESPONSE',
+    response: { status: 500, data: { fault: { message: 'No se pudo actualizar la deuda.' } } },
+  });
+  const unavailableError = Object.assign(new Error('OATI respondió con HTTP 500.'), {
+    code: 'OATI_UNAVAILABLE',
+    cause,
+  });
+  const loaded = loadRoute({
+    setSgaDebtInactiveForMultaIdImpl: async () => {
+      throw unavailableError;
+    },
+    queryImpl: async (sql) => {
+      if (sql.includes('SELECT m.obs_multa')) {
+        return {
+          rows: [
+            {
+              obs_multa: serializeSanctionObservation('Bloqueo SGA', {
+                periodo: 3,
+                deudaId: '84721',
+                estado: '1',
+              }),
+            },
+          ],
+        };
+      }
+
+      if (sql.includes("SET con_estado_multa = 'APLAZADA'")) localUpdateCount += 1;
+      return { rows: [], rowCount: 1 };
+    },
+  });
+
+  try {
+    const response = await request(buildApp(loaded.route, { tipo: 'admin' }))
+      .post('/aplazar')
+      .type('form')
+      .send({ multa_id: '33' });
+
+    assert.equal(response.status, 502);
+    assert.match(response.body.locals.message2, /OATI respondió con HTTP 500/);
+    assert.match(response.body.locals.adminErrorDetail, /No se pudo actualizar la deuda/);
+    assert.equal(localUpdateCount, 0);
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('aprobacion_multa lets an assigned laboratorista defer without faculty flags', async () => {
   const loaded = loadRoute({
     queryImpl: async (sql) => {
@@ -734,6 +786,10 @@ test('aprobacion_multa does not defer a sanction while its SGA debt is pending v
 test('aprobacion_multa reactivar from listado redirects to sanctions list', async () => {
   const loaded = loadRoute({
     queryImpl: async (sql) => {
+      if (sql.includes('SELECT m.obs_multa')) {
+        return { rows: [{ obs_multa: null }] };
+      }
+
       if (sql.includes("SET con_estado_multa = 'ACTIVA'")) {
         return { rowCount: 1, rows: [] };
       }
@@ -755,6 +811,187 @@ test('aprobacion_multa reactivar from listado redirects to sanctions list', asyn
 
     assert.equal(response.status, 302);
     assert.equal(response.headers.location, '/milab/api/get_list_multas?success=reactivada');
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('aprobacion_multa lets admins reactivate and reports the SGA request details', async () => {
+  const calls = [];
+  const requestDetails = {
+    method: 'PUT',
+    url: 'https://oati.example.test/wso2eiserver/services/academica_pruebas/deudores/84721',
+    body: { _putputdeudores_id: { estado: '1', id: 84721, periodo: 3 } },
+  };
+  const originalObservation = serializeSanctionObservation('Bloqueo SGA', {
+    periodo: 2,
+    deudaId: '84721',
+    estado: '2',
+  });
+  const loaded = loadRoute({
+    setSgaDebtActiveForMultaIdImpl: async (_db, multaId, onRequest) => {
+      calls.push(['sga', multaId]);
+      onRequest?.(requestDetails);
+      return { deudaId: '84721', updated: true, periodo: 3 };
+    },
+    queryImpl: async (sql, params) => {
+      if (sql.includes('SELECT m.obs_multa')) {
+        return { rows: [{ obs_multa: originalObservation }] };
+      }
+
+      if (sql.includes("SET con_estado_multa = 'ACTIVA'")) {
+        calls.push(['local', params]);
+        return { rowCount: 1, rows: [] };
+      }
+
+      if (sql.includes('SELECT u.documento FROM multa')) {
+        return { rows: [{ documento: '20241001' }] };
+      }
+
+      return { rows: [], rowCount: 1 };
+    },
+  });
+
+  try {
+    const response = await request(
+      buildApp(loaded.route, { tipo: 'admin', documento: 'admin-user' })
+    )
+      .post('/reactivar')
+      .set('Accept', 'application/json')
+      .send({ multa_id: '33', source: 'listado' });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body.adminSgaRequest, {
+      action: 'Reactivar sanción',
+      request: requestDetails,
+    });
+    assert.deepEqual(
+      calls.map(([step]) => step),
+      ['sga', 'local']
+    );
+    assert.deepEqual(calls[1][1], [
+      33,
+      true,
+      serializeSanctionObservation('Bloqueo SGA', {
+        periodo: 3,
+        deudaId: '84721',
+        estado: '1',
+      }),
+    ]);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('aprobacion_multa lets an assigned laboratorista reactivate without faculty flags', async () => {
+  const calls = [];
+  const loaded = loadRoute({
+    queryImpl: async (sql, params) => {
+      if (sql.includes('SELECT documento FROM laboratorista')) {
+        return { rows: [{ documento: 'lab-1' }] };
+      }
+      if (sql.includes('SELECT m.id, u.ual_id')) {
+        return { rows: [{ id: 33, ual_id: 12 }] };
+      }
+      if (sql.includes('FROM laboratorista_ual')) {
+        return { rows: [{ '?column?': 1 }] };
+      }
+      if (sql.includes('SELECT m.obs_multa')) {
+        return { rows: [{ obs_multa: null }] };
+      }
+      if (sql.includes("SET con_estado_multa = 'ACTIVA'")) {
+        calls.push({ sql, params });
+        return { rowCount: 1, rows: [] };
+      }
+      if (sql.includes('SELECT u.documento FROM multa')) {
+        return { rows: [{ documento: '20241001' }] };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+  });
+
+  try {
+    const response = await request(
+      buildApp(loaded.route, { tipo: 'laboratorista', documento: 'lab-user' })
+    )
+      .post('/reactivar')
+      .type('form')
+      .send({ multa_id: '33', source: 'listado' });
+
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.location, '/milab/api/get_list_multas?success=reactivada');
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].sql, /u\.ual_id = ANY\(\$2::int\[\]\)/);
+    assert.deepEqual(calls[0].params, [33, [12], null]);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('aprobacion_multa returns OATI request details only to admins after deferring', async () => {
+  const requestDetails = {
+    serviceName: 'academica_pruebas',
+    method: 'PUT',
+    url: 'https://oati.example.test/wso2eiserver/services/academica_pruebas/deudores/98765',
+    path: 'wso2eiserver/services/academica_pruebas/deudores/98765',
+    contentType: 'application/json',
+    body: {
+      _putputdeudores_id: {
+        estado: '2',
+        id: 98765,
+        codigo_estudiante: 2026000000,
+        anio: 2026,
+        periodo: 3,
+      },
+    },
+  };
+  const originalObservation = serializeSanctionObservation('Bloqueo SGA', {
+    periodo: 2,
+    deudaId: '98765',
+    estado: '1',
+  });
+  const loaded = loadRoute({
+    setSgaDebtInactiveForMultaIdImpl: async (_db, _multaId, onRequest) => {
+      onRequest?.(requestDetails);
+      return { deudaId: '98765', updated: true, periodo: 3 };
+    },
+    queryImpl: async (sql) => {
+      if (sql.includes('SELECT m.obs_multa')) {
+        return { rows: [{ obs_multa: originalObservation }] };
+      }
+      if (sql.includes("SET con_estado_multa = 'APLAZADA'")) {
+        return { rowCount: 1, rows: [] };
+      }
+      if (sql.includes('SELECT u.documento FROM multa')) {
+        return { rows: [{ documento: '20241001' }] };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+  });
+
+  try {
+    const response = await request(
+      buildApp(loaded.route, { tipo: 'admin', documento: 'admin-user' })
+    )
+      .post('/aplazar')
+      .set('Accept', 'application/json')
+      .send({ multa_id: '33', source: 'listado' });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body.adminSgaRequest, {
+      action: 'Aplazar sanción',
+      request: requestDetails,
+    });
+
+    const nonAdminResponse = await request(
+      buildApp(loaded.route, { tipo: 'coordinador', documento: 'coord-user' })
+    )
+      .post('/aplazar')
+      .set('Accept', 'application/json')
+      .send({ multa_id: '33', source: 'listado' });
+
+    assert.equal(nonAdminResponse.status, 200);
+    assert.equal(Object.hasOwn(nonAdminResponse.body, 'adminSgaRequest'), false);
   } finally {
     loaded.restore();
   }
@@ -792,6 +1029,10 @@ test('aprobacion_multa aplazar from docente source redirects to teacher manageme
 test('aprobacion_multa reactivar from estudiante source redirects to student management page', async () => {
   const loaded = loadRoute({
     queryImpl: async (sql) => {
+      if (sql.includes('SELECT m.obs_multa')) {
+        return { rows: [{ obs_multa: null }] };
+      }
+
       if (sql.includes("SET con_estado_multa = 'ACTIVA'")) {
         return { rowCount: 1, rows: [] };
       }

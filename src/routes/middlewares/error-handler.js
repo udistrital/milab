@@ -38,21 +38,36 @@ function isAdminUser(user) {
   return roles.includes('admin');
 }
 
-function getUpstreamErrorDetail(data) {
-  let detail = '';
-  if (typeof data === 'string') {
-    detail = data;
-  } else if (data && typeof data === 'object' && !Array.isArray(data)) {
-    for (const key of ['message', 'error', 'detail', 'description', 'faultstring']) {
-      if (typeof data[key] === 'string' && data[key].trim()) {
-        detail = data[key];
-        break;
-      }
-    }
-  }
+function findUpstreamErrorDetail(data, depth = 0) {
+  if (!data || typeof data !== 'object' || depth >= 5) return '';
 
-  const normalized = detail.replace(/\s+/g, ' ').trim();
-  return normalized ? normalized.slice(0, 500) : null;
+  const entries = Array.isArray(data)
+    ? data.slice(0, 10).map((value, index) => [String(index), value])
+    : Object.entries(data);
+  for (const [key, value] of entries) {
+    if (
+      /(message|error|detail|description|fault)/i.test(key) &&
+      typeof value === 'string' &&
+      value.trim()
+    ) {
+      return value;
+    }
+    const nestedDetail =
+      value && typeof value === 'object' ? findUpstreamErrorDetail(value, depth + 1) : '';
+    if (nestedDetail) return nestedDetail;
+  }
+  return '';
+}
+
+function getUpstreamErrorDetail(data) {
+  const rawDetail = typeof data === 'string' ? data : findUpstreamErrorDetail(data);
+  const detail = rawDetail.replace(/\s+/g, ' ').trim();
+  if (detail) return detail.slice(0, 500);
+  if (data && typeof data === 'object') {
+    const fields = Object.keys(data).slice(0, 10);
+    return fields.length ? `sin mensaje reconocido; campos: ${fields.join(', ')}` : 'cuerpo vacío';
+  }
+  return 'cuerpo vacío';
 }
 
 function buildAdminErrorDetail(error, req, status) {
@@ -81,9 +96,10 @@ function buildAdminErrorDetail(error, req, status) {
     if (Number.isInteger(cause.response?.status)) {
       lines.push(`Estado HTTP upstream ${causeDepth}: ${cause.response.status}`);
     }
-    const upstreamDetail = getUpstreamErrorDetail(cause.response?.data);
-    if (upstreamDetail) {
-      lines.push(`Detalle HTTP upstream ${causeDepth}: ${upstreamDetail}`);
+    if (cause.response) {
+      lines.push(
+        `Detalle HTTP upstream ${causeDepth}: ${getUpstreamErrorDetail(cause.response.data)}`
+      );
     }
     cause = cause.cause;
     causeDepth += 1;
@@ -95,6 +111,16 @@ function buildAdminErrorDetail(error, req, status) {
 
   if (req?.method && req?.originalUrl) {
     lines.push(`Solicitud: ${req.method} ${req.originalUrl}`);
+  }
+
+  if (error.oatiRequest && typeof error.oatiRequest === 'object') {
+    const request = error.oatiRequest;
+    lines.push(
+      'Solicitud OATI:',
+      `${request.method || 'PUT'} ${request.url || request.path || 'Endpoint no disponible'}`,
+      ...(request.serviceName ? [`Servicio OATI: ${request.serviceName}`] : []),
+      `Payload enviado:\n${JSON.stringify(request.body ?? null, null, 2)}`
+    );
   }
 
   const stack = typeof error.stack === 'string' ? error.stack.split('\n').slice(0, 8) : [];

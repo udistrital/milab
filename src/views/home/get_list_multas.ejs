@@ -32,6 +32,18 @@
                 </div>
             </section>
         <% } %>
+        <% if (locals.tipo === 'admin' && locals.adminSgaActionDiagnostic) { %>
+            <section class="mb-3" aria-live="polite">
+                <div class="alert alert-info mb-0" role="status">
+                    <strong>Solicitud OATI de <%= locals.adminSgaActionDiagnostic.action %> (solo administrador)</strong>
+                    <p class="mb-2 mt-2">
+                        <code><%= locals.adminSgaActionDiagnostic.request.method %> <%= locals.adminSgaActionDiagnostic.request.url %></code>
+                    </p>
+                    <p class="mb-1">Payload enviado:</p>
+                    <pre class="small text-break mb-0"><%= JSON.stringify(locals.adminSgaActionDiagnostic.request.body, null, 2) %></pre>
+                </div>
+            </section>
+        <% } %>
         <section class="card app-table-panel mb-3">
             <div class="card-body">
                 <form action="/milab/api/get_list_multas" method="GET" class="row g-3 align-items-end" id="sanctions-filter-form">

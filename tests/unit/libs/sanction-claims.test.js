@@ -54,7 +54,9 @@ function client({
         };
       }
       if (sql.includes('SELECT documento FROM laboratorista'))
-        return { rows: activeLab ? [{ documento: '456' }] : [] };
+        return {
+          rows: activeLab && params[0] === '456' ? [{ documento: '456' }] : [],
+        };
       if (sql.includes('FROM multa WHERE'))
         return {
           rows: ownSanction
@@ -149,6 +151,18 @@ test('an active laboratorista assigned to the UAL can answer once without changi
     respondToSanctionClaim(client({ activeLab: false }), lab, 11, 'Respuesta', 'NO_PROCEDE'),
     { status: 403 }
   );
+});
+
+test('active laboratorista profile takes priority over a student session role', async () => {
+  const db = client();
+  const studentSession = { tipo: 'estudiante', roles: ['estudiante'], documento: '456' };
+
+  assert.equal(await respondToSanctionClaim(db, studentSession, 11, 'Respuesta', 'PROCEDE'), 11);
+  const update = db.calls.find((call) => call.sql.includes('UPDATE reclamacion'));
+  assert.match(update.sql, /lu\.laboratorista_documento_id = \$3/);
+  assert.deepEqual(update.params, ['Respuesta', 'PROCEDE', '456', 11]);
+  const audit = db.calls.find((call) => call.sql.includes('INSERT INTO log'));
+  assert.equal(audit.params[0], 'laboratorista');
 });
 
 test('laboratorista can respond across assigned UALs but cannot answer a forged cross-UAL claim ID', async () => {

@@ -47,7 +47,7 @@ async function saveReceiptState(db, row, metadata, estado) {
   return { deudaId: metadata.deudaId, updated: true };
 }
 
-async function updateReceiptForSanction(db, row, estado, periodOverride = null) {
+async function updateReceiptForSanction(db, row, estado, periodOverride = null, onRequest) {
   const metadata = receiptMetadata(row);
   if (!metadata) {
     throw new Error('La sanción no tiene una deuda SGA vinculada con período válido.');
@@ -59,6 +59,7 @@ async function updateReceiptForSanction(db, row, estado, periodOverride = null) 
     throw new Error('El período académico de la deuda SGA no es válido.');
   }
   const updatedMetadata = { ...metadata, periodo };
+  const requestObserver = typeof onRequest === 'function' ? { onRequest } : {};
   await sgaDebtService.updateStudentDebtState({
     deudaId: metadata.deudaId,
     codigo: row.codigo_sancionado,
@@ -66,21 +67,22 @@ async function updateReceiptForSanction(db, row, estado, periodOverride = null) 
     periodo,
     estado,
     fechaPago: estado === SGA_DEBT_SETTLED_STATE ? todayInBogota() : undefined,
+    ...requestObserver,
   });
 
   return saveReceiptState(db, row, updatedMetadata, estado);
 }
 
-async function settleReceiptForSanction(db, row) {
-  return updateReceiptForSanction(db, row, SGA_DEBT_SETTLED_STATE);
+async function settleReceiptForSanction(db, row, onRequest) {
+  return updateReceiptForSanction(db, row, SGA_DEBT_SETTLED_STATE, null, onRequest);
 }
 
-async function setReceiptActiveForSanction(db, row, periodOverride = null) {
-  return updateReceiptForSanction(db, row, SGA_DEBT_ACTIVE_STATE, periodOverride);
+async function setReceiptActiveForSanction(db, row, periodOverride = null, onRequest) {
+  return updateReceiptForSanction(db, row, SGA_DEBT_ACTIVE_STATE, periodOverride, onRequest);
 }
 
-async function setReceiptInactiveForSanction(db, row, periodOverride = null) {
-  return updateReceiptForSanction(db, row, SGA_DEBT_INACTIVE_STATE, periodOverride);
+async function setReceiptInactiveForSanction(db, row, periodOverride = null, onRequest) {
+  return updateReceiptForSanction(db, row, SGA_DEBT_INACTIVE_STATE, periodOverride, onRequest);
 }
 
 async function getSgaDebtRowForMultaId(db, multaId) {
@@ -111,7 +113,7 @@ function getLinkedReceiptMetadata(row) {
   return receiptMetadata(row);
 }
 
-async function setSgaDebtInactiveForMultaId(db, multaId) {
+async function setSgaDebtInactiveForMultaId(db, multaId, onRequest) {
   const row = await getSgaDebtRowForMultaId(db, multaId);
   const metadata = getLinkedReceiptMetadata(row);
   if (!metadata) return null;
@@ -120,17 +122,30 @@ async function setSgaDebtInactiveForMultaId(db, multaId) {
   }
 
   const periodo = getSgaPeriodFromSanctionDate(row.fecha_multa_formateada || row.fecha_multa);
-  const result = await setReceiptInactiveForSanction(db, row, periodo);
+  const result = await setReceiptInactiveForSanction(db, row, periodo, onRequest);
   return { ...result, periodo };
 }
 
-async function settleSgaDebtForMultaId(db, multaId) {
+async function setSgaDebtActiveForMultaId(db, multaId, onRequest) {
+  const row = await getSgaDebtRowForMultaId(db, multaId);
+  const metadata = getLinkedReceiptMetadata(row);
+  if (!metadata) return null;
+  if (metadata.estado === SGA_DEBT_SETTLED_STATE) {
+    throw new Error('La deuda SGA ya está saldada y no se puede reactivar.');
+  }
+
+  const periodo = getSgaPeriodFromSanctionDate(row.fecha_multa_formateada || row.fecha_multa);
+  const result = await setReceiptActiveForSanction(db, row, periodo, onRequest);
+  return { ...result, periodo };
+}
+
+async function settleSgaDebtForMultaId(db, multaId, onRequest) {
   const row = await getSgaDebtRowForMultaId(db, multaId);
   const metadata = getLinkedReceiptMetadata(row);
   if (!metadata) return null;
   if (metadata.estado === SGA_DEBT_SETTLED_STATE) return null;
 
-  return settleReceiptForSanction(db, row);
+  return settleReceiptForSanction(db, row, onRequest);
 }
 
 module.exports = {
@@ -139,6 +154,7 @@ module.exports = {
   SGA_DEBT_SETTLED_STATE,
   settleReceiptForSanction,
   settleSgaDebtForMultaId,
+  setSgaDebtActiveForMultaId,
   setSgaDebtInactiveForMultaId,
   setReceiptActiveForSanction,
   setReceiptInactiveForSanction,

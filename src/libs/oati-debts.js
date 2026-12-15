@@ -542,6 +542,21 @@ class SgaDebtService {
     };
   }
 
+  buildDebtStateRequest(args = {}) {
+    const payload = this.buildDebtStatePayload(args);
+    const path = `${this.buildDebtorsPath('deudores')}/${payload.id}`;
+    const baseUrl = this.config.oatiBaseUrl || config.oatiBaseUrl;
+
+    return {
+      serviceName: this.config.oatiDebtorsServiceName,
+      method: 'PUT',
+      url: new URL(path, `${baseUrl}/`).toString(),
+      path,
+      contentType: 'application/json',
+      body: { _putputdeudores_id: payload },
+    };
+  }
+
   // Arma el cuerpo _putputdeudores_id para saldar (desbloquear) la deuda en SGA.
   buildDebtSettlePayload({ deudaId, codigo, fechaSancion, periodo, fechaPago } = {}) {
     return this.buildDebtStatePayload({
@@ -646,13 +661,20 @@ class SgaDebtService {
     return idDeuda;
   }
 
-  async updateStudentDebtState({ deudaId, codigo, fechaSancion, periodo, estado, fechaPago } = {}) {
+  async updateStudentDebtState({
+    deudaId,
+    codigo,
+    fechaSancion,
+    periodo,
+    estado,
+    fechaPago,
+    onRequest,
+  } = {}) {
     if (!this.isConfigured()) {
       throw new Error('El servicio SGA no está configurado en este ambiente.');
     }
 
-    const idDeuda = Number(deudaId);
-    const payload = this.buildDebtStatePayload({
+    const request = this.buildDebtStateRequest({
       deudaId,
       codigo,
       fechaSancion,
@@ -661,13 +683,17 @@ class SgaDebtService {
       fechaPago,
     });
 
-    await this.requestPut(
-      `${this.buildDebtorsPath('deudores')}/${idDeuda}`,
-      { _putputdeudores_id: payload },
-      'application/json'
-    );
+    onRequest?.(request);
+    try {
+      await this.requestPut(request.path, request.body, request.contentType);
+    } catch (error) {
+      if (error && typeof error === 'object') {
+        error.oatiRequest = request;
+      }
+      throw error;
+    }
 
-    return idDeuda;
+    return request.body._putputdeudores_id.id;
   }
 
   // Salda (desbloquea) la deuda de la sanción en SGA. Devuelve el identificador saldado.

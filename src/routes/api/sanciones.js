@@ -35,7 +35,7 @@ const requireStudent = requireRoles('estudiante', {
   limit: 'loginOnly',
 });
 const requireInbox = requireRoles(
-  ['admin', 'laboratorista', 'coordinador', 'coordinador_general'],
+  ['admin', 'laboratorista', 'estudiante', 'coordinador', 'coordinador_general'],
   {
     message: 'Acceso denegado',
     limit: 'loginOnly',
