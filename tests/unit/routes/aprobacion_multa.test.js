@@ -649,6 +649,55 @@ test('aprobacion_multa reports SGA unavailability with the original admin diagno
   }
 });
 
+test('aprobacion_multa identifies an upstream HTTP 500 without deferring locally', async () => {
+  let localUpdateCount = 0;
+  const cause = Object.assign(new Error('Request failed with status code 500'), {
+    code: 'ERR_BAD_RESPONSE',
+    response: { status: 500, data: { fault: { message: 'No se pudo actualizar la deuda.' } } },
+  });
+  const unavailableError = Object.assign(new Error('OATI respondió con HTTP 500.'), {
+    code: 'OATI_UNAVAILABLE',
+    cause,
+  });
+  const loaded = loadRoute({
+    setSgaDebtInactiveForMultaIdImpl: async () => {
+      throw unavailableError;
+    },
+    queryImpl: async (sql) => {
+      if (sql.includes('SELECT m.obs_multa')) {
+        return {
+          rows: [
+            {
+              obs_multa: serializeSanctionObservation('Bloqueo SGA', {
+                periodo: 3,
+                deudaId: '84721',
+                estado: '1',
+              }),
+            },
+          ],
+        };
+      }
+
+      if (sql.includes("SET con_estado_multa = 'APLAZADA'")) localUpdateCount += 1;
+      return { rows: [], rowCount: 1 };
+    },
+  });
+
+  try {
+    const response = await request(buildApp(loaded.route, { tipo: 'admin' }))
+      .post('/aplazar')
+      .type('form')
+      .send({ multa_id: '33' });
+
+    assert.equal(response.status, 502);
+    assert.match(response.body.locals.message2, /OATI respondió con HTTP 500/);
+    assert.match(response.body.locals.adminErrorDetail, /No se pudo actualizar la deuda/);
+    assert.equal(localUpdateCount, 0);
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('aprobacion_multa lets an assigned laboratorista defer without faculty flags', async () => {
   const loaded = loadRoute({
     queryImpl: async (sql) => {

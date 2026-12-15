@@ -775,12 +775,22 @@ router.post('/aplazar', requireDeferAction, async function (req, res) {
         }
       } catch (error) {
         if (error?.code === 'OATI_UNAVAILABLE') {
+          const upstreamStatus = error?.cause?.response?.status;
+          const upstreamServerError = Number.isInteger(upstreamStatus) && upstreamStatus >= 500;
+          if (upstreamServerError) {
+            console.error('OATI respondió con error HTTP al aplazar la sanción.', {
+              status: upstreamStatus,
+              code: error.cause?.code,
+            });
+          }
           return renderApplicationError(
             res,
             {
-              status: 503,
+              status: upstreamServerError ? 502 : 503,
               message: 'No se pudo aplazar la sanción en SGA.',
-              message2: 'Los servicios SGA no están disponibles temporalmente. Intenta nuevamente.',
+              message2: upstreamServerError
+                ? `OATI respondió con HTTP ${upstreamStatus} al actualizar la deuda SGA. La sanción no se aplazó localmente.`
+                : 'Los servicios SGA no están disponibles temporalmente. Intenta nuevamente.',
               limit: null,
             },
             req,

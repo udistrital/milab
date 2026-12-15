@@ -82,7 +82,10 @@ test('renderApplicationError includes nested upstream causes in admin diagnostic
   };
   const cause = Object.assign(new Error('Request failed with status code 500'), {
     code: 'ERR_BAD_RESPONSE',
-    response: { status: 500, data: { message: 'El periodo enviado no es válido.' } },
+    response: {
+      status: 500,
+      data: { Fault: { faultstring: 'El periodo enviado no es válido.' } },
+    },
   });
   const error = Object.assign(new Error('No fue posible conectar con OATI.'), {
     code: 'OATI_UNAVAILABLE',

@@ -108,7 +108,11 @@ function wrapAsOatiUnavailable(error) {
   if (isOatiUnavailableError(error)) {
     return error;
   }
-  return new OatiUnavailableError('No fue posible conectar con los servicios OATI.', error);
+  const status = error?.response?.status;
+  const message = Number.isInteger(status)
+    ? `OATI respondió con HTTP ${status}.`
+    : 'No fue posible conectar con los servicios OATI.';
+  return new OatiUnavailableError(message, error);
 }
 
 async function withOatiTlsFallback(operation) {

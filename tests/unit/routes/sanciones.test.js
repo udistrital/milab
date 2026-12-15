@@ -439,6 +439,23 @@ test('laboratorista can open the claims form with no claims and receives an empt
   }
 });
 
+test('an active laboratorista can open claims when the session primary role is student', async () => {
+  const fixture = setup({
+    user: { tipo: 'estudiante', roles: ['estudiante'], documento: '456' },
+    claimRows: [{ id: 11 }],
+  });
+  try {
+    const response = await request(fixture.app).get('/reclamaciones');
+    assert.equal(response.status, 200);
+    assert.equal(response.body.view, 'home/reclamaciones_sanciones');
+    assert.equal(response.body.locals.claims[0].id, 11);
+    const query = fixture.calls.find((call) => call.sql.includes('SELECT r.*'));
+    assert.deepEqual(query.params, ['456']);
+  } finally {
+    fixture.restore();
+  }
+});
+
 test('only admin can reassign; admin and coordinator general cannot issue responses', async () => {
   const fixture = setup({ user: { tipo: 'admin', documento: '999' } });
   try {

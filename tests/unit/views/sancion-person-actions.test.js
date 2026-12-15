@@ -246,6 +246,14 @@ test('paso 2 renders the history with the listado grid and detail modal', async 
   assert.match(html, /src="\/milab\/public\/js\/sanction-detail-modal\.js"/);
   assert.match(html, /name="source" value="get-info-multa-persona"/);
   assert.match(html, /name="lookup_token" value="a{64}"/);
+
+  const tableHtml = html.match(/<table id="tbl-sanciones-persona"[\s\S]*?<\/table>/)?.[0];
+  const header = tableHtml?.match(/<thead[\s\S]*?<\/thead>/)?.[0];
+  const row = tableHtml?.match(/<tbody[\s\S]*?<tr>([\s\S]*?)<\/tr>/)?.[1];
+  assert.ok(header);
+  assert.ok(row);
+  assert.equal((header.match(/<th\b/g) || []).length, 6);
+  assert.equal((row.match(/<td\b/g) || []).length, 6);
 });
 
 test('paso 2 edit form includes a required sanction date field', async () => {

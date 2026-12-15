@@ -11,7 +11,7 @@ function hasClaimRole(user, role) {
 }
 
 function getActiveClaimRoles(user) {
-  return normalizeRoleListForMatch(user?.tipo ? [user.tipo] : getUserRoles(user));
+  return normalizeRoleListForMatch([...getUserRoles(user), ...(user?.tipo ? [user.tipo] : [])]);
 }
 
 function claimError(status, message) {
@@ -68,7 +68,7 @@ async function resolveClaimStudentForRead(client, user, impersonationAdminUser) 
 }
 
 async function resolveClaimLaboratorista(client, user) {
-  if (!hasClaimRole(user, 'laboratorista') || user?.__impersonating) {
+  if (user?.__impersonating) {
     throw claimError(403, 'Solo un laboratorista activo puede responder esta reclamación.');
   }
   const result = await client.query(
@@ -131,9 +131,15 @@ async function respondToSanctionClaim(client, user, claimId, text, decision) {
   const activeRoles = getActiveClaimRoles(user);
   let result;
   let actorDocument;
-  if (activeRoles.includes('laboratorista')) {
+  let actorRole;
+  const isCoordinator = activeRoles.includes('coordinador');
+  if (
+    activeRoles.includes('laboratorista') ||
+    (!isCoordinator && activeRoles.includes('estudiante'))
+  ) {
     const documento = await resolveClaimLaboratorista(client, user);
     actorDocument = documento;
+    actorRole = 'laboratorista';
     result = await client.query(
       `UPDATE reclamacion_sancion r
        SET respuesta = $1, decision = $2, fecha_respuesta = CURRENT_TIMESTAMP,
@@ -152,7 +158,7 @@ async function respondToSanctionClaim(client, user, claimId, text, decision) {
        RETURNING r.id`,
       [respuesta, decision, documento, validateClaimId(claimId)]
     );
-  } else if (activeRoles.includes('coordinador')) {
+  } else if (isCoordinator) {
     const scope = await resolveCoordinatorAuthorizationScope(
       client,
       String(user.documento_real || user.documento || '')
@@ -165,6 +171,7 @@ async function respondToSanctionClaim(client, user, claimId, text, decision) {
     }
 
     actorDocument = scope.coordinatorDocument;
+    actorRole = 'coordinador';
     const scopeFilter = buildMultaScopeFilter(scope, 4);
     result = await client.query(
       `UPDATE reclamacion_sancion r
@@ -188,7 +195,7 @@ async function respondToSanctionClaim(client, user, claimId, text, decision) {
   }
   await writeClaimAudit(
     client,
-    user,
+    { ...user, tipo: actorRole },
     'Responder reclamación de sanción',
     result.rows[0].id,
     actorDocument

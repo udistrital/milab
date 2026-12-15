@@ -6,7 +6,7 @@ const modulePath = path.resolve(__dirname, '../../../src/libs/oati-client.js');
 const axiosPath = require.resolve('axios');
 const configPath = path.resolve(__dirname, '../../../src/config/config.js');
 
-function loadOatiClient({ postImpl, getImpl }) {
+function loadOatiClient({ postImpl, getImpl, putImpl, maxRetries }) {
   const originalAxios = require.cache[axiosPath];
   const originalConfig = require.cache[configPath];
 
@@ -18,6 +18,7 @@ function loadOatiClient({ postImpl, getImpl }) {
     exports: {
       post: postImpl,
       get: getImpl,
+      put: putImpl || (async () => ({ data: {} })),
     },
   };
   require.cache[configPath] = {
@@ -31,6 +32,7 @@ function loadOatiClient({ postImpl, getImpl }) {
         oatiBaseUrl: 'https://oati.test',
         oatiTokenUrl: 'https://oati.test/oauth2/token',
         oatiRejectUnauthorized: false,
+        ...(maxRetries === undefined ? {} : { oatiMaxRetries: maxRetries }),
       },
     },
   };
@@ -187,6 +189,38 @@ test('requestOati marks OATI unavailable and fails fast during cooldown window',
     await assert.rejects(loaded.oatiClient.requestOati('test'), { code: 'OATI_UNAVAILABLE' });
     assert.equal(postCalls, 1);
     assert.equal(getCalls, 4);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('requestOatiPut reports upstream HTTP errors instead of a connection failure', async () => {
+  let putCalls = 0;
+  const upstreamError = Object.assign(new Error('Request failed with status code 500'), {
+    code: 'ERR_BAD_RESPONSE',
+    response: { status: 500, data: { fault: { message: 'No se pudo actualizar la deuda.' } } },
+  });
+  const loaded = loadOatiClient({
+    maxRetries: 0,
+    postImpl: async () => ({ data: { access_token: 'test-token', expires_in: 300 } }),
+    putImpl: async () => {
+      putCalls += 1;
+      throw upstreamError;
+    },
+  });
+
+  try {
+    await assert.rejects(
+      loaded.oatiClient.requestOatiPut('wso2eiserver/services/test/deudores/1', {}),
+      (error) => {
+        assert.equal(error.code, 'OATI_UNAVAILABLE');
+        assert.equal(error.message, 'OATI respondió con HTTP 500.');
+        assert.equal(error.cause, upstreamError);
+        return true;
+      }
+    );
+    assert.equal(putCalls, 1);
+    assert.equal(loaded.oatiClient.isOatiCircuitOpen(), true);
   } finally {
     loaded.restore();
   }
