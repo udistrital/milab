@@ -2,6 +2,7 @@
     const returnSource = locals.returnSource || 'listado';
     const lookupToken = locals.lookupToken || '';
     const returnFilters = locals.returnFilters || {};
+    const showAdminSgaActionDebug = locals.tipo === 'admin' || locals.isAdmin === true;
 %>
 <style nonce="<%= cspNonce %>">
     .app-detail-modal {
@@ -222,3 +223,32 @@
         </div>
     </div>
 </div>
+<% if (showAdminSgaActionDebug) { %>
+    <dialog class="app-sanction-action-debug" data-sanction-action-debug aria-labelledby="sanctionActionDebugTitle">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h2 class="modal-title fs-5" id="sanctionActionDebugTitle">
+                        <i class="bi bi-pause-circle me-2" aria-hidden="true"></i>Diagnóstico de aplazamiento
+                    </h2>
+                </div>
+                <div class="modal-body">
+                    <p data-sanction-action-debug-summary role="status" aria-live="polite">Preparando el diagnóstico...</p>
+                    <div class="d-flex align-items-center gap-2 text-muted mb-3" data-sanction-action-debug-working>
+                        <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+                        <span>El servidor está procesando el aplazamiento y actualizando SGA.</span>
+                    </div>
+                    <ol class="list-group list-group-numbered" data-sanction-action-debug-steps></ol>
+                    <div class="mt-3" data-sanction-action-debug-detail-container hidden>
+                        <strong>Detalle técnico (solo administrador)</strong>
+                        <pre class="app-sanction-action-debug-detail mt-2 mb-0" data-sanction-action-debug-detail></pre>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-primary" data-sanction-action-debug-close disabled>Procesando...</button>
+                </div>
+            </div>
+        </div>
+    </dialog>
+    <script src="/milab/public/js/sanction-action-debug.js"></script>
+<% } %>

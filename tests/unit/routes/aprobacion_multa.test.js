@@ -982,6 +982,19 @@ test('aprobacion_multa returns OATI request details only to admins after deferri
       action: 'Aplazar sanción',
       request: requestDetails,
     });
+    assert.deepEqual(response.body.adminRequest, requestDetails);
+    assert.ok(
+      response.body.adminTrace.some(
+        (step) =>
+          step.label === 'Actualizar la deuda en SGA a estado 2 y sincronizar MILab' &&
+          step.status === 'completed'
+      )
+    );
+    assert.ok(
+      response.body.adminTrace.some(
+        (step) => step.label === 'Registrar la operación en la auditoría de MILab'
+      )
+    );
 
     const nonAdminResponse = await request(
       buildApp(loaded.route, { tipo: 'coordinador', documento: 'coord-user' })
@@ -992,6 +1005,73 @@ test('aprobacion_multa returns OATI request details only to admins after deferri
 
     assert.equal(nonAdminResponse.status, 200);
     assert.equal(Object.hasOwn(nonAdminResponse.body, 'adminSgaRequest'), false);
+    assert.equal(Object.hasOwn(nonAdminResponse.body, 'adminTrace'), false);
+    assert.equal(Object.hasOwn(nonAdminResponse.body, 'adminRequest'), false);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('aprobacion_multa returns aplazamiento trace and OATI request details to admins on JSON errors', async () => {
+  const requestDetails = {
+    serviceName: 'academica_pruebas',
+    method: 'PUT',
+    url: 'https://oati.example.test/wso2eiserver/services/academica_pruebas/deudores/98765',
+    path: 'wso2eiserver/services/academica_pruebas/deudores/98765',
+    contentType: 'application/json',
+    body: { _putputdeudores_id: { estado: '2', id: 98765, periodo: 3 } },
+  };
+  const unavailableError = Object.assign(new Error('No fue posible conectar con OATI.'), {
+    code: 'OATI_UNAVAILABLE',
+    cause: Object.assign(new Error('Request failed with status code 500'), {
+      code: 'ERR_BAD_RESPONSE',
+      response: { status: 500, data: { fault: { message: 'El periodo no es válido.' } } },
+    }),
+  });
+  const loaded = loadRoute({
+    setSgaDebtInactiveForMultaIdImpl: async (_db, _multaId, onRequest) => {
+      onRequest?.(requestDetails);
+      throw unavailableError;
+    },
+    queryImpl: async (sql) => {
+      if (sql.includes('SELECT m.obs_multa')) {
+        return {
+          rows: [
+            {
+              obs_multa: serializeSanctionObservation('Bloqueo SGA', {
+                periodo: 3,
+                deudaId: '98765',
+                estado: '1',
+              }),
+            },
+          ],
+        };
+      }
+
+      return { rows: [], rowCount: 1 };
+    },
+  });
+
+  try {
+    const response = await request(
+      buildApp(loaded.route, { tipo: 'admin', documento: 'admin-user' })
+    )
+      .post('/aplazar')
+      .set('Accept', 'application/json')
+      .send({ multa_id: '33', source: 'listado' });
+
+    assert.equal(response.status, 502);
+    assert.equal(response.body.ok, false);
+    assert.deepEqual(response.body.adminRequest, requestDetails);
+    assert.ok(
+      response.body.adminTrace.some(
+        (step) =>
+          step.label === 'Actualizar la deuda en SGA a estado 2 y sincronizar MILab' &&
+          step.status === 'failed'
+      )
+    );
+    assert.match(response.body.adminErrorDetail, /HTTP upstream 1: 500/);
+    assert.match(response.body.adminErrorDetail, /Payload enviado:[\s\S]*"estado": "2"/);
   } finally {
     loaded.restore();
   }

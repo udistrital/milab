@@ -67,8 +67,8 @@ async function resolveClaimStudentForRead(client, user, impersonationAdminUser) 
   return result.rows[0].id;
 }
 
-async function resolveClaimLaboratorista(client, user) {
-  if (user?.__impersonating) {
+async function resolveClaimLaboratorista(client, user, { allowImpersonation = false } = {}) {
+  if (user?.__impersonating && !allowImpersonation) {
     throw claimError(403, 'Solo un laboratorista activo puede responder esta reclamación.');
   }
   const result = await client.query(
