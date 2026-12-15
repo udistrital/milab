@@ -121,6 +121,15 @@ test('paso 2 does not restore Retirar when the student has active sanctions', as
   assert.doesNotMatch(html, /Retirar sanción/);
 });
 
+test('only admins receive the sanction defer diagnostic dialog', async () => {
+  const adminHtml = await renderPaso2({ tipo: 'admin', isAdmin: true });
+  const laboratoristaHtml = await renderPaso2();
+
+  assert.match(adminHtml, /data-sanction-action-debug/);
+  assert.match(adminHtml, /sanction-action-debug\.js/);
+  assert.doesNotMatch(laboratoristaHtml, /data-sanction-action-debug/);
+});
+
 test('paso 2 shows the SGA counter and popup only when SGA has sanctions', async () => {
   const html = await renderPaso2({
     sga: { configured: true, debts: [sampleDebt], failed: false },

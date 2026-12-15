@@ -9,7 +9,11 @@ const { requireRoles } = require('../middlewares/auth');
 const { normalizeSanctionType, isValidSanctionType } = require('../../libs/multa-config');
 // La implementación previa también importaba SANCTION_TYPES, upsertConfigForFacultyId,
 // y logConfigChangeToAuditoria para renderizar la vista y guardar sus toggles.
-const { renderApplicationError, wantsJson } = require('../middlewares/error-handler');
+const {
+  enrichErrorPayloadForAdmin,
+  renderApplicationError,
+  wantsJson,
+} = require('../middlewares/error-handler');
 const { buildSanctionPersonReturnPath } = require('../../libs/sanction-person-lookup');
 const {
   buildSanctionListReturnPath,
@@ -82,11 +86,11 @@ function attachOatiRequest(error, request) {
   }
 }
 
-function saveAdminSgaActionDiagnostic(req, action, request) {
+function saveAdminSgaActionDiagnostic(req, action, request, { persist = true } = {}) {
   if (getSessionRole(req) !== 'admin' || !request || !req.session) return null;
 
   const diagnostic = { action, request };
-  req.session.adminSgaActionDiagnostic = diagnostic;
+  if (persist) req.session.adminSgaActionDiagnostic = diagnostic;
   return diagnostic;
 }
 
@@ -94,6 +98,62 @@ function clearAdminSgaActionDiagnostic(req) {
   if (getSessionRole(req) === 'admin' && req.session) {
     delete req.session.adminSgaActionDiagnostic;
   }
+}
+
+function createAdminSgaActionProgress(req) {
+  const enabled = getSessionRole(req) === 'admin';
+  const steps = [];
+  let adminRequest = null;
+
+  return {
+    enabled,
+    add(label, status) {
+      if (enabled) steps.push({ label, status });
+    },
+    async run(label, operation) {
+      if (!enabled) return operation();
+      const step = { label, status: 'in_progress' };
+      steps.push(step);
+      try {
+        const result = await operation();
+        step.status = 'completed';
+        return result;
+      } catch (error) {
+        step.status = 'failed';
+        throw error;
+      }
+    },
+    setRequest(request) {
+      if (!enabled) return;
+      adminRequest = request;
+      steps.push({ label: 'Preparar endpoint y payload de OATI', status: 'completed' });
+    },
+    attach(payload) {
+      return enabled
+        ? {
+            ...payload,
+            adminTrace: steps.map((step) => ({ ...step })),
+            ...(adminRequest ? { adminRequest } : {}),
+          }
+        : payload;
+    },
+  };
+}
+
+function respondDeferActionError(
+  req,
+  res,
+  progress,
+  { status, htmlStatus = status, message, message2 },
+  error
+) {
+  const payload = progress.attach({ ok: false, status, message, message2, limit: null });
+  if (wantsJson(req)) {
+    const adminPayload = enrichErrorPayloadForAdmin(req, payload, error);
+    delete adminPayload.status;
+    return res.status(status).json(adminPayload);
+  }
+  return renderApplicationError(res, { ...payload, status: htmlStatus }, req, error);
 }
 
 function resolvePostActionRedirectPath(req) {
@@ -727,67 +787,86 @@ router.post('/saldar', requireDirectStateChange, async function (req, res) {
 router.post('/aplazar', requireDeferAction, async function (req, res) {
   const body = req.body || {};
   const multa_id = Number(body.multa_id);
+  const progress = createAdminSgaActionProgress(req);
 
   if (!Number.isInteger(multa_id) || multa_id <= 0) {
-    return res.render('home/message_error', {
+    progress.add('Validar identificador de la sanción', 'failed');
+    return respondDeferActionError(req, res, progress, {
+      status: 400,
+      htmlStatus: 200,
       message: 'Sanción inválida',
       message2: 'No se pudo identificar la sanción a aplazar.',
-      limit: null,
     });
   }
+  progress.add('Validar identificador de la sanción', 'completed');
 
   let adminOatiRequest = null;
   clearAdminSgaActionDiagnostic(req);
-  const captureAdminOatiRequest =
-    getSessionRole(req) === 'admin' ? (request) => (adminOatiRequest = request) : undefined;
+  const captureAdminOatiRequest = progress.enabled
+    ? (request) => {
+        adminOatiRequest = request;
+        progress.setRequest(request);
+      }
+    : undefined;
 
   try {
-    const scope = await resolveDeferActionScope(req, multa_id);
+    const scope = await progress.run('Resolver alcance del usuario en MILab', () =>
+      resolveDeferActionScope(req, multa_id)
+    );
 
     if (!scope?.allowed) {
-      return res.render('home/message_error', {
+      progress.add('Autorizar el aplazamiento de la sanción', 'failed');
+      return respondDeferActionError(req, res, progress, {
+        status: 403,
+        htmlStatus: 200,
         message: 'No autorizado',
         message2: scope?.message2 || 'No tienes autorización para aplazar esta sanción.',
-        limit: null,
       });
     }
+    progress.add('Autorizar el aplazamiento de la sanción', 'completed');
 
     const scopeFilter =
       scope.role === 'admin'
         ? { sql: '$2::boolean', value: true }
         : buildMultaScopeFilter(scope, 2);
-    const blockedResult = await pool.query(
-      `SELECT m.obs_multa,
+    const blockedResult = await progress.run('Consultar sanción y vínculo SGA en MILab', () =>
+      pool.query(
+        `SELECT m.obs_multa,
               to_jsonb(m)->>'sga_deuda_id' AS legacy_sga_deuda_id,
               to_jsonb(m)->>'sga_deuda_estado' AS legacy_sga_deuda_estado,
               to_jsonb(m)->>'periodo' AS legacy_periodo
          FROM multa m
         WHERE m.id = $1`,
-      [multa_id]
+        [multa_id]
+      )
     );
     const multaMetadata = getSanctionReceiptMetadata(blockedResult.rows[0] || {});
     if (multaMetadata.pending) {
-      return res.render('home/message_error', {
+      progress.add('Validar el estado de la deuda SGA vinculada', 'failed');
+      return respondDeferActionError(req, res, progress, {
+        status: 409,
+        htmlStatus: 200,
         message: 'No se puede aplazar la sanción.',
         message2: 'La deuda SGA está pendiente de verificación. Intenta nuevamente más tarde.',
-        limit: null,
       });
     }
     if (multaMetadata.deudaId && multaMetadata.estado === SGA_DEBT_SETTLED_STATE) {
-      return res.render('home/message_error', {
+      progress.add('Validar el estado de la deuda SGA vinculada', 'failed');
+      return respondDeferActionError(req, res, progress, {
+        status: 409,
+        htmlStatus: 200,
         message: 'No se puede aplazar la sanción.',
         message2: 'La deuda SGA ya está saldada y no se puede aplazar.',
-        limit: null,
       });
     }
+    progress.add('Validar el estado de la deuda SGA vinculada', 'completed');
 
     let expectedObservation = blockedResult.rows[0]?.obs_multa ?? null;
     if (multaMetadata.deudaId) {
       try {
-        const receiptUpdate = await setSgaDebtInactiveForMultaId(
-          pool,
-          multa_id,
-          captureAdminOatiRequest
+        const receiptUpdate = await progress.run(
+          'Actualizar la deuda en SGA a estado 2 y sincronizar MILab',
+          () => setSgaDebtInactiveForMultaId(pool, multa_id, captureAdminOatiRequest)
         );
         if (receiptUpdate?.updated) {
           expectedObservation = serializeSanctionObservation(expectedObservation, {
@@ -807,37 +886,40 @@ router.post('/aplazar', requireDeferAction, async function (req, res) {
               code: error.cause?.code,
             });
           }
-          return renderApplicationError(
+          return respondDeferActionError(
+            req,
             res,
+            progress,
             {
               status: upstreamServerError ? 502 : 503,
               message: 'No se pudo aplazar la sanción en SGA.',
               message2: upstreamServerError
                 ? `OATI respondió con HTTP ${upstreamStatus} al actualizar la deuda SGA. La sanción no se aplazó localmente.`
                 : 'Los servicios SGA no están disponibles temporalmente. Intenta nuevamente.',
-              limit: null,
             },
-            req,
             error
           );
         }
         console.error('Error al inactivar la deuda SGA al aplazar la sanción:', error);
-        return renderApplicationError(
+        return respondDeferActionError(
+          req,
           res,
+          progress,
           {
             status: 500,
             message: 'No se pudo aplazar la sanción en SGA.',
             message2: error?.message || 'Verifica que la deuda SGA tenga un período válido.',
-            limit: null,
           },
-          req,
           error
         );
       }
+    } else {
+      progress.add('No existe una deuda SGA vinculada; se omite la actualización', 'completed');
     }
 
-    const result = await pool.query(
-      `
+    const result = await progress.run('Actualizar el estado de la sanción en MILab', () =>
+      pool.query(
+        `
       UPDATE multa AS m
       SET con_estado_multa = 'APLAZADA'
       FROM ual u
@@ -847,59 +929,71 @@ router.post('/aplazar', requireDeferAction, async function (req, res) {
         AND u.ual_id = m.ual_id
         AND ${scopeFilter.sql}
     `,
-      [multa_id, scopeFilter.value, expectedObservation]
+        [multa_id, scopeFilter.value, expectedObservation]
+      )
     );
 
     if (result.rowCount === 0) {
-      return res.render('home/message_error', {
+      progress.add('Confirmar el cambio de estado en MILab', 'failed');
+      return respondDeferActionError(req, res, progress, {
+        status: 409,
+        htmlStatus: 200,
         message: 'No se pudo aplazar la sanción.',
         message2: "Verifica que esté en estado 'ACTIVA'.",
-        limit: null,
       });
     }
+    progress.add('Confirmar el cambio de estado en MILab', 'completed');
 
-    const sancionadoResult = await pool.query(
-      'SELECT u.documento FROM multa m LEFT JOIN usuario u ON u.id = m.usuario_sancionado_id WHERE m.id = $1',
-      [multa_id]
+    const sancionadoResult = await progress.run('Consultar la persona sancionada', () =>
+      pool.query(
+        'SELECT u.documento FROM multa m LEFT JOIN usuario u ON u.id = m.usuario_sancionado_id WHERE m.id = $1',
+        [multa_id]
+      )
     );
     const documentoSancionado = sancionadoResult.rows[0]?.documento || String(multa_id);
 
-    await pool.query(
-      `
+    await progress.run('Registrar la operación en la auditoría de MILab', () =>
+      pool.query(
+        `
       INSERT INTO log (nombre, documento, accion, persona)
       VALUES ($1, $2, $3, $4)
     `,
-      [
-        req.session.user.tipo,
-        scope.actorDocument,
-        'Cambiar estado de multa a APLAZADA',
-        documentoSancionado,
-      ]
+        [
+          req.session.user.tipo,
+          scope.actorDocument,
+          'Cambiar estado de multa a APLAZADA',
+          documentoSancionado,
+        ]
+      )
     );
+    progress.add('Aplazamiento completado', 'completed');
 
     const adminSgaActionDiagnostic = saveAdminSgaActionDiagnostic(
       req,
       'Aplazar sanción',
-      adminOatiRequest
+      adminOatiRequest,
+      { persist: !wantsJson(req) }
     );
     return respondWithActionSuccess(req, res, {
       multa_id,
       nuevo_estado: 'APLAZADA',
       feedback: 'aplazada',
       ...(adminSgaActionDiagnostic ? { adminSgaRequest: adminSgaActionDiagnostic } : {}),
+      ...progress.attach({}),
     });
   } catch (error) {
     attachOatiRequest(error, adminOatiRequest);
     console.error('Error al aplazar sanción:', error);
-    return renderApplicationError(
+    progress.add('Completar el aplazamiento de la sanción', 'failed');
+    return respondDeferActionError(
+      req,
       res,
+      progress,
       {
         status: 500,
         message: 'Error al aplazar la sanción.',
         message2: 'Por favor, intenta nuevamente.',
-        limit: null,
       },
-      req,
       error
     );
   }

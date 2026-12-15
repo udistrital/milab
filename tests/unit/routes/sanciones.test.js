@@ -456,6 +456,36 @@ test('an active laboratorista can open claims when the session primary role is s
   }
 });
 
+test('an impersonated active laboratorista can view assigned claims read-only', async () => {
+  const fixture = setup({
+    user: {
+      tipo: 'estudiante',
+      roles: ['estudiante', 'laboratorista'],
+      documento: '456',
+      __impersonating: true,
+    },
+    claimRows: [{ id: 11 }],
+  });
+  try {
+    const response = await request(fixture.app).get('/reclamaciones');
+    assert.equal(response.status, 200);
+    assert.equal(response.body.view, 'home/reclamaciones_sanciones');
+    assert.equal(response.body.locals.readOnly, true);
+    assert.equal(response.body.locals.claims[0].id, 11);
+    const query = fixture.calls.find((call) => call.sql.includes('SELECT r.*'));
+    assert.deepEqual(query.params, ['456']);
+    assert.match(query.sql, /lu\.laboratorista_documento_id = \$1/);
+
+    const reply = await request(fixture.app)
+      .post('/reclamaciones/11/responder')
+      .send({ respuesta: 'Respuesta', decision: 'PROCEDE' });
+    assert.equal(reply.status, 403);
+    assert.ok(!fixture.calls.some((call) => call.sql.includes('UPDATE reclamacion_sancion')));
+  } finally {
+    fixture.restore();
+  }
+});
+
 test('only admin can reassign; admin and coordinator general cannot issue responses', async () => {
   const fixture = setup({ user: { tipo: 'admin', documento: '999' } });
   try {

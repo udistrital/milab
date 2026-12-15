@@ -142,12 +142,14 @@ router.get('/mis-sanciones', requireStudent, async (req, res) => {
 router.get('/reclamaciones', requireInbox, async (req, res) => {
   try {
     const user = req.session.user;
-    const isAdmin = hasClaimRole(user, 'admin');
-    const readOnly = !isAdmin && hasClaimRole(user, 'coordinador_general');
-    const isCoordinator = !readOnly && hasClaimRole(user, 'coordinador');
+    const isImpersonating = Boolean(user.__impersonating);
+    const isAdmin = !isImpersonating && hasClaimRole(user, 'admin');
+    const isReadOnlyCoordinator = !isAdmin && hasClaimRole(user, 'coordinador_general');
+    const readOnly = isImpersonating || isReadOnlyCoordinator;
+    const isCoordinator = !isReadOnlyCoordinator && hasClaimRole(user, 'coordinador');
     let scopeCondition = 'TRUE';
     let scopeParams = [];
-    if (!isAdmin && !readOnly && isCoordinator) {
+    if (!isAdmin && !isReadOnlyCoordinator && isCoordinator) {
       const coordinatorScope = await resolveCoordinatorAuthorizationScope(
         pool,
         String(user.documento_real || user.documento || '')
@@ -161,8 +163,10 @@ router.get('/reclamaciones', requireInbox, async (req, res) => {
       const scopeFilter = buildMultaScopeFilter(coordinatorScope, 1);
       scopeCondition = scopeFilter.sql;
       scopeParams = [scopeFilter.value];
-    } else if (!isAdmin && !readOnly) {
-      const document = await resolveClaimLaboratorista(pool, user);
+    } else if (!isAdmin && !isReadOnlyCoordinator) {
+      const document = await resolveClaimLaboratorista(pool, user, {
+        allowImpersonation: isImpersonating,
+      });
       scopeCondition = `EXISTS (
         SELECT 1
         FROM laboratorista_ual lu
