@@ -91,7 +91,7 @@ async function buildStudentSanctionPanel(req, { usuarioId, person }) {
       [...queryContext.conditions, `m.usuario_sancionado_id = $${queryContext.params.length + 1}`],
       [...queryContext.params, usuarioId]
     );
-    history = await sanctionListHelpers.addLaboratoristaActions(pool, rows, req);
+    history = await sanctionListHelpers.addLaboratoristaActions(rows, req);
   }
 
   const sga = {
