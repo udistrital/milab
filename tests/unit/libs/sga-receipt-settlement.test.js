@@ -208,6 +208,93 @@ test('deferring a linked receipt inactivates the SGA debt and stores state 2', a
   }
 });
 
+test('reactivating a deferred linked receipt sets the SGA debt and local marker to state 1', async () => {
+  const updates = [];
+  const saved = [];
+  const loaded = loadSettlement({
+    async updateStudentDebtState(args) {
+      updates.push(args);
+      return args.deudaId;
+    },
+  });
+  const db = {
+    async query(sql, params) {
+      if (sql.includes('UPDATE multa')) {
+        saved.push({ sql, params });
+        return { rowCount: 1 };
+      }
+
+      return {
+        rows: [
+          {
+            id: 8,
+            obs_multa: serializeSanctionObservation('Observación original', {
+              periodo: 2,
+              deudaId: '84721',
+              estado: '2',
+            }),
+            fecha_multa: '2026-09-01',
+            fecha_multa_formateada: '2026-09-01',
+            codigo_sancionado: '2024100001',
+            tipo_sancionado: 'estudiante',
+          },
+        ],
+      };
+    },
+  };
+
+  try {
+    const result = await loaded.settlement.setSgaDebtActiveForMultaId(db, 8);
+
+    assert.deepEqual(result, { deudaId: '84721', updated: true, periodo: 3 });
+    assert.equal(updates[0].estado, '1');
+    assert.equal(updates[0].deudaId, '84721');
+    assert.equal(updates[0].periodo, 3);
+    assert.match(saved[0].params[0], /;periodo=3;id=84721;estado=1\]\]$/);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('reactivating a settled SGA debt is rejected without updating SGA', async () => {
+  const updates = [];
+  const loaded = loadSettlement({
+    async updateStudentDebtState(args) {
+      updates.push(args);
+    },
+  });
+  const db = {
+    async query(sql) {
+      if (sql.includes('UPDATE multa')) return { rowCount: 1 };
+      return {
+        rows: [
+          {
+            id: 8,
+            obs_multa: serializeSanctionObservation('Pagada en SGA', {
+              periodo: 3,
+              deudaId: '84721',
+              estado: '5',
+            }),
+            fecha_multa: '2026-09-01',
+            codigo_sancionado: '2024100001',
+            tipo_sancionado: 'estudiante',
+          },
+        ],
+      };
+    },
+  };
+
+  try {
+    await assert.rejects(
+      loaded.settlement.setSgaDebtActiveForMultaId(db, 8),
+      /ya está saldada y no se puede reactivar/
+    );
+    assert.equal(updates.length, 0);
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('deferring an ABONADA SGA debt updates its linked ID to INACTIVO state 2', async () => {
   const updates = [];
   const loaded = loadSettlement({

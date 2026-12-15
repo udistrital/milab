@@ -89,6 +89,11 @@ test('renderApplicationError includes nested upstream causes in admin diagnostic
   });
   const error = Object.assign(new Error('No fue posible conectar con OATI.'), {
     code: 'OATI_UNAVAILABLE',
+    oatiRequest: {
+      method: 'PUT',
+      url: 'https://oati.example.test/wso2eiserver/services/academica_pruebas/deudores/98765',
+      body: { _putputdeudores_id: { estado: '2', id: 98765, periodo: 3 } },
+    },
     cause,
   });
 
@@ -106,13 +111,22 @@ test('renderApplicationError includes nested upstream causes in admin diagnostic
     /Detalle HTTP upstream 1: El periodo enviado no es válido\./
   );
   assert.match(res.rendered.payload.adminErrorDetail, /Estado HTTP: 503/);
+  assert.match(res.rendered.payload.adminErrorDetail, /PUT https:\/\/oati\.example\.test/);
+  assert.match(res.rendered.payload.adminErrorDetail, /Payload enviado:[\s\S]*"periodo": 3/);
 });
 
 test('renderApplicationError does not expose diagnostics to a non-admin user', () => {
   const res = createHtmlResponse();
   const req = { session: { user: { tipo: 'laboratorista' } } };
 
-  renderApplicationError(res, {}, req, new Error('private diagnostic'));
+  const error = Object.assign(new Error('private diagnostic'), {
+    oatiRequest: {
+      method: 'PUT',
+      url: 'https://oati.example.test/deudores/98765',
+      body: { estado: '2' },
+    },
+  });
+  renderApplicationError(res, {}, req, error);
 
   assert.equal(Object.hasOwn(res.rendered.payload, 'adminErrorDetail'), false);
   assert.equal(Object.hasOwn(res.rendered.payload, 'error'), false);

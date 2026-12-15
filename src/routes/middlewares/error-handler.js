@@ -113,6 +113,16 @@ function buildAdminErrorDetail(error, req, status) {
     lines.push(`Solicitud: ${req.method} ${req.originalUrl}`);
   }
 
+  if (error.oatiRequest && typeof error.oatiRequest === 'object') {
+    const request = error.oatiRequest;
+    lines.push(
+      'Solicitud OATI:',
+      `${request.method || 'PUT'} ${request.url || request.path || 'Endpoint no disponible'}`,
+      ...(request.serviceName ? [`Servicio OATI: ${request.serviceName}`] : []),
+      `Payload enviado:\n${JSON.stringify(request.body ?? null, null, 2)}`
+    );
+  }
+
   const stack = typeof error.stack === 'string' ? error.stack.split('\n').slice(0, 8) : [];
 
   if (stack.length > 0) {

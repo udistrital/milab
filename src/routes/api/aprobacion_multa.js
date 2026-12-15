@@ -6,11 +6,7 @@ const {
   hasCoordinatorScope,
 } = require('../../libs/faculty-scope');
 const { requireRoles } = require('../middlewares/auth');
-const {
-  normalizeSanctionType,
-  isValidSanctionType,
-  fetchMultaConfigsForFacultyIds,
-} = require('../../libs/multa-config');
+const { normalizeSanctionType, isValidSanctionType } = require('../../libs/multa-config');
 // La implementación previa también importaba SANCTION_TYPES, upsertConfigForFacultyId,
 // y logConfigChangeToAuditoria para renderizar la vista y guardar sus toggles.
 const { renderApplicationError, wantsJson } = require('../middlewares/error-handler');
@@ -24,9 +20,11 @@ const {
   sendSanctionActivationEmail,
 } = require('../../libs/sanction-email');
 const {
+  SGA_DEBT_ACTIVE_STATE,
   SGA_DEBT_INACTIVE_STATE,
   SGA_DEBT_SETTLED_STATE,
   settleSgaDebtForMultaId,
+  setSgaDebtActiveForMultaId,
   setSgaDebtInactiveForMultaId,
 } = require('../../libs/sga-receipt-settlement');
 const {
@@ -58,7 +56,7 @@ const requireDirectStateChange = requireRoles('laboratorista', {
   limit: 'noSession',
 });
 
-const requireApprovalAction = requireRoles(['coordinador', 'laboratorista'], {
+const requireReactivationAction = requireRoles(['admin', 'coordinador', 'laboratorista'], {
   message: 'No autorizado',
   message2: 'Tu sesión no tiene permisos suficientes.',
   limit: 'noSession',
@@ -76,6 +74,26 @@ function getSessionDocument(req) {
 
 function getSessionRole(req) {
   return String(req.session?.user?.tipo || '').toLowerCase();
+}
+
+function attachOatiRequest(error, request) {
+  if (request && error && typeof error === 'object' && !error.oatiRequest) {
+    error.oatiRequest = request;
+  }
+}
+
+function saveAdminSgaActionDiagnostic(req, action, request) {
+  if (getSessionRole(req) !== 'admin' || !request || !req.session) return null;
+
+  const diagnostic = { action, request };
+  req.session.adminSgaActionDiagnostic = diagnostic;
+  return diagnostic;
+}
+
+function clearAdminSgaActionDiagnostic(req) {
+  if (getSessionRole(req) === 'admin' && req.session) {
+    delete req.session.adminSgaActionDiagnostic;
+  }
 }
 
 function resolvePostActionRedirectPath(req) {
@@ -292,6 +310,16 @@ async function resolveDeferActionScope(req, multaId) {
 async function resolveReactivationActionScope(req, multaId) {
   const role = String(req.session?.user?.tipo || '').toLowerCase();
 
+  if (role === 'admin') {
+    return {
+      allowed: true,
+      actorDocument: getSessionDocument(req),
+      facultyIds: [],
+      ualIds: [],
+      role,
+    };
+  }
+
   if (role === 'coordinador') {
     const scope = await resolveCoordinatorAuthorizationScope(pool, getSessionDocument(req));
     if (!scope.coordinatorDocument || !hasCoordinatorScope(scope)) {
@@ -327,7 +355,7 @@ async function resolveReactivationActionScope(req, multaId) {
 
   const multaScopeResult = await pool.query(
     `
-      SELECT m.id, u.ual_id, u.facultad_id
+      SELECT m.id, u.ual_id
       FROM multa m
       INNER JOIN ual u ON u.ual_id = m.ual_id
       WHERE m.id = $1
@@ -362,32 +390,18 @@ async function resolveReactivationActionScope(req, multaId) {
     };
   }
 
-  const facultadId = Number(multaScope.facultad_id);
-  if (!Number.isFinite(facultadId)) {
+  const ualId = Number(multaScope.ual_id);
+  if (!Number.isFinite(ualId)) {
     return {
       allowed: false,
-      message2: 'No fue posible identificar la facultad de la sanción.',
-    };
-  }
-
-  const configMap = await fetchMultaConfigsForFacultyIds([facultadId]);
-  const config = configMap.get(facultadId);
-  const canDirectAction =
-    config?.permite_crear_multas_activas_directas === true ||
-    config?.permite_saldar_multas_directas === true;
-
-  if (!canDirectAction) {
-    return {
-      allowed: false,
-      message2:
-        'La facultad no tiene habilitada por el coordinador la funcionalidad para reactivar sanciones directamente.',
+      message2: 'No fue posible identificar la UAL de la sanción.',
     };
   }
 
   return {
     allowed: true,
     actorDocument: laboratoristaDocument,
-    facultyIds: [facultadId],
+    ualIds: [ualId],
     role,
   };
 }
@@ -722,6 +736,11 @@ router.post('/aplazar', requireDeferAction, async function (req, res) {
     });
   }
 
+  let adminOatiRequest = null;
+  clearAdminSgaActionDiagnostic(req);
+  const captureAdminOatiRequest =
+    getSessionRole(req) === 'admin' ? (request) => (adminOatiRequest = request) : undefined;
+
   try {
     const scope = await resolveDeferActionScope(req, multa_id);
 
@@ -765,7 +784,11 @@ router.post('/aplazar', requireDeferAction, async function (req, res) {
     let expectedObservation = blockedResult.rows[0]?.obs_multa ?? null;
     if (multaMetadata.deudaId) {
       try {
-        const receiptUpdate = await setSgaDebtInactiveForMultaId(pool, multa_id);
+        const receiptUpdate = await setSgaDebtInactiveForMultaId(
+          pool,
+          multa_id,
+          captureAdminOatiRequest
+        );
         if (receiptUpdate?.updated) {
           expectedObservation = serializeSanctionObservation(expectedObservation, {
             periodo: receiptUpdate.periodo,
@@ -774,6 +797,7 @@ router.post('/aplazar', requireDeferAction, async function (req, res) {
           });
         }
       } catch (error) {
+        attachOatiRequest(error, adminOatiRequest);
         if (error?.code === 'OATI_UNAVAILABLE') {
           const upstreamStatus = error?.cause?.response?.status;
           const upstreamServerError = Number.isInteger(upstreamStatus) && upstreamStatus >= 500;
@@ -853,12 +877,19 @@ router.post('/aplazar', requireDeferAction, async function (req, res) {
       ]
     );
 
+    const adminSgaActionDiagnostic = saveAdminSgaActionDiagnostic(
+      req,
+      'Aplazar sanción',
+      adminOatiRequest
+    );
     return respondWithActionSuccess(req, res, {
       multa_id,
       nuevo_estado: 'APLAZADA',
       feedback: 'aplazada',
+      ...(adminSgaActionDiagnostic ? { adminSgaRequest: adminSgaActionDiagnostic } : {}),
     });
   } catch (error) {
+    attachOatiRequest(error, adminOatiRequest);
     console.error('Error al aplazar sanción:', error);
     return renderApplicationError(
       res,
@@ -875,7 +906,7 @@ router.post('/aplazar', requireDeferAction, async function (req, res) {
 });
 
 // POST: Reactivar sanción (de APLAZADA a ACTIVA)
-router.post('/reactivar', requireApprovalAction, async function (req, res) {
+router.post('/reactivar', requireReactivationAction, async function (req, res) {
   const body = req.body || {};
   const multa_id = Number(body.multa_id);
 
@@ -886,6 +917,11 @@ router.post('/reactivar', requireApprovalAction, async function (req, res) {
       limit: null,
     });
   }
+
+  let adminOatiRequest = null;
+  clearAdminSgaActionDiagnostic(req);
+  const captureAdminOatiRequest =
+    getSessionRole(req) === 'admin' ? (request) => (adminOatiRequest = request) : undefined;
 
   try {
     const scope = await resolveReactivationActionScope(req, multa_id);
@@ -898,7 +934,104 @@ router.post('/reactivar', requireApprovalAction, async function (req, res) {
       });
     }
 
-    const scopeFilter = buildMultaScopeFilter(scope, 2);
+    const scopeFilter =
+      scope.role === 'admin'
+        ? { sql: '$2::boolean', value: true }
+        : buildMultaScopeFilter(scope, 2);
+    const currentResult = await pool.query(
+      `
+      SELECT m.obs_multa,
+             to_jsonb(m)->>'sga_deuda_id' AS legacy_sga_deuda_id,
+             to_jsonb(m)->>'sga_deuda_estado' AS legacy_sga_deuda_estado,
+             to_jsonb(m)->>'periodo' AS legacy_periodo
+      FROM multa m
+      INNER JOIN ual u ON u.ual_id = m.ual_id
+      WHERE m.id = $1
+        AND m.con_estado_multa = 'APLAZADA'
+        AND ${scopeFilter.sql}
+    `,
+      [multa_id, scopeFilter.value]
+    );
+    const currentSanction = currentResult.rows[0];
+    if (!currentSanction) {
+      return res.render('home/message_error', {
+        message: 'No se pudo reactivar la sanción.',
+        message2: "Verifica que esté en estado 'APLAZADA' y que pertenezca a tu ámbito.",
+        limit: null,
+      });
+    }
+
+    const receiptMetadata = getSanctionReceiptMetadata(currentSanction);
+    if (receiptMetadata.pending) {
+      return res.render('home/message_error', {
+        message: 'No se puede reactivar la sanción.',
+        message2: 'La deuda SGA está pendiente de verificación. Intenta nuevamente más tarde.',
+        limit: null,
+      });
+    }
+    if (receiptMetadata.deudaId && receiptMetadata.estado === SGA_DEBT_SETTLED_STATE) {
+      return res.render('home/message_error', {
+        message: 'No se puede reactivar la sanción.',
+        message2: 'La deuda SGA ya está saldada y no se puede reactivar.',
+        limit: null,
+      });
+    }
+
+    let expectedObservation = currentSanction.obs_multa ?? null;
+    if (receiptMetadata.deudaId) {
+      try {
+        const receiptUpdate = await setSgaDebtActiveForMultaId(
+          pool,
+          multa_id,
+          captureAdminOatiRequest
+        );
+        if (receiptUpdate?.updated) {
+          expectedObservation = serializeSanctionObservation(expectedObservation, {
+            periodo: receiptUpdate.periodo,
+            deudaId: receiptUpdate.deudaId,
+            estado: SGA_DEBT_ACTIVE_STATE,
+          });
+        }
+      } catch (error) {
+        attachOatiRequest(error, adminOatiRequest);
+        if (error?.code === 'OATI_UNAVAILABLE') {
+          const upstreamStatus = error?.cause?.response?.status;
+          const upstreamServerError = Number.isInteger(upstreamStatus) && upstreamStatus >= 500;
+          if (upstreamServerError) {
+            console.error('OATI respondió con error HTTP al reactivar la sanción.', {
+              status: upstreamStatus,
+              code: error.cause?.code,
+            });
+          }
+          return renderApplicationError(
+            res,
+            {
+              status: upstreamServerError ? 502 : 503,
+              message: 'No se pudo reactivar la sanción en SGA.',
+              message2: upstreamServerError
+                ? `OATI respondió con HTTP ${upstreamStatus} al actualizar la deuda SGA. La sanción no se reactivó localmente.`
+                : 'Los servicios SGA no están disponibles temporalmente. Intenta nuevamente.',
+              limit: null,
+            },
+            req,
+            error
+          );
+        }
+        console.error('Error al activar la deuda SGA al reactivar la sanción:', error);
+        return renderApplicationError(
+          res,
+          {
+            status: 500,
+            message: 'No se pudo reactivar la sanción en SGA.',
+            message2: error?.message || 'Verifica que la deuda SGA tenga un período válido.',
+            limit: null,
+          },
+          req,
+          error
+        );
+      }
+    }
+
     const result = await pool.query(
       `
       UPDATE multa AS m
@@ -906,10 +1039,11 @@ router.post('/reactivar', requireApprovalAction, async function (req, res) {
       FROM ual u
       WHERE m.id = $1
         AND m.con_estado_multa = 'APLAZADA'
+        AND m.obs_multa IS NOT DISTINCT FROM $3
         AND u.ual_id = m.ual_id
         AND ${scopeFilter.sql}
     `,
-      [multa_id, scopeFilter.value]
+      [multa_id, scopeFilter.value, expectedObservation]
     );
 
     if (result.rowCount === 0) {
@@ -939,18 +1073,31 @@ router.post('/reactivar', requireApprovalAction, async function (req, res) {
       ]
     );
 
+    const adminSgaActionDiagnostic = saveAdminSgaActionDiagnostic(
+      req,
+      'Reactivar sanción',
+      adminOatiRequest
+    );
     return respondWithActionSuccess(req, res, {
       multa_id,
       nuevo_estado: 'ACTIVA',
       feedback: 'reactivada',
+      ...(adminSgaActionDiagnostic ? { adminSgaRequest: adminSgaActionDiagnostic } : {}),
     });
   } catch (error) {
+    attachOatiRequest(error, adminOatiRequest);
     console.error('Error al reactivar sanción:', error);
-    return res.render('home/message_error', {
-      message: 'Error al reactivar la sanción.',
-      message2: 'Por favor, intenta nuevamente.',
-      limit: null,
-    });
+    return renderApplicationError(
+      res,
+      {
+        status: 500,
+        message: 'Error al reactivar la sanción.',
+        message2: 'Por favor, intenta nuevamente.',
+        limit: null,
+      },
+      req,
+      error
+    );
   }
 });
 

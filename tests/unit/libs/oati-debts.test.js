@@ -218,6 +218,7 @@ test('SgaDebtService detects whether the environment configured the service', ()
 
 test('SgaDebtService updates an existing debt between active and inactive states by the same ID', async () => {
   const { service, calls } = createService();
+  const requests = [];
   const sharedDebt = {
     deudaId: '84721',
     codigo: '2024100001',
@@ -225,7 +226,11 @@ test('SgaDebtService updates an existing debt between active and inactive states
     periodo: 2,
   };
 
-  await service.updateStudentDebtState({ ...sharedDebt, estado: '2' });
+  await service.updateStudentDebtState({
+    ...sharedDebt,
+    estado: '2',
+    onRequest: (requestDetails) => requests.push(requestDetails),
+  });
   await service.updateStudentDebtState({ ...sharedDebt, estado: '1' });
 
   assert.equal(calls.put.length, 2);
@@ -242,6 +247,52 @@ test('SgaDebtService updates an existing debt between active and inactive states
   assert.equal(calls.put[1][1]._putputdeudores_id.estado, '1');
   assert.equal(calls.put[1][1]._putputdeudores_id.id, 84721);
   assert.equal('fecha_pago' in calls.put[0][1]._putputdeudores_id, false);
+  assert.deepEqual(requests[0], {
+    serviceName: 'academica_pruebas',
+    method: 'PUT',
+    url: new URL(
+      'wso2eiserver/services/academica_pruebas/deudores/84721',
+      `${config.oatiBaseUrl}/`
+    ).toString(),
+    path: 'wso2eiserver/services/academica_pruebas/deudores/84721',
+    contentType: 'application/json',
+    body: calls.put[0][1],
+  });
+});
+
+test('SgaDebtService attaches the attempted OATI request to an update error', async () => {
+  const cause = new Error('OATI unavailable');
+  const { service } = createService({
+    putResponse: () => {
+      throw cause;
+    },
+  });
+
+  await assert.rejects(
+    service.updateStudentDebtState({
+      deudaId: '84721',
+      codigo: '2024100001',
+      fechaSancion: '2026-09-01',
+      periodo: 3,
+      estado: '2',
+    }),
+    (error) => {
+      assert.equal(error, cause);
+      assert.equal(error.oatiRequest.method, 'PUT');
+      assert.equal(
+        error.oatiRequest.path,
+        'wso2eiserver/services/academica_pruebas/deudores/84721'
+      );
+      assert.deepEqual(error.oatiRequest.body._putputdeudores_id, {
+        estado: '2',
+        id: 84721,
+        codigo_estudiante: 2024100001,
+        anio: 2026,
+        periodo: 3,
+      });
+      return true;
+    }
+  );
 });
 
 test('SgaDebtService updates a linked debt period without changing its current SGA state', async () => {

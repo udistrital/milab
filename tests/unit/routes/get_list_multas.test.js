@@ -17,13 +17,13 @@ const receiptSettlementPath = path.resolve(
 const configPath = path.resolve(__dirname, '../../../src/config/config.js');
 const { serializeSanctionObservation } = require('../../../src/libs/sga-receipt-metadata');
 
-function buildApp(route, user) {
+function buildApp(route, user, sessionProperties = {}) {
   const app = express();
 
   app.use(express.json());
   app.use(express.urlencoded({ extended: false }));
   app.use((req, res, next) => {
-    req.session = { user };
+    req.session = { ...sessionProperties, user };
     res.render = (view, locals) => res.status(res.statusCode || 200).json({ view, locals });
     next();
   });
@@ -575,7 +575,7 @@ test('get_list_multas applies laboratorista UAL assignment scope in query', asyn
   }
 });
 
-test('get_list_multas lets laboratoristas defer active sanctions without faculty flags', async () => {
+test('get_list_multas lets laboratoristas defer and reactivate without faculty flags', async () => {
   const loaded = loadRoute({
     clientQueryImpl: async (sql, params) => {
       if (sql.includes('SELECT documento FROM laboratorista')) {
@@ -675,7 +675,7 @@ test('get_list_multas lets laboratoristas defer active sanctions without faculty
     assert.equal(rows[1].canSaldar, true);
     assert.equal(rows[2].canAplazar, true);
     assert.equal(rows[2].canRemove, true);
-    assert.equal(rows[3].canReactivar, false);
+    assert.equal(rows[3].canReactivar, true);
     assert.equal(rows[3].canActivate, false);
     assert.equal(rows[3].canSaldar, false);
     assert.equal(rows[3].canRemove, false);
@@ -709,6 +709,14 @@ test('get_list_multas exposes defer and receipt-block actions to UAL coordinator
               con_estado_multa: 'ACTIVA',
               obs_multa: null,
             },
+            {
+              id: 22,
+              ual_id: 11,
+              facultad_id: 10,
+              tipo_sancionado: 'estudiante',
+              con_estado_multa: 'APLAZADA',
+              obs_multa: null,
+            },
           ],
         };
       }
@@ -720,11 +728,79 @@ test('get_list_multas exposes defer and receipt-block actions to UAL coordinator
   try {
     const app = buildApp(loaded.route, { tipo: 'coordinador', documento: 'coord-user' });
     const response = await request(app).get('/');
-    const [row] = response.body.locals.sancionesEstudiantes;
+    const [row, deferredRow] = response.body.locals.sancionesEstudiantes;
 
     assert.equal(response.status, 200);
     assert.equal(row.canAplazar, true);
     assert.equal(row.canBloquearRecibo, true);
+    assert.equal(deferredRow.canReactivar, true);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('get_list_multas exposes reactivation for deferred sanctions to administrators', async () => {
+  const loaded = loadRoute({
+    clientQueryImpl: async (sql) => {
+      if (sql.includes('m.id,')) {
+        return {
+          rows: [
+            {
+              id: 22,
+              tipo_sancionado: 'estudiante',
+              con_estado_multa: 'APLAZADA',
+              facultad_id: 5,
+              obs_multa: null,
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    },
+  });
+
+  try {
+    const response = await request(
+      buildApp(loaded.route, { tipo: 'admin', documento: 'admin-user' })
+    ).get('/');
+    const [row] = response.body.locals.sancionesEstudiantes;
+
+    assert.equal(response.status, 200);
+    assert.equal(row.canReactivar, true);
+  } finally {
+    loaded.restore();
+  }
+});
+
+test('get_list_multas displays the one-time SGA request diagnostic to administrators only', async () => {
+  const loaded = loadRoute();
+  const diagnostic = {
+    action: 'Aplazar sanción',
+    request: {
+      method: 'PUT',
+      url: 'https://oati.example.test/wso2eiserver/services/academica_pruebas/deudores/98765',
+      body: { _putputdeudores_id: { estado: '2', id: 98765, periodo: 3 } },
+    },
+  };
+
+  try {
+    const adminResponse = await request(
+      buildApp(
+        loaded.route,
+        { tipo: 'admin', documento: 'admin-user' },
+        { adminSgaActionDiagnostic: diagnostic }
+      )
+    ).get('/');
+    const nonAdminResponse = await request(
+      buildApp(
+        loaded.route,
+        { tipo: 'coordinador', documento: 'coord-user' },
+        { adminSgaActionDiagnostic: diagnostic }
+      )
+    ).get('/');
+
+    assert.deepEqual(adminResponse.body.locals.adminSgaActionDiagnostic, diagnostic);
+    assert.equal(nonAdminResponse.body.locals.adminSgaActionDiagnostic, null);
   } finally {
     loaded.restore();
   }
