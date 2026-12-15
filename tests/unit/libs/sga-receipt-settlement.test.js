@@ -62,8 +62,9 @@ test('settling a linked receipt uses its marker ID and stores the terminal SGA s
     assert.deepEqual(result, { deudaId: '84721', updated: true });
     assert.equal(updates[0].deudaId, '84721');
     assert.equal(updates[0].estado, '5');
+    assert.equal(updates[0].periodo, 3);
     assert.match(updates[0].fechaPago, /^\d{4}-\d{2}-\d{2}$/);
-    assert.match(saved[0].params[0], /;id=84721;estado=5\]\]$/);
+    assert.match(saved[0].params[0], /;periodo=3;id=84721;estado=5\]\]$/);
     assert.equal(saved[0].params[1], 8);
     assert.match(saved[0].params[0], /^Observación original\n/);
   } finally {
@@ -196,10 +197,11 @@ test('deferring a linked receipt inactivates the SGA debt and stores state 2', a
   try {
     const result = await loaded.settlement.setSgaDebtInactiveForMultaId(db, 8);
 
-    assert.deepEqual(result, { deudaId: '84721', updated: true, periodo: 2 });
+    assert.deepEqual(result, { deudaId: '84721', updated: true, periodo: 3 });
     assert.equal(updates[0].estado, '2');
     assert.equal(updates[0].deudaId, '84721');
-    assert.match(saved[0].params[0], /;id=84721;estado=2\]\]$/);
+    assert.equal(updates[0].periodo, 3);
+    assert.match(saved[0].params[0], /;periodo=3;id=84721;estado=2\]\]$/);
     assert.equal(saved[0].params[1], 8);
   } finally {
     loaded.restore();

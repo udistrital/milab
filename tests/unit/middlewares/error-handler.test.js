@@ -80,7 +80,10 @@ test('renderApplicationError includes nested upstream causes in admin diagnostic
     originalUrl: '/milab/api/aprobacion_multa/aplazar',
     session: { user: { tipo: 'admin' } },
   };
-  const cause = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
+  const cause = Object.assign(new Error('Request failed with status code 500'), {
+    code: 'ERR_BAD_RESPONSE',
+    response: { status: 500, data: { message: 'El periodo enviado no es válido.' } },
+  });
   const error = Object.assign(new Error('No fue posible conectar con OATI.'), {
     code: 'OATI_UNAVAILABLE',
     cause,
@@ -89,8 +92,16 @@ test('renderApplicationError includes nested upstream causes in admin diagnostic
   renderApplicationError(res, { status: 503 }, req, error);
 
   assert.match(res.rendered.payload.adminErrorDetail, /Codigo: OATI_UNAVAILABLE/);
-  assert.match(res.rendered.payload.adminErrorDetail, /Causa 1: Error: socket hang up/);
-  assert.match(res.rendered.payload.adminErrorDetail, /Codigo causa 1: ECONNRESET/);
+  assert.match(
+    res.rendered.payload.adminErrorDetail,
+    /Causa 1: Error: Request failed with status code 500/
+  );
+  assert.match(res.rendered.payload.adminErrorDetail, /Codigo causa 1: ERR_BAD_RESPONSE/);
+  assert.match(res.rendered.payload.adminErrorDetail, /Estado HTTP upstream 1: 500/);
+  assert.match(
+    res.rendered.payload.adminErrorDetail,
+    /Detalle HTTP upstream 1: El periodo enviado no es válido\./
+  );
   assert.match(res.rendered.payload.adminErrorDetail, /Estado HTTP: 503/);
 });
 
