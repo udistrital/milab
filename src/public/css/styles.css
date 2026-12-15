@@ -4788,7 +4788,8 @@ body.app-shell .app-sga-block-action:disabled {
   opacity: 0.45;
 }
 
-dialog.app-sga-block-debug {
+dialog.app-sga-block-debug,
+dialog.app-sanction-action-debug {
   position: fixed;
   inset: 0;
   width: min(48rem, calc(100% - 2rem));
@@ -4802,28 +4803,34 @@ dialog.app-sga-block-debug {
   color: inherit;
 }
 
-dialog.app-sga-block-debug[open] {
+dialog.app-sga-block-debug[open],
+dialog.app-sanction-action-debug[open] {
   display: block;
 }
 
-dialog.app-sga-block-debug::backdrop {
+dialog.app-sga-block-debug::backdrop,
+dialog.app-sanction-action-debug::backdrop {
   background: rgb(0 0 0 / 55%);
 }
 
-dialog.app-sga-block-debug .modal-dialog {
+dialog.app-sga-block-debug .modal-dialog,
+dialog.app-sanction-action-debug .modal-dialog {
   width: 100%;
   margin: 0;
 }
 
-dialog.app-sga-block-debug .modal-content {
+dialog.app-sga-block-debug .modal-content,
+dialog.app-sanction-action-debug .modal-content {
   max-height: calc(100vh - 2rem);
 }
 
-dialog.app-sga-block-debug .modal-body {
+dialog.app-sga-block-debug .modal-body,
+dialog.app-sanction-action-debug .modal-body {
   overflow-y: auto;
 }
 
-.app-sga-block-debug-detail {
+.app-sga-block-debug-detail,
+.app-sanction-action-debug-detail {
   max-height: 16rem;
   overflow: auto;
   padding: 0.75rem;
@@ -4833,11 +4840,13 @@ dialog.app-sga-block-debug .modal-body {
   overflow-wrap: anywhere;
 }
 
-.app-sga-block-debug-step-content {
+.app-sga-block-debug-step-content,
+.app-sanction-action-debug-step-content {
   min-width: 0;
 }
 
-.app-sga-block-debug-request {
+.app-sga-block-debug-request,
+.app-sanction-action-debug-request {
   padding: 0.75rem;
   border: 1px solid rgba(63, 96, 106, 0.2);
   border-radius: 0.5rem;
@@ -4845,7 +4854,8 @@ dialog.app-sga-block-debug .modal-body {
   overflow-wrap: anywhere;
 }
 
-.app-sga-block-debug-request-body {
+.app-sga-block-debug-request-body,
+.app-sanction-action-debug-request-body {
   max-height: 24rem;
   overflow: auto;
   padding: 0.75rem;

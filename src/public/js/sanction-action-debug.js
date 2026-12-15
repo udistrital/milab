@@ -52,14 +52,14 @@
       icon.className = statusIcons[status];
       icon.setAttribute('aria-hidden', 'true');
       const content = document.createElement('div');
-      content.className = 'app-sga-block-debug-step-content';
+      content.className = 'app-sanction-action-debug-step-content';
       const label = document.createElement('span');
       label.textContent = `${String(step.label || 'Paso sin descripción')} — ${statusLabels[status]}`;
       content.appendChild(label);
 
       if (request && step.label === requestStepLabel) {
         const requestDetails = document.createElement('div');
-        requestDetails.className = 'app-sga-block-debug-request mt-2';
+        requestDetails.className = 'app-sanction-action-debug-request mt-2';
         [
           `Servicio: ${String(request.serviceName || '')}`,
           `Endpoint: ${String(request.method || '')} ${String(request.url || request.path || '')}`,
@@ -72,7 +72,7 @@
         const payloadLabel = document.createElement('strong');
         payloadLabel.textContent = 'Payload enviado (JSON)';
         const payload = document.createElement('pre');
-        payload.className = 'app-sga-block-debug-request-body mt-1 mb-0';
+        payload.className = 'app-sanction-action-debug-request-body mt-1 mb-0';
         payload.textContent = JSON.stringify(request.body ?? null, null, 2);
         requestDetails.append(payloadLabel, payload);
         content.appendChild(requestDetails);
