@@ -18,6 +18,8 @@
         <tbody>
           <% claims.forEach(claim => { %>
             <% const payload = { ...claim, respondido_por: claim.nombre_respondiente }; %>
+            <% const claimDate = claim.fecha_creacion ? new Date(claim.fecha_creacion) : null; %>
+            <% const claimDateIsValid = claimDate && Number.isFinite(claimDate.getTime()); %>
             <tr>
               <td><strong><%= claim.estudiante %></strong><br><small>Documento: <%= claim.documento %><br>Código: <%= claim.codigo || '-' %></small></td>
               <td class="app-claim-text">
@@ -28,7 +30,7 @@
                   <small>Sanción #<%= claim.multa_id %></small>
                 </div>
               </td>
-              <td data-order="<%= new Date(claim.fecha_creacion).toISOString() %>"><%= new Date(claim.fecha_creacion).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) %></td>
+              <td data-order="<%= claimDateIsValid ? claimDate.toISOString() : '' %>"><%= claimDateIsValid ? claimDate.toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : 'Fecha no disponible' %></td>
               <td><%= claim.responsable %><% if (claim.responsable_activo === false) { %><br><span class="badge text-bg-warning">Responsable inactivo</span><% } %></td>
               <td><span class="badge <%= claim.fecha_respuesta ? 'text-bg-success' : 'text-bg-warning' %>"><%= claim.fecha_respuesta ? 'Respondida' : 'Pendiente de respuesta' %></span></td>
               <td>

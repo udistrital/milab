@@ -821,7 +821,9 @@ test('aprobacion_multa lets admins reactivate and reports the SGA request detail
   const requestDetails = {
     method: 'PUT',
     url: 'https://oati.example.test/wso2eiserver/services/academica_pruebas/deudores/84721',
-    body: { _putputdeudores_id: { estado: '1', id: 84721, periodo: 3 } },
+    body: {
+      _putputdeudores_id: { estado: '1', fecha_pago: null, id: 84721, periodo: 3 },
+    },
   };
   const originalObservation = serializeSanctionObservation('Bloqueo SGA', {
     periodo: 2,
@@ -938,6 +940,7 @@ test('aprobacion_multa returns OATI request details only to admins after deferri
     body: {
       _putputdeudores_id: {
         estado: '2',
+        fecha_pago: null,
         id: 98765,
         codigo_estudiante: 2026000000,
         anio: 2026,
@@ -1019,7 +1022,9 @@ test('aprobacion_multa returns aplazamiento trace and OATI request details to ad
     url: 'https://oati.example.test/wso2eiserver/services/academica_pruebas/deudores/98765',
     path: 'wso2eiserver/services/academica_pruebas/deudores/98765',
     contentType: 'application/json',
-    body: { _putputdeudores_id: { estado: '2', id: 98765, periodo: 3 } },
+    body: {
+      _putputdeudores_id: { estado: '2', fecha_pago: null, id: 98765, periodo: 3 },
+    },
   };
   const unavailableError = Object.assign(new Error('No fue posible conectar con OATI.'), {
     code: 'OATI_UNAVAILABLE',

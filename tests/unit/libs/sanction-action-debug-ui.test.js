@@ -138,7 +138,7 @@ test('admin defer diagnostic submits the form and displays OATI request details'
     method: 'PUT',
     url: 'https://oati.example.test/deudores/98765',
     contentType: 'application/json',
-    body: { _putputdeudores_id: { estado: '2', id: 98765 } },
+    body: { _putputdeudores_id: { estado: '2', fecha_pago: null, id: 98765 } },
   };
   const harness = createHarness({
     ok: true,

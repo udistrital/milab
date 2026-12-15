@@ -216,7 +216,7 @@ test('SgaDebtService detects whether the environment configured the service', ()
   assert.equal(sgaDebtService.isConfigured(), Boolean(config.oatiDebtorsServiceName));
 });
 
-test('SgaDebtService updates an existing debt between active and inactive states by the same ID', async () => {
+test('SgaDebtService updates active and inactive states with the WSDL update payload', async () => {
   const { service, calls } = createService();
   const requests = [];
   const sharedDebt = {
@@ -238,6 +238,7 @@ test('SgaDebtService updates an existing debt between active and inactive states
   assert.deepEqual(calls.put[0][1], {
     _putputdeudores_id: {
       estado: '2',
+      fecha_pago: null,
       id: 84721,
       codigo_estudiante: 2024100001,
       anio: 2026,
@@ -246,7 +247,15 @@ test('SgaDebtService updates an existing debt between active and inactive states
   });
   assert.equal(calls.put[1][1]._putputdeudores_id.estado, '1');
   assert.equal(calls.put[1][1]._putputdeudores_id.id, 84721);
-  assert.equal('fecha_pago' in calls.put[0][1]._putputdeudores_id, false);
+  assert.deepEqual(calls.put[1][1]._putputdeudores_id, {
+    estado: '1',
+    fecha_pago: null,
+    id: 84721,
+    codigo_estudiante: 2024100001,
+    anio: 2026,
+    periodo: 2,
+  });
+  assert.equal(calls.put[0][1]._putputdeudores_id.fecha_pago, null);
   assert.deepEqual(requests[0], {
     serviceName: 'academica_pruebas',
     method: 'PUT',
@@ -285,6 +294,7 @@ test('SgaDebtService attaches the attempted OATI request to an update error', as
       );
       assert.deepEqual(error.oatiRequest.body._putputdeudores_id, {
         estado: '2',
+        fecha_pago: null,
         id: 84721,
         codigo_estudiante: 2024100001,
         anio: 2026,
@@ -295,7 +305,7 @@ test('SgaDebtService attaches the attempted OATI request to an update error', as
   );
 });
 
-test('SgaDebtService updates a linked debt period without changing its current SGA state', async () => {
+test('SgaDebtService updates a linked debt period through the WSDL update operation', async () => {
   const { service, calls } = createService({
     debtResponse: {
       deudas: {
@@ -312,16 +322,18 @@ test('SgaDebtService updates a linked debt period without changing its current S
     estado: '4',
   });
 
+  assert.equal(calls.put[0][0], 'wso2eiserver/services/academica_pruebas/deudores/84721');
   assert.deepEqual(calls.put[0][1], {
     _putputdeudores_id: {
       estado: '4',
+      fecha_pago: null,
       id: 84721,
       codigo_estudiante: 2024100001,
       anio: 2026,
       periodo: 3,
     },
   });
-  assert.equal('fecha_pago' in calls.put[0][1]._putputdeudores_id, false);
+  assert.equal(calls.put[0][1]._putputdeudores_id.fecha_pago, null);
 });
 
 test('SgaDebtService preserves the payment date when updating a paid debt period', async () => {
@@ -362,6 +374,21 @@ test('SgaDebtService only includes payment date when setting the terminal settle
 
   assert.equal(calls.put[0][1]._putputdeudores_id.estado, '5');
   assert.equal(calls.put[0][1]._putputdeudores_id.fecha_pago, '2026-12-11');
+});
+
+test('SgaDebtService rejects invalid calendar dates for the WSDL date field', async () => {
+  const { service } = createService();
+
+  await assert.rejects(
+    service.settleStudentDebt({
+      deudaId: '84721',
+      codigo: '2024100001',
+      fechaSancion: '2026-09-01',
+      periodo: 2,
+      fechaPago: '2026-02-30',
+    }),
+    /La fecha de pago no es válida para SGA/
+  );
 });
 
 test('SgaDebtService resolves a document to student code and fetches active SGA debts', async () => {
