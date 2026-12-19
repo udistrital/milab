@@ -209,6 +209,44 @@ function ensureClaimsNavigationLink(navigation, roles) {
   };
 }
 
+function ensureAdminSgaSanctionsNavigationLink(navigation, roles) {
+  if (!normalizeRoles(roles).includes('admin')) return navigation;
+
+  const href = '/milab/api/admin/sanciones-sga';
+  const allLinks = [
+    ...(navigation.primaryLinks || []),
+    ...(navigation.accountLinks || []),
+    ...(navigation.secondaryGroups || []).flatMap((group) => group.items || []),
+  ];
+  if (allLinks.some((item) => item?.href === href)) return navigation;
+
+  const secondaryGroups = [...(navigation.secondaryGroups || [])];
+  const configIndex = secondaryGroups.findIndex((group) =>
+    ['configuracion', 'configuración'].includes(
+      String(group.title || '')
+        .trim()
+        .toLowerCase()
+    )
+  );
+  if (configIndex >= 0) {
+    secondaryGroups[configIndex] = {
+      ...secondaryGroups[configIndex],
+      items: [
+        ...(secondaryGroups[configIndex].items || []),
+        createLink('Gestionar sanciones del SGA', href, 'bi-shield-check'),
+      ],
+    };
+  } else {
+    secondaryGroups.push(
+      createGroup('Configuración', 'bi-gear', [
+        createLink('Gestionar sanciones del SGA', href, 'bi-shield-check'),
+      ])
+    );
+  }
+
+  return { ...navigation, secondaryGroups };
+}
+
 function buildStaticNavigation(user) {
   const role = user?.tipo || '';
   const isAuthenticated = Boolean(role);
@@ -230,6 +268,11 @@ function buildStaticNavigation(user) {
       createGroup('Configuración', 'bi-gear', [
         createLink('Roles', '/milab/api/admin/roles', 'bi-people'),
         createLink('Catálogo de sanciones', '/milab/api/admin/sanciones', 'bi-shield-exclamation'),
+        createLink(
+          'Gestionar sanciones del SGA',
+          '/milab/api/admin/sanciones-sga',
+          'bi-shield-check'
+        ),
         createLink('Esquema de base de datos', '/milab/api/admin/esquema-bd', 'bi-database'),
       ])
     );
@@ -559,15 +602,18 @@ async function buildNavigation(user) {
           ? removePrestamosNavigation(menu)
           : menu;
       return ensureClaimsNavigationLink(
-        ensureDashboardMonitoringLink(
-          ensureStudentSanctionsAccountLink(
-            ensureCoordinatorSignatureAccountLink(
-              removeSanctionAuthorizationLink({
-                isAuthenticated,
-                role: getPrimaryRole(roles),
-                roleLabel: formatRoleLabel(roles),
-                ...filteredMenu,
-              }),
+        ensureAdminSgaSanctionsNavigationLink(
+          ensureDashboardMonitoringLink(
+            ensureStudentSanctionsAccountLink(
+              ensureCoordinatorSignatureAccountLink(
+                removeSanctionAuthorizationLink({
+                  isAuthenticated,
+                  role: getPrimaryRole(roles),
+                  roleLabel: formatRoleLabel(roles),
+                  ...filteredMenu,
+                }),
+                roles
+              ),
               roles
             ),
             roles
@@ -585,12 +631,15 @@ async function buildNavigation(user) {
         ? removePrestamosNavigation(fallback)
         : fallback;
     return ensureClaimsNavigationLink(
-      ensureDashboardMonitoringLink(
-        ensureStudentSanctionsAccountLink(
-          {
-            ...removeSanctionAuthorizationLink(filteredFallback),
-            roleLabel: formatRoleLabel(roles),
-          },
+      ensureAdminSgaSanctionsNavigationLink(
+        ensureDashboardMonitoringLink(
+          ensureStudentSanctionsAccountLink(
+            {
+              ...removeSanctionAuthorizationLink(filteredFallback),
+              roleLabel: formatRoleLabel(roles),
+            },
+            roles
+          ),
           roles
         ),
         roles
@@ -606,12 +655,15 @@ async function buildNavigation(user) {
       ? removePrestamosNavigation(fallback)
       : fallback;
   return ensureClaimsNavigationLink(
-    ensureDashboardMonitoringLink(
-      ensureStudentSanctionsAccountLink(
-        {
-          ...removeSanctionAuthorizationLink(filteredFallback),
-          roleLabel: formatRoleLabel(roles),
-        },
+    ensureAdminSgaSanctionsNavigationLink(
+      ensureDashboardMonitoringLink(
+        ensureStudentSanctionsAccountLink(
+          {
+            ...removeSanctionAuthorizationLink(filteredFallback),
+            roleLabel: formatRoleLabel(roles),
+          },
+          roles
+        ),
         roles
       ),
       roles

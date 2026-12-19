@@ -88,11 +88,14 @@ function hasRouteLevelApiAuthorization(pathname, method) {
 
   const prefix = '/milab/api/capacitacion-cursos';
   const claimsInbox = '/milab/api/sanciones/reclamaciones';
+  const adminSgaSanctions = '/milab/api/admin/sanciones-sga';
   return (
     pathname === prefix ||
     pathname.startsWith(`${prefix}/`) ||
     pathname === claimsInbox ||
-    pathname.startsWith(`${claimsInbox}/`)
+    pathname.startsWith(`${claimsInbox}/`) ||
+    pathname === adminSgaSanctions ||
+    pathname.startsWith(`${adminSgaSanctions}/`)
   );
 }
 

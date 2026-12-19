@@ -198,6 +198,30 @@ test('student navigation always includes Mis sanciones before Perfil', async () 
   }
 });
 
+test('admin navigation includes SGA sanctions management inside Configuración', async () => {
+  const loaded = loadNavigationModule({
+    menuImpl: async () => ({
+      primaryLinks: [{ label: 'Inicio', href: '/milab/inicio', icon: 'bi-house' }],
+      secondaryGroups: [
+        {
+          title: 'Configuración',
+          icon: 'bi-gear',
+          items: [{ label: 'Roles', href: '/milab/api/admin/roles', icon: 'bi-people' }],
+        },
+      ],
+      accountLinks: [],
+    }),
+  });
+
+  try {
+    const navigation = await loaded.buildNavigation({ tipo: 'admin' });
+    const settings = navigation.secondaryGroups.find((group) => group.title === 'Configuración');
+    assert.ok(settings.items.some((item) => item.href === '/milab/api/admin/sanciones-sga'));
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('buildNavigation falls back to static menu when dynamic menu lookup fails', async () => {
   const loaded = loadNavigationModule({
     menuImpl: async () => {
