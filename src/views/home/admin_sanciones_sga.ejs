@@ -1,0 +1,97 @@
+<%- include('../partials/header'); -%>
+<main class="container-fluid app-page-shell app-sanctions-report">
+  <section class="app-page-header">
+    <h1 class="app-page-title">Gestionar sanciones del SGA</h1>
+    <p class="app-page-subtitle">Consulta todas las sanciones reportadas por SGA para un estudiante y salda las que correspondan.</p>
+  </section>
+  <% if (error) { %>
+    <div class="alert alert-danger" role="alert"><%= error %></div>
+  <% } %>
+  <% if (success) { %>
+    <div class="alert alert-success" role="status">La actualización de la sanción se solicitó correctamente a SGA.</div>
+  <% } %>
+  <% if (!configured && !error) { %>
+    <div class="alert alert-warning" role="status">El servicio SGA no está configurado en este ambiente.</div>
+  <% } %>
+  <section class="card app-table-panel">
+    <div class="card-body">
+      <h2 class="h5">Consultar estudiante</h2>
+      <form method="GET" action="/milab/api/admin/sanciones-sga" class="row g-3">
+        <div class="col-md-6">
+          <label for="studentCode" class="form-label">Código del estudiante en SGA</label>
+          <input id="studentCode" name="codigo" class="form-control" value="<%= code %>" inputmode="numeric" pattern="[0-9]+" maxlength="20" required>
+        </div>
+        <div class="col-md-3 d-flex align-items-end">
+          <button type="submit" class="btn btn-primary">Consultar sanciones</button>
+        </div>
+      </form>
+    </div>
+  </section>
+  <% if (code && configured && (!error || debts.length)) { %>
+    <section class="card app-table-panel">
+      <div class="card-body">
+        <h2 class="h5">Sanciones encontradas para el código <%= code %></h2>
+        <% if (!debts.length) { %>
+          <p class="text-muted mb-0">SGA no reportó sanciones para este estudiante.</p>
+        <% } else { %>
+          <div class="table-responsive">
+            <table class="table table-bordered table-striped table-hover">
+              <thead>
+                <tr>
+                  <th>ID SGA</th>
+                  <th>Concepto</th>
+                  <th>Detalle</th>
+                  <th>Valor</th>
+                  <th>Fecha</th>
+                  <th>Estado</th>
+                  <th>Período</th>
+                  <th>Fecha de pago</th>
+                  <th>Acción</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% debts.forEach(debt => { %>
+                  <tr>
+                    <td><%= debt.id || 'No disponible' %></td>
+                    <td><%= debt.concept %></td>
+                    <td><%= debt.material %></td>
+                    <td><%= debt.amount %></td>
+                    <td><%= debt.date %></td>
+                    <td>
+                      <% if (debt.state === '1') { %>
+                        Activa
+                      <% } else if (debt.state === '2') { %>
+                        Inactiva
+                      <% } else if (debt.state === '5') { %>
+                        Saldada
+                      <% } else { %>
+                        <%= debt.state || 'No disponible' %>
+                      <% } %>
+                    </td>
+                    <td><%= debt.year %> - <%= debt.period %></td>
+                    <td><%= debt.paymentDate %></td>
+                    <td>
+                      <% if (debt.canSettle) { %>
+                        <form method="POST" action="/milab/api/admin/sanciones-sga/saldar">
+                          <%- include('../partials/csrf_field') %>
+                          <input type="hidden" name="codigo" value="<%= code %>">
+                          <input type="hidden" name="deudaId" value="<%= debt.id %>">
+                          <button type="submit" class="btn btn-sm btn-outline-primary" data-confirm-submit="¿Confirmas que deseas saldar esta sanción directamente en SGA?" data-submit-lock="true">Saldar</button>
+                        </form>
+                      <% } else if (debt.state === '5') { %>
+                        <span class="text-muted">Ya saldada</span>
+                      <% } else { %>
+                        <span class="text-muted">No disponible</span>
+                      <% } %>
+                    </td>
+                  </tr>
+                <% }) %>
+              </tbody>
+            </table>
+          </div>
+        <% } %>
+      </div>
+    </section>
+  <% } %>
+</main>
+<%- include('../partials/footer'); -%>

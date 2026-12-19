@@ -74,6 +74,32 @@ test('claims inbox requests defer to route-level role and UAL authorization', as
   }
 });
 
+test('admin SGA sanctions requests defer to the module admin authorization', async () => {
+  const loaded = loadMiddleware({
+    poolQueryImpl: async () => {
+      throw new Error('SGA sanctions routes should use their own authorization');
+    },
+  });
+  try {
+    let nextCalled = false;
+    await loaded.menuPermissionMiddleware(
+      {
+        method: 'POST',
+        originalUrl: '/milab/api/admin/sanciones-sga/saldar',
+        session: { user: { tipo: 'coordinador' } },
+      },
+      createResponse(),
+      () => {
+        nextCalled = true;
+      }
+    );
+    assert.equal(nextCalled, true);
+    assert.equal(loaded.getCalls().length, 0);
+  } finally {
+    loaded.restore();
+  }
+});
+
 test('admin catalog mutations resolve their menu parent and respect can_use permission', async () => {
   const loaded = loadMiddleware({
     poolQueryImpl: async (sql) => {
